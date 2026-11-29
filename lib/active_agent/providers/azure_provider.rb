@@ -114,7 +114,8 @@ module ActiveAgent
         # Azure uses api-key header instead of Authorization: Bearer.
         #
         # @return [Hash{String=>String}]
-        def auth_headers
+        # Newer OpenAI SDK versions pass security options to this hook.
+        def auth_headers(**)
           return {} if @api_key.nil?
 
           { "api-key" => @api_key }
