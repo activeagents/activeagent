@@ -16,6 +16,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The OpenAI providers load the `openai` gem 1.x** (`activeagent`).
+  The `openai` loader pinned the client gem to `~> 0.34`, so a bundle
+  holding openai 1.0 or later raised `LoadError` the moment any
+  OpenAI-family provider (OpenAI, OpenRouter, Ollama and the other
+  OpenAI-compatible providers) loaded. The loader and the gemspec's
+  development dependency now accept openai 0.34 through 1.x, and CI runs
+  the OpenAI provider, usage and docs tests against 1.3 beside the 0.34,
+  0.35 and 0.69 legs.
 - **RubyLLM totals count cached tokens** (`activeagent`). ruby_llm reports
   input apart from cache reads and writes, and the provider's
   `usage.total_tokens` fell back to input plus output, so a prompt that

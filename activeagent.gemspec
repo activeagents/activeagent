@@ -46,7 +46,7 @@ Gem::Specification.new do |spec|
   # The MCP client used by MCPBridge, only for tests: the bridge is opt-in and
   # loads the gem lazily, so it stays optional for users.
   spec.add_development_dependency "mcp", ">= 1.6"
-  spec.add_development_dependency "openai", "~> 0.34"
+  spec.add_development_dependency "openai", ">= 0.34", "< 2"
   spec.add_development_dependency "ruby_llm", ">= 1.16", "< 3"
 
   spec.add_development_dependency "capybara", "~> 3.40"
