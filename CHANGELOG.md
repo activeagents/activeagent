@@ -14,6 +14,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   OpenAI-compatible `/embeddings` endpoint. The provider now sends
   embedding requests there, as the Requesty provider does.
 
+- **Morse as an OpenAI-compatible provider** (`activeagent`).
+  `service: "Morse"` generates through `https://inference.trymorse.ai/v1`,
+  a private inference API whose catalog includes uncensored open-weight
+  models (such as `z-ai/glm-5.3-flash-uncensored`) alongside standard
+  ones, with the key from `MORSE_API_KEY`; a thin subclass of the OpenAI
+  provider, like Runcrate.
+
 ### Fixed
 
 - **RubyLLM totals count cached tokens** (`activeagent`). ruby_llm reports
