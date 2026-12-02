@@ -1,6 +1,8 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require "anthropic"
+require_relative "../../../lib/active_agent/providers/anthropic/request"
 require_relative "../../../lib/active_agent/providers/anthropic/transforms"
 
 module Providers
@@ -49,6 +51,23 @@ module Providers
         transforms.normalize_params(params)
 
         assert_equal original, params
+      end
+
+      test "requests normalize the common none tool choice for stable and beta APIs" do
+        [ nil, "mcp-client-2025-04-04" ].each do |beta|
+          request = ActiveAgent::Providers::Anthropic::Request.new(
+            model: "claude-haiku-4-5",
+            messages: [ { role: "user", content: "Hello" } ],
+            tools: [ { name: "lookup", parameters: { type: "object" } } ],
+            tool_choice: "none",
+            anthropic_beta: beta
+          )
+
+          assert_equal :none, request.tool_choice.type.to_sym
+          serialized = request.serialize
+          assert_equal({ type: "none" }, serialized[:tool_choice])
+          assert_equal "lookup", serialized[:tools].first[:name]
+        end
       end
 
       # normalize_params response_format -> output_config tests

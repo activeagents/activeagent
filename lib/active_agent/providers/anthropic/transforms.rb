@@ -187,6 +187,7 @@ module ActiveAgent
           # Maps:
           # - "required" → ToolChoiceAny (force tool use)
           # - "auto" → ToolChoiceAuto (let model decide)
+          # - "none" → ToolChoiceNone (disable tool use)
           # - { name: "..." } → ToolChoiceTool with name
           #
           # @param tool_choice [String, Hash, Object]
@@ -205,6 +206,8 @@ module ActiveAgent
             when "auto"
               # Create ToolChoiceAuto model for letting model decide
               ::Anthropic::Models::ToolChoiceAuto.new(type: :auto)
+            when "none"
+              ::Anthropic::Models::ToolChoiceNone.new(type: :none)
             when Hash
               choice_hash = tool_choice.deep_symbolize_keys
 
