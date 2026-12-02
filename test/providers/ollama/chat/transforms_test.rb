@@ -192,6 +192,40 @@ module Providers
           assert_equal 2, result[0][:content].size
         end
 
+        test "group_same_role_messages keeps parallel tool results separate" do
+          messages = [
+            { role: "user", content: "weather in Paris and Rome?" },
+            {
+              role: "assistant",
+              content: nil,
+              tool_calls: [
+                { id: "call_1", type: "function", function: { name: "weather", arguments: '{"city":"Paris"}' } },
+                { id: "call_2", type: "function", function: { name: "weather", arguments: '{"city":"Rome"}' } }
+              ]
+            },
+            { role: "tool", tool_call_id: "call_1", content: '"sunny"' },
+            { role: "tool", tool_call_id: "call_2", content: '"rainy"' }
+          ]
+
+          result = transforms.group_same_role_messages(messages)
+
+          assert_equal 4, result.size
+          assert_equal [ "call_1", "call_2" ], result.select { |m| m[:role] == "tool" }.map { |m| m[:tool_call_id] }
+          assert_equal [ '"sunny"', '"rainy"' ], result.select { |m| m[:role] == "tool" }.map { |m| m[:content] }
+        end
+
+        test "group_same_role_messages does not merge assistant tool_calls messages" do
+          messages = [
+            { role: "assistant", content: "Let me check." },
+            { role: "assistant", content: nil, tool_calls: [ { id: "call_1", type: "function", function: { name: "weather", arguments: "{}" } } ] }
+          ]
+
+          result = transforms.group_same_role_messages(messages)
+
+          assert_equal 2, result.size
+          assert_equal "call_1", result[1][:tool_calls][0][:id]
+        end
+
         test "group_same_role_messages returns empty array for nil" do
           assert_equal [], transforms.group_same_role_messages(nil)
         end

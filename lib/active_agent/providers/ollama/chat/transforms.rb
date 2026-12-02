@@ -104,7 +104,10 @@ module ActiveAgent
             # Groups consecutive same-role messages for Ollama
             #
             # Ollama requires consecutive messages with the same role to be merged
-            # by concatenating their content.
+            # by concatenating their content. Tool results and assistant messages
+            # carrying tool calls are never merged: each tool result is tied to
+            # its own tool_call_id (parallel calls produce consecutive tool
+            # messages), and merging would drop ids and calls.
             #
             # @param messages [Array<Hash>] array of message hashes
             # @return [Array<Hash>] grouped messages
@@ -113,7 +116,8 @@ module ActiveAgent
 
               grouped = []
               messages.each do |message|
-                if grouped.empty? || grouped.last[:role] != message[:role]
+                if grouped.empty? || grouped.last[:role] != message[:role] ||
+                    tool_message?(grouped.last) || tool_message?(message)
                   grouped << message.deep_dup
                 else
                   # Concatenate content for same-role messages
@@ -132,6 +136,12 @@ module ActiveAgent
               end
 
               grouped
+            end
+
+            # @param message [Hash]
+            # @return [Boolean] true for tool results and assistant tool calls
+            def tool_message?(message)
+              message[:role].to_s == "tool" || message[:tool_calls].present? || message.key?(:tool_call_id)
             end
           end
         end

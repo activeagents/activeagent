@@ -28,6 +28,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Ollama keeps parallel tool results apart** (`activeagent`). Before a
+  request, consecutive same-role messages were merged, and parallel tool
+  calls append one `tool` message per call, so their results were
+  concatenated into a single message holding only the first
+  `tool_call_id`. Tool results and assistant messages with `tool_calls` are
+  no longer merged.
+
 - **RubyLLM totals count cached tokens** (`activeagent`). ruby_llm reports
   input apart from cache reads and writes, and the provider's
   `usage.total_tokens` fell back to input plus output, so a prompt that
