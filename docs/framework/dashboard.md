@@ -595,7 +595,26 @@ finishes. Each replay runs as the evaluation's owner when agents are owned
 per user, so a tool scoped to its caller sees that user's rows; a
 multi-tenant install replays unattributed unless a host adapter
 (`ActionAgent.scenario_evaluation_adapter_resolver`) runs the suite itself.
-The suite card reads top to bottom: is it getting better (Runs), which
+A run opens on its **Overview**, which reads as a short report rather than
+a console: one sentence for the result (`claude-sonnet-5 passed 6 of 8
+scenarios`), a paragraph for what ran, how long it took, what it cost and
+how it moved against the run before, then **What we found** — one card per
+fault with what happened and its fix — a pass bar per model, and **Scenario
+by scenario**: what the user asks, what a pass needs (`A call to
+lookup_order and a reply that mentions 5521`), and each model's verdict
+(`pass 94%`, `skipped a tool`, `low quality 55%`). Selecting a scenario
+shows, per model, why it passed or failed, the tools it called and its
+answer. **Open full report** leads to the run's shareable report page, next
+to Copy as Markdown and Copy link.
+
+**Details**, the other half of the toggle beside the suite's summary line,
+is the working view described below: every step with its cost and timing,
+the run history, the model comparison and the fix cards with their
+actions. The browser remembers which of the two was last chosen, a link to
+one scenario result opens Details on its row, and a suite with no run yet
+shows Details, where its scenarios are listed.
+
+Details reads top to bottom: is it getting better (Runs), which
 model (Models), the evidence per scenario (Scenarios), and then what to fix
 (What to fix).
 

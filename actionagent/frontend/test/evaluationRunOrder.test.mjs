@@ -94,6 +94,39 @@ const result = (key, status, extra = {}) => ({
 const suite = (latestRun, extra = {}) => ({
   evaluation: { id: 1, name: 'Support suite', agent: { name: 'SupportAgent' }, scenario_groups: [], scenarios: [scenarioA, scenarioB], latest_run: latestRun, ...extra },
   modelProviders: null,
+  initialView: 'details',
+});
+
+test('a scenario suite opens on its Overview: the headline, what was found, the bars, then each scenario', () => {
+  const run = {
+    id: 7, status: 'complete', created_at: at, completed_at: at, samples_evaluated: 2, samples_passed: 1,
+    selection: { models: [spec] }, scores: {},
+    results: [
+      result('a', 'failed', { fault: 'expected_tool_not_called', score: 0.4, tool_calls: [], expectations: scenarioA.expectations, diagnosis: { summary: 'Answered from memory.', recommendation: 'Call lookup_order.' } }),
+      result('b', 'passed', { score: 0.95, output: 'Cancelled.' }),
+    ],
+    fix_items: [{ kind: 'fault', fault: 'expected_tool_not_called', count: 1, scenario_keys: ['a'], models: ['gpt-5-mini'], recommendation: 'Call lookup_order.' }],
+  };
+  const { initialView: _pinned, ...props } = suite(run);
+  const html = render('ScenarioSuitePanel', props);
+
+  assertInOrder(html, [
+    'aria-pressed="true"', 'data-testid="run-overview"', 'data-testid="overview-headline"', 'data-testid="overview-report"',
+    'data-testid="overview-finding"', 'data-testid="overview-bar"', 'data-testid="overview-scenario"', 'data-testid="overview-method"',
+  ]);
+  assert.match(html, /1 of 2 scenarios passed/);
+  assert.match(html, /The agent skipped a tool it was expected to use/);
+  assert.match(html, /Answered from memory\./);
+  assert.match(html, /<strong[^>]*>Fix: <\/strong>Call lookup_order\./);
+  assert.match(html, /A call to (<!-- -->)?<code[^>]*>lookup_order<\/code>/);
+  assert.match(html, /skipped a tool/);
+  assert.match(html, /pass 95%/);
+  // The console is Details' alone.
+  assert.doesNotMatch(html, /data-testid="suite-run-header"|data-testid="scenario-row"|data-testid="fix-list"/);
+
+  // A link to one result opens Details on its row; a suite with no run has nothing to summarise.
+  assert.match(render('ScenarioSuitePanel', { ...props, initialRunId: 7, initialResultId: 97 }), /data-testid="suite-run-header"/);
+  assert.doesNotMatch(render('ScenarioSuitePanel', { ...props, evaluation: { ...props.evaluation, latest_run: undefined } }), /data-testid="run-overview"|>Overview</);
 });
 
 test('a scenario suite reads its run header, then its runs, then the scenario results, then models, then what to fix', () => {
@@ -120,6 +153,7 @@ test('a scenario suite reads its run header, then its runs, then the scenario re
   const html = render('ScenarioSuitePanel', {
     evaluation: { id: 1, name: 'Support suite', agent: { name: 'SupportAgent' }, latest_run: run, scenario_groups: [] },
     modelProviders: null,
+    initialView: 'details',
   });
 
   assertInOrder(html, [

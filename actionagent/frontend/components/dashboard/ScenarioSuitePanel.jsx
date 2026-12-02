@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { dashboardPath, navigateTo } from '../../utils/dashboardPath';
 import { reportExports } from '../../utils/reportExport.mjs';
-import { Button, Chip, Empty, MicroLabel, MonoLink, MONO } from './primitives';
+import { Button, Chip, Empty, MicroLabel, MonoLink, SegmentedControl, MONO } from './primitives';
 import { scenarioRowsForRun } from '../../utils/evaluationHistory.mjs';
 import {
   DETAILS_KEPT, KEY_COLUMN_MIN_WIDTH, PANEL_GUTTER, RAIL_BREAKPOINT, RAIL_GAP, RAIL_WIDTH, RUNS_SHOWN, STEPS_HEIGHT,
@@ -16,6 +16,8 @@ import useMeasuredWidth, { useIsoLayoutEffect } from '../../hooks/useMeasuredWid
 import MultiModelPicker from './MultiModelPicker';
 import { RunRail, runRows } from './evaluations/RunsList';
 import RunHeader from './evaluations/RunHeader';
+import RunOverview from './evaluations/RunOverview';
+import { readViewChoice, writeViewChoice } from '../../utils/runOverview.mjs';
 import GateTable from './evaluations/GateTable';
 import CriteriaFooter from './evaluations/CriteriaFooter';
 import { scenariosToText } from '../../utils/scenarioSuiteText.mjs';
@@ -33,6 +35,13 @@ import {
 // per-scenario drill-down — then which model (Models), what to fix (What to
 // fix) and the footer. Below RAIL_BREAKPOINT of content width the rail
 // becomes a strip of the latest runs above the box.
+//
+// A run reads two ways: Overview (RunOverview — the run as a short report: a
+// headline, what was found, a bar per model, each scenario with the reason
+// behind its verdict) and Details (everything below the controls as
+// described above). Overview is the default; the browser remembers the
+// choice, a link to one scenario result opens Details on its row, and
+// `initialView` pins the first view for a caller that needs one.
 //
 // This panel owns the state: the fetched runs and their details, which run
 // is shown, whether the box follows a running run, which groups are folded,
@@ -75,6 +84,7 @@ const hidden = () => typeof document !== 'undefined' && document.visibilityState
 // undefined until known and null when the evaluations list did not say.
 export default function ScenarioSuitePanel({
   evaluation, modelProviders, onChanged, onDelete, deleting = false, initialRunId = null, initialResultId = null, onRunSelected,
+  initialView = null,
 }) {
   const evaluationId = evaluation.id;
   const agentName = evaluation.agent?.name || 'Agent';
@@ -124,6 +134,8 @@ export default function ScenarioSuitePanel({
   const [failedOnly, setFailedOnly] = useState(false);
   const [changedOnly, setChangedOnly] = useState(false);
   const [openKey, setOpenKey] = useState(null);
+  // Overview or Details; see the note above the component.
+  const [view, setView] = useState(() => initialView ?? (initialResultId ? 'details' : readViewChoice(storage()) ?? 'overview'));
   // Whether the box keeps the running run's cursor in view; off once the
   // person scrolls, clicks or focuses into the box, on again for a new run.
   const [following, setFollowing] = useState(true);
@@ -774,6 +786,7 @@ export default function ScenarioSuitePanel({
     setManualGroups((prev) => new Map(prev).set(group, true));
     setOpenKey(key);
     setFollowing(false);
+    setView('details');
     // The box renders the row after the filters clear; the page scroll waits a frame.
     requestAnimationFrame(() => {
       const box = boxRef.current;
@@ -813,6 +826,13 @@ export default function ScenarioSuitePanel({
   };
 
   const showLatest = () => { if (latestRun) openRun(latestRun); };
+
+  const chooseView = (next) => {
+    setView(next);
+    writeViewChoice(storage(), next);
+  };
+  // Without a run there is nothing to summarise: the catalog shows as Details.
+  const overview = !!run && view === 'overview';
 
   // --- render -----------------------------------------------------------
 
@@ -900,6 +920,16 @@ export default function ScenarioSuitePanel({
       {/* Controls row */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>{summary}</span>
+        {run && (
+          <SegmentedControl
+            value={overview ? 'overview' : 'details'}
+            onChange={chooseView}
+            options={[
+              { value: 'overview', label: 'Overview', title: 'The run as a short report: what passed, what was found and why' },
+              { value: 'details', label: 'Details', title: 'Every step, cost and timing, the run history and the fix tools' },
+            ]}
+          />
+        )}
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <Button size="sm" onClick={() => { setEditText(scenariosToText(scenarios)); setEditError(null); setEditing(!editing); }}>
             {editing ? 'Cancel' : 'Edit scenarios'}
@@ -967,7 +997,40 @@ export default function ScenarioSuitePanel({
 
       {/* The shown run: which, how it moved, what it passed and cost, how
           far it is while it goes. */}
-      {run && (
+      {overview && (
+        <RunOverview
+          run={run}
+          runNumber={runNumber}
+          runs={rows}
+          agentName={agentName}
+          columns={columns}
+          bars={headerBars}
+          totals={totals}
+          settledCount={settledCount}
+          expectedResults={expectedResults}
+          running={running}
+          loading={detailLoading}
+          scenarios={matrixScenarios.filter(inRun)}
+          resultsByKey={resultsByKey}
+          results={results}
+          fixItems={fixItems}
+          judgedBy={judgedBy}
+          delta={headerRow?.delta ?? null}
+          spend={runSpend(run)}
+          sandboxLabel={runSandboxLabel(run)}
+          reportPath={reportPath}
+          markdownUrl={markdownUrl}
+          rerun={rerun}
+          evaluationId={evaluationId}
+          labelFor={(result) => labelForResult(run, result)}
+          onOpenRun={openRun}
+          onRerunFailed={() => startRun({ keys: rerun.keys })}
+          onRunAgain={() => startRun(runRequestSelection(run, scenarios))}
+          onShowDetails={(key) => (key ? openScenario(key) : chooseView('details'))}
+        />
+      )}
+
+      {!overview && run && (
         <RunHeader
           run={run}
           runNumber={runNumber}
@@ -1005,15 +1068,16 @@ export default function ScenarioSuitePanel({
 
       {/* The pass gates the shown run was held to, when its suite or
           catalog set declared any. */}
-      {run && !running && <GateTable run={run} />}
+      {!overview && run && !running && <GateTable run={run} />}
 
       {/* Runs, read narrow: the latest few as cards above the box, the rest
           a line away. */}
-      {!wide && <RunRail layout="strip" limit={RUNS_SHOWN} {...railProps} />}
+      {!overview && !wide && <RunRail layout="strip" limit={RUNS_SHOWN} {...railProps} />}
 
       {/* Scenarios — the shown run's results, step by step, in a box that
           scrolls on its own and follows a run that is still going, beside
           the suite's runs. */}
+      {!overview && (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <MicroLabel style={{ marginRight: 4 }}>Scenarios</MicroLabel>
@@ -1103,14 +1167,15 @@ export default function ScenarioSuitePanel({
           </div>
         ) : box}
       </div>
+      )}
 
       {/* Models — not for a run that failed before it replayed anything. */}
-      {run && run.status !== 'failed' && (
+      {!overview && run && run.status !== 'failed' && (
         <ModelsPanel run={run} columns={columns} results={results} scenarioCount={scenarioCount} judgedBy={judgedBy} verdict={verdict} evaluation={evaluation} onJudgeChanged={onChanged} markdownUrl={markdownUrl} />
       )}
 
       {/* What to fix. The heading takes focus from the header's TO FIX tile. */}
-      {run && run.status !== 'failed' && (
+      {!overview && run && run.status !== 'failed' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div ref={fixRef} tabIndex={-1} style={{ display: 'flex', alignItems: 'baseline', gap: 10, outline: 'none' }} data-testid="suite-fix-heading">
             <MicroLabel>What to fix</MicroLabel>

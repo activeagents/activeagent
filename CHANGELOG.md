@@ -13,6 +13,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raised `NotImplementedError`, though OpenRouter serves an
   OpenAI-compatible `/embeddings` endpoint. The provider now sends
   embedding requests there, as the Requesty provider does.
+- **A scenario run opens on a readable Overview** (`actionagent`). A
+  suite's run used to open on its build console: stat tiles, a step
+  matrix, the run rail and the fix cards, with the report behind a small
+  `run report ->` link. It now opens on an Overview that reads as a short
+  report — the result in one sentence, what was found with the fix for
+  each, a pass bar per model, and every scenario as what the user asks,
+  what a pass needs and each model's verdict, with the reason, the tools
+  called and the answer one click away. **Open full report**, Copy as
+  Markdown and Copy link sit under the headline. The console is unchanged
+  and one click away as **Details**; the browser remembers the choice, and
+  a link to one scenario result still opens its row in Details.
 
 ### Fixed
 
