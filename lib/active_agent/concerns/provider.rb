@@ -15,7 +15,9 @@ module ActiveAgent
       "AzureOpenai" => "AzureOpenAI",
       "Azureopenai" => "AzureOpenAI",
       "Rubyllm"     => "RubyLLM",
-      "RubyLlm"     => "RubyLLM"
+      "RubyLlm"     => "RubyLLM",
+      "Litellm"     => "LiteLLM",
+      "LiteLlm"     => "LiteLLM"
     }
 
     included do
