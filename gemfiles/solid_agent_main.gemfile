@@ -44,4 +44,4 @@ end
 # Tests of those features skip under the released gem.
 gem "activeagents-telemetry",
   github: "activeagents/activeagents-telemetry",
-  ref: ENV.fetch("ACTIVEAGENTS_TELEMETRY_REF", "feature/otlp")
+  ref: ENV.fetch("ACTIVEAGENTS_TELEMETRY_REF", "main")
