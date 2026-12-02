@@ -273,7 +273,7 @@ module Integration
                 }
               }
             ],
-            tool_choice: "any"
+            tool_choice: "required"
           }
           def common_format_tool_choice_required
             prompt(
