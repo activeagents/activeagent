@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **OpenTelemetry ingest** (`actionagent`). The trace ingest endpoint
+  (`POST <mount>/api/traces`, and `<mount>/api/otlp/v1/traces` for exporters
+  given a base endpoint) reads OTLP over HTTP, protobuf or JSON, gzipped or
+  not, so an application in any language can report to the dashboard with
+  its OpenTelemetry exporter. Spans following the OpenTelemetry GenAI
+  semantic conventions become the dashboard's `llm`, `tool` and agent
+  spans; other spans are dropped. Because an exporter sends spans as they
+  end, a trace is stored with its first span and takes the rest as they
+  arrive. Needs activeagents-telemetry 0.4 or later, which does the
+  decoding; with an older one the endpoint answers an OTLP request with
+  415. The native format is unchanged.
+
 - **OpenRouter embeddings** (`activeagent`). `OpenRouterProvider#embed`
   raised `NotImplementedError`, though OpenRouter serves an
   OpenAI-compatible `/embeddings` endpoint. The provider now sends

@@ -84,7 +84,7 @@ agents point telemetry at an `endpoint:` instead (see below).
 | Evaluations | `/activeagents/evaluations` | Scored agent outputs, and scenario suites replayed across models (see below) |
 | Sessions | `/activeagents/sessions` | Every conversation, evaluation replay and agent browser recording, newest first, each one a click from its replay (see below) |
 | Console | `/activeagents/console/traces` | The same traces and metrics server-rendered, without JavaScript; span waterfall per trace at `/activeagents/console/traces/:id` |
-| Ingest API | `POST /activeagents/api/traces` | JSON trace ingestion from other apps and SDKs (`local_storage` writes through the model instead, no HTTP) |
+| Ingest API | `POST /activeagents/api/traces` | Trace ingestion from other apps and SDKs, in the gem's JSON format or OpenTelemetry's OTLP over HTTP (`local_storage` writes through the model instead, no HTTP) |
 
 ## Testing an agent as a user
 

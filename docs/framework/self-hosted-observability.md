@@ -207,6 +207,49 @@ the evaluation report collector authenticates the same tokens, and every
 dashboard query scopes to the current account. Most self-hosted installs
 should leave this off.
 
+## Getting traces in from OpenTelemetry
+
+The ingest endpoint also takes OpenTelemetry's protocol (OTLP over HTTP), so
+an application in any language can report to the dashboard with the
+OpenTelemetry exporter it already has, and no ActiveAgent gem. It needs
+activeagents-telemetry 0.4 or later in the dashboard's bundle.
+
+Point the exporter at the dashboard and send the ingest key as a Bearer
+token:
+
+```bash
+# The traces endpoint, used as given:
+OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://your-app.example.com/activeagents/api/traces
+# Or a base endpoint, to which exporters append /v1/traces:
+OTEL_EXPORTER_OTLP_ENDPOINT=https://your-app.example.com/activeagents/api/otlp
+
+OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer $ACTIVEAGENT_INGEST_KEY"
+OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf   # or http/json
+```
+
+What to expect:
+
+- **Protocols.** `http/protobuf` and `http/json`, gzipped or not. OTLP over
+  gRPC is not supported; an OpenTelemetry Collector in front can translate.
+- **Which spans are kept.** Spans that follow the OpenTelemetry
+  [GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai)
+  (`gen_ai.operation.name` of `chat`, `execute_tool`, `invoke_agent`, ...),
+  and spans from OpenInference instrumentations. An application usually
+  exports every span it records; HTTP and database spans are dropped, and a
+  trace with no GenAI span in it is not stored.
+- **How they appear.** A model call becomes an `llm` span with its model,
+  provider and tokens; a tool execution becomes a `tool` span; an agent
+  invocation names the trace's agent (`gen_ai.agent.name`). Every attribute
+  the span arrived with is kept. Prompts and completions show in
+  Interactions only if the instrumentation was configured to record them.
+- **Traces fill in as spans arrive.** An exporter sends each span when it
+  ends, so a trace appears with its first finished model or tool call and
+  grows until its outermost span arrives. A trace holds at most 2,000 spans.
+
+To send the other way, from an ActiveAgent application to an OpenTelemetry
+collector, set `protocol: otlp` in the telemetry configuration; see
+activeagents-telemetry's README.
+
 ## Getting evaluation reports in
 
 An application that runs its agents itself can evaluate them in-process with

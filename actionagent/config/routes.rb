@@ -27,6 +27,11 @@ ActionAgent::Engine.routes.draw do
     # Authenticated with a bearer token, not a session.
     resources :traces, only: [ :create ]
 
+    # The same ingest for OpenTelemetry exporters given a base endpoint
+    # (OTEL_EXPORTER_OTLP_ENDPOINT=<mount>/api/otlp), which append
+    # /v1/traces to it. The controller reads OTLP at either path.
+    post "otlp/v1/traces", to: "traces#create"
+
     # The collector for evaluation reports an application ran itself
     # (ActiveAgent::Evals::Publisher), at <mount>/api/evaluation_reports.
     # Authenticated like trace ingest, with a bearer token. GET
