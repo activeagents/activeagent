@@ -73,6 +73,12 @@ module ActionAgent
     def process_trace(trace, sdk_info, account)
       model = ActionAgent.trace_model
 
+      # Spans of an OpenTelemetry trace arrive over several requests, so a
+      # trace already stored takes the new spans instead of skipping them.
+      if trace["format"] == "otlp" && model.respond_to?(:ingest_otlp)
+        return model.ingest_otlp(trace, sdk_info, account: account)
+      end
+
       # Build uniqueness scope
       scope = model.where(trace_id: trace["trace_id"])
       scope = scope.where(account: account) if ActionAgent.multi_tenant? && account
