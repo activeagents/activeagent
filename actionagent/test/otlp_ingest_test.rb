@@ -194,6 +194,22 @@ class OtlpIngestTest < ActionDispatch::IntegrationTest
     assert_equal 1, ActionAgent::TelemetryTrace.for_service("native-app").count
   end
 
+  test "an OTLP export cannot add spans to a trace that arrived natively" do
+    native = {
+      "trace_id" => "c" * 32, "service_name" => "native-app", "timestamp" => Time.current.iso8601(6),
+      "spans" => [ { "span_id" => "s1", "parent_span_id" => nil, "name" => "ProbeAgent.run", "type" => "root",
+                     "duration_ms" => 1.0, "status" => "OK", "attributes" => { "agent.class" => "ProbeAgent" } } ]
+    }
+    post "/activeagents/api/traces", params: { traces: [ native ], sdk: { name: "activeagent" } }, as: :json
+
+    post "/activeagents/api/traces", params: json_request, as: :json
+
+    assert_response :ok
+    trace = ActionAgent::TelemetryTrace.find_by!(trace_id: "c" * 32)
+    assert_equal [ "s1" ], trace.spans.map { |span| span["span_id"] }
+    assert_equal "native-app", trace.service_name
+  end
+
   test "the dashboard's views of an OTLP trace" do
     post "/activeagents/api/traces", params: fixture("batch.bin.gz"), headers: PROTOBUF.merge("Content-Encoding" => "gzip")
     trace = stored

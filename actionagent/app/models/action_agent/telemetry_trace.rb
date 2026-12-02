@@ -317,16 +317,25 @@ module ActionAgent
       scope = where(trace_id: trace["trace_id"])
       scope = scope.where(account: account) if ActionAgent.multi_tenant? && account
 
-      if (existing = scope.first)
-        return existing.absorb_otlp_spans!(trace["spans"])
-      end
-
-      begin
-        create_from_payload(trace, sdk_info, account: account)
+      existing = scope.first
+      existing ||= begin
+        return create_from_payload(trace, sdk_info, account: account)
       rescue ActiveRecord::RecordNotUnique
         # Another request carrying spans of this trace stored it first.
-        scope.first!.absorb_otlp_spans!(trace["spans"])
+        scope.first!
       end
+
+      # Only a trace that itself arrived over OTLP grows. One the native
+      # reporter or a dashboard run stored is complete, and a second arrival
+      # under its id is skipped, as native ingest skips it.
+      return existing unless existing.otlp?
+
+      existing.absorb_otlp_spans!(trace["spans"])
+    end
+
+    # Whether this trace arrived over OpenTelemetry's protocol.
+    def otlp?
+      sdk_info.is_a?(Hash) && sdk_info["protocol"] == "otlp"
     end
 
     # Adds later-arriving spans of this OpenTelemetry trace and recomputes
