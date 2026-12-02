@@ -61,17 +61,6 @@ module ActionAgent
 
       before_action :enforce_ingest_quota!
 
-      # OpenTelemetry exporters commonly gzip the body. Rails parses a JSON
-      # body while it is still logging the request, before any callback,
-      # action or rescue_from runs, and a compressed one fails there with a
-      # 400. So a gzipped JSON body is inflated before Rails looks at it. A
-      # protobuf body needs none of this: Rails does not parse it, and the
-      # decoder inflates it.
-      def process_action(*)
-        inflate_gzipped_json!
-        super
-      end
-
       # POST <mount>/api/traces  (e.g. /activeagents/api/traces)
       #
       # Every trace in the request is accepted. The reporter flushes its
@@ -98,6 +87,17 @@ module ActionAgent
       end
 
       private
+
+      # OpenTelemetry exporters commonly gzip the body. Rails parses a JSON
+      # body while it is still logging the request, before any callback,
+      # action or rescue_from runs, and a compressed one fails there with a
+      # 400. So a gzipped JSON body is inflated before Rails looks at it. A
+      # protobuf body needs none of this: Rails does not parse it, and the
+      # decoder inflates it.
+      def process_action(*)
+        inflate_gzipped_json!
+        super
+      end
 
       # Whether the request is an OpenTelemetry export rather than the native
       # envelope. Decided without touching `params` for anything but plain
