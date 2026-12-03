@@ -79,6 +79,42 @@ class ActionAgentEvaluationRunnerServiceTest < ActiveSupport::TestCase
     )
   end
 
+  test "an empty answer can be scored with a zero minimum length" do
+    agent = sampled_agent
+    record_generation(agent, content: "")
+    run = agent.evaluations.create!(name: "Length", judge_kind: "rules", criteria: [
+      { key: "length", type: "min_length", config: { chars: 0 } }
+    ]).run!
+
+    assert_equal 0.0, run.scores.fetch("length").fetch("score")
+  end
+
+  test "negative criterion settings still produce bounded sample scores" do
+    agent = sampled_agent
+    record_generation(agent, content: "short", duration: 0.5, output_tokens: 2)
+    run = agent.evaluations.create!(name: "Bounds", judge_kind: "rules", criteria: [
+      { key: "length", type: "min_length", config: { chars: -10 } },
+      { key: "time", type: "max_latency_ms", config: { ms: -100 } },
+      { key: "tokens", type: "token_budget", config: { output_tokens: -1 } }
+    ]).run!
+
+    assert_equal 1.0, run.scores.fetch("length").fetch("score")
+    assert_equal 0.0, run.scores.fetch("time").fetch("score")
+    assert_equal 0.0, run.scores.fetch("tokens").fetch("score")
+  end
+
+  test "contains and not_contains recognize literal text as well as patterns" do
+    agent = sampled_agent
+    record_generation(agent, content: "Version v(2)")
+    run = agent.evaluations.create!(name: "Pattern", judge_kind: "rules", criteria: [
+      { key: "included", type: "contains", config: { pattern: "V(2)" } },
+      { key: "excluded", type: "not_contains", config: { pattern: "V(2)" } }
+    ]).run!
+
+    assert_equal 1.0, run.scores.fetch("included").fetch("score")
+    assert_equal 0.0, run.scores.fetch("excluded").fetch("score")
+  end
+
   test "records a per-model cohort summary of the sampled generations, priced as the agent's cost" do
     agent = sampled_agent
     record_generation(agent)

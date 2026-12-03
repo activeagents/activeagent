@@ -116,6 +116,8 @@ and a run whose worker dies stays running as before.
   string, which dropped the block's `cache_control` (or `citations`), so a
   prompt marked for caching was never cached. Only a block holding nothing
   but its text is shortened now.
+- **Sampled evaluation scores stay between zero and one** (`actionagent`). Empty answers and nonpositive thresholds produce finite scores. Sampled text rules use the same pattern matching as scenario evaluations.
+
 - **A catalog set run against a project keeps its selection** (`actionagent`).
   Running a set with `project_id` stored the requested `keys` and `models`,
   but `ProjectEvaluationJob` did not pass them on, so the run replayed every
