@@ -5,12 +5,30 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.9.10] - 2026-12-02
 
-Upgrading the dashboard: run `bin/rails generate action_agent:install --skip`
-and `bin/rails db:migrate` to install migration 033,
-`add_agent_run_execution_leases`. Until it runs, agent runs take no leases
-and a run whose worker dies stays running as before.
+The dashboard takes OpenTelemetry: an application in any language can
+report traces with its own OTLP exporter. An agent run whose worker died
+is now failed as lost instead of staying "running" forever. The rest is
+provider fixes, most of them from the community: the OpenAI providers
+load the `openai` gem 1.x, Anthropic keeps `cache_control` on a
+single-block system prompt (prompt caching was silently lost), OpenRouter
+sends `tool_choice: "required"`, Ollama honours `format` and `options` and
+keeps parallel tool results apart, Azure and OpenRouter serve embeddings,
+and the RubyLLM provider passes `tool_choice`, array instructions, a
+tool's `input_schema` and cache and embedding token counts through.
+
+Upgrading: one dashboard migration, 033 `add_agent_run_execution_leases`:
+run `bin/rails generate action_agent:install --skip` and `bin/rails
+db:migrate`. Until it runs, agent runs take no leases and a run whose
+worker dies stays running as before; once it has, a run that makes no
+progress for 30 minutes is failed as lost. OTLP ingest needs
+activeagents-telemetry 0.4 or later; with an older one the endpoint
+answers an OTLP request with 415. Schema tools now return an error for a
+range filter that cannot apply (an empty range, an unreadable bound, a
+comparison on a string or boolean column) where they used to answer with
+a count of 0. `usage.total_tokens` for a RubyLLM agent rises on cached
+prompts, since cache reads and writes are now counted.
 
 ### Added
 
