@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `instructions` were an array raised `ArgumentError: Message content must
   be a String` before any request. Each entry is now sent as its own system
   message.
+- **Anthropic tool choice** (`activeagent`). The common `tool_choice: "none"`
+  option now disables tool use without a conversion error.
 - **RubyLLM totals count cached tokens** (`activeagent`). ruby_llm reports
   input apart from cache reads and writes, and the provider's
   `usage.total_tokens` fell back to input plus output, so a prompt that
