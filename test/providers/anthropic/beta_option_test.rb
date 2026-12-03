@@ -32,14 +32,30 @@ class AnthropicBetaOptionTest < ActiveSupport::TestCase
     assert_requested(:post, endpoint) { |request| JSON.parse(request.body)["anthropic_beta"] == flags }
   end
 
-  test "an explicit beta overrides the default MCP beta in a preview" do
-    options = OPTIONS.merge(mcps: [ { name: "example", url: "https://example.org/mcp" } ])
-    provider = ActiveAgent::Providers::AnthropicProvider.new(**options, anthropic_beta: BETA)
-    assert_includes provider.preview, BETA
-    assert_includes ActiveAgent::Providers::AnthropicProvider.new(**options).preview, "mcp-client-2025-04-04"
+  test "MCP servers keep the default MCP beta next to a configured one" do
+    betas = mcp_request(anthropic_beta: BETA).betas.map(&:to_s)
+
+    assert_equal [ BETA, "mcp-client-2025-04-04" ], betas
+    assert_equal [ "mcp-client-2025-04-04" ], mcp_request.betas.map(&:to_s)
+  end
+
+  test "a configured mcp-client beta replaces the default one" do
+    betas = mcp_request(anthropic_beta: "mcp-client-2025-11-20").betas.map(&:to_s)
+
+    assert_equal [ "mcp-client-2025-11-20" ], betas
+  end
+
+  test "a configured beta appears in a preview" do
+    assert_includes ActiveAgent::Providers::AnthropicProvider.new(**OPTIONS, anthropic_beta: BETA).preview, BETA
   end
 
   private
+
+  def mcp_request(**options)
+    ActiveAgent::Providers::Anthropic::Request.new(
+      **OPTIONS, mcp_servers: [ { type: "url", name: "example", url: "https://example.org/mcp" } ], **options
+    )
+  end
 
   def response
     { status: 200, headers: { "Content-Type" => "application/json" }, body: {
