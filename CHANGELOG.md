@@ -46,6 +46,8 @@ and a run whose worker dies stays running as before.
 - **OpenRouter accepts a custom base URL** (`activeagent`). `base_url` was
   read-only on the OpenRouter options, so passing it (or `uri_base`)
   raised `ArgumentError`. The default endpoint is unchanged.
+- **Changing an embedding provider on a subclass** (`activeagent`). A child agent starts with the new provider's options when it switches services and retains inherited options when it selects an alias for the same provider.
+
 - **RubyLLM embeddings report token usage** (`activeagent`).
   `response.usage` was nil after an embedding even when the provider
   reported prompt tokens. The input tokens are now summed across the
