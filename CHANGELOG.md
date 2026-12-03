@@ -101,6 +101,8 @@ and a run whose worker dies stays running as before.
   `tool_choice: "required"` or a named tool was ignored and a generation
   could finish without calling a tool. It is now passed as RubyLLM's
   `tool_prefs`, and still cleared once the tool has been used.
+- **Agent-wide delegation budgets** (`activeagent`). Delegated calls inherit the caller's token rates and refusal policy and enforce the shorter configured timeout.
+
 - **A streamed Mock prompt reports why it stopped** (`activeagent`). The
   mock emitted `end_turn` in its stream but never recorded it, so
   `response.finish_reason` was `nil` after a streamed prompt, as it was not

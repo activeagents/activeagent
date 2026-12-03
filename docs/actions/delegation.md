@@ -155,6 +155,8 @@ Both apply — a call has to clear the agent-wide ceiling *and* its own limit.
 
 Budgets are scoped to one generation. The ledger lives on the agent instance, which ActiveAgent creates fresh for every generation, so there is nothing to reset and no cross-request bleed.
 
+The shorter of the agent-wide and per-delegation timeouts applies to each call. A delegation inherits the agent-wide rates and refusal policy unless it sets its own.
+
 ### Exhausting a budget
 
 By default (`on_exceeded: :stop`), the delegation stops and the calling model is told why, in terms it can act on:
