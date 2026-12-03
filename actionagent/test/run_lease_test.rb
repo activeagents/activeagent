@@ -523,6 +523,11 @@ class RunLeaseWithoutColumnsTest < ActionDispatch::IntegrationTest
     @connection.add_column @table, :execution_expires_at, :datetime unless @connection.column_exists?(@table, :execution_expires_at)
     @connection.add_index @table, [ :status, :execution_expires_at ], name: lease_index unless @connection.index_name_exists?(@table, lease_index)
     ActionAgent::AgentRun.reset_column_information
+    # The columns come back at the end of the table, and the transaction's
+    # rollback then puts them where they were. A statement prepared in
+    # between keeps the column order it was prepared with, so a later test
+    # reading a run through it gets each value under its neighbour's name.
+    @connection.clear_cache!
   end
 
   def lease_index
