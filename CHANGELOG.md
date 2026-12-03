@@ -84,6 +84,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   string, which dropped the block's `cache_control` (or `citations`), so a
   prompt marked for caching was never cached. Only a block holding nothing
   but its text is shortened now.
+- **A catalog set run against a project keeps its selection** (`actionagent`).
+  Running a set with `project_id` stored the requested `keys` and `models`,
+  but `ProjectEvaluationJob` did not pass them on, so the run replayed every
+  enabled scenario under the agent's own model. It now replays the ones
+  asked for.
 
 ## [1.9.9] - 2026-11-18
 
