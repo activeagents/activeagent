@@ -116,8 +116,16 @@ and a run whose worker dies stays running as before.
   string, which dropped the block's `cache_control` (or `citations`), so a
   prompt marked for caching was never cached. Only a block holding nothing
   but its text is shortened now.
-- **Sampled evaluation scores stay between zero and one** (`actionagent`). Empty answers and nonpositive thresholds produce finite scores. Sampled text rules use the same pattern matching as scenario evaluations.
-
+- **Rule criteria score between 0 and 1** (`activeagent`, `actionagent`). In
+  a dashboard evaluation over sampled traffic, `min_length` with
+  `chars: 0` scored an empty answer as `NaN`, and a negative `ms` or
+  `output_tokens` gave `max_latency_ms` or `token_budget` a negative
+  score, as it also did in scenario evaluations. A non-positive threshold
+  now scores like the smallest one that means anything. Sampled
+  `contains` and `not_contains` also match the way scenario evaluations
+  do: as literal text first, then as a regex under the same one-second
+  timeout, so `"v(2)"` finds `v(2)` and a pathological pattern no longer
+  stalls the sampling job.
 - **A catalog set run against a project keeps its selection** (`actionagent`).
   Running a set with `project_id` stored the requested `keys` and `models`,
   but `ProjectEvaluationJob` did not pass them on, so the run replayed every
