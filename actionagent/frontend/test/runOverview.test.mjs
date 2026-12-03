@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
   calledTools, explainResult, findings, overviewHeadline, overviewLede, passNeedsText, readViewChoice, verdictPill, writeViewChoice,
@@ -112,4 +113,34 @@ test('the view choice is remembered, and anything else in storage reads as unset
   assert.equal(readViewChoice({ getItem: () => 'light' }), null);
   assert.equal(readViewChoice({ getItem: () => { throw new Error('denied'); } }), null);
   assert.equal(readViewChoice(null), null);
+});
+
+// The same cases hold lib/active_agent/evals/overview.rb, the copy the HTML
+// and Markdown reports are written from (test/evals/overview_test.rb).
+const words = JSON.parse(readFileSync(new URL('./fixtures/run-overview-words.json', import.meta.url), 'utf8'));
+
+test('the shared fixture: headlines', () => {
+  words.headlines.forEach(({ text, status, ...rest }) => assert.equal(overviewHeadline({ run: { status }, ...rest }), text));
+});
+
+test('the shared fixture: paragraphs', () => {
+  words.ledes.forEach(({ text, status, delta, ...rest }) => (
+    assert.equal(overviewLede({ run: { status }, delta: delta ? { text: delta } : null, ...rest }), text)
+  ));
+});
+
+test('the shared fixture: what a pass needs', () => {
+  words.needs.forEach(({ text, expectations, threshold }) => (
+    assert.equal(passNeedsText({ expectations }, threshold == null ? undefined : { threshold }), text)
+  ));
+});
+
+test('the shared fixture: verdicts', () => {
+  words.pills.forEach(({ result, running = false, ...pill }) => assert.deepEqual(verdictPill(result, { running }), pill));
+});
+
+test('the shared fixture: findings', () => {
+  const { columns, results, fix_items: fixItems, expected } = words.findings;
+  const found = findings(fixItems, results.map(({ summary, ...result }) => ({ ...result, diagnosis: { summary } })), columns);
+  assert.deepEqual(found.map(({ title, happened, fix, scope, tone }) => ({ title, happened, fix, scope, tone })), expected);
 });

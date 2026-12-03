@@ -76,7 +76,24 @@ system preference. It is the same page the dashboard serves at
 *Copy as Markdown* buttons (with a fallback where the Clipboard API is
 refused); nothing is loaded from outside the file.
 
-The Markdown has the same content as the page, in GitHub-flavored Markdown,
+The page opens on the run's **Overview**, written for someone who was not
+there for the run and may never see the dashboard: the result in one
+sentence (`claude-sonnet-5 passed 6 of 8 scenarios`), a paragraph for what
+ran and what it cost, **What we found** — one card per fault with what
+happened and its fix — a pass bar per model, and **Scenario by scenario**:
+what the user asks, what a pass needs, and each model's verdict, with the
+reason, the tools called and the answer behind each row. Everything listed
+above follows it, folded under **Full details**. The dashboard's run page
+opens on the same Overview, from the same words: `ActiveAgent::Evals::Overview`
+writes the report's, `actionagent/frontend/utils/runOverview.mjs` the
+dashboard's, and one fixture
+(`actionagent/frontend/test/fixtures/run-overview-words.json`) is tested
+against both, so a downloaded report reads like the page the team sees.
+`report.overview_headline`, `report.overview_lede` and
+`report.overview_findings` return the pieces.
+
+The Markdown opens on the Overview's headline and paragraph, then has the
+same content as the page's full details, in GitHub-flavored Markdown,
 because GitHub strips the page's styles when it is pasted into a pull
 request: the model table and the run's cost, the best model with the
 verdict's rationale, the comparison, the scenario × model matrix, every

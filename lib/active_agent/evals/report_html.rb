@@ -15,8 +15,11 @@ module ActiveAgent
     # is ReportMarkdown's, embedded in a hidden textarea, so the page copies
     # exactly what the dashboard and the CLI write.
     #
-    # Same content as Report#to_markdown, laid out the way the dashboard's
-    # suite card is: header and stat tiles, the MODELS panel with the judge's
+    # It opens on the run's Overview (ReportOverview): the result in a
+    # sentence, what was found, a bar per model and each scenario with the
+    # reason behind its verdict. Under "Full details" comes the same
+    # content as Report#to_markdown, laid out the way the dashboard's
+    # Details view is: metadata chips and stat tiles, the MODELS panel with the judge's
     # pick and verdict, the SCENARIOS matrix, a per-scenario disclosure with
     # every answer, and WHAT TO FIX cards from Report#fix_items.
     module ReportHtml
@@ -45,7 +48,12 @@ module ActiveAgent
           </head>
           <body>
           <main class="page">
-          #{html_header(title)}
+          #{html_overview_header(title)}
+          #{html_overview}
+          <details class="full">
+          <summary>Full details<span>costs and timing, the model comparison, every answer and each fix with its actions</span></summary>
+          <div class="full-body">
+          #{html_header}
           #{html_stat_tiles}
           <section class="card">
           #{html_models_panel}
@@ -54,6 +62,8 @@ module ActiveAgent
           #{html_fixes}
           #{html_footer}
           </section>
+          </div>
+          </details>
           </main>
           #{markdown_store("md-report", to_markdown)}
           <script>#{COPY_SCRIPT}</script>
@@ -232,6 +242,9 @@ module ActiveAgent
           "}",
           DesignTokens.css(scope: ":root.theme-dark", tokens: DesignTokens::DARK, color_scheme: "dark"),
           STYLES,
+          ReportOverview::OVERVIEW_STYLES,
+          ".ov-grid { grid-template-columns: minmax(220px, 1.7fr) minmax(170px, 1.2fr) repeat(#{@models.size}, minmax(118px, 0.6fr)); }",
+          ".ov-inner { min-width: #{420 + 142 * @models.size}px; }",
           ".mx { grid-template-columns: minmax(240px, 1.6fr) 150px repeat(#{@models.size}, minmax(170px, 1fr)) 120px; }",
           # One rule per model: with that chip checked, hide every fix card
           # attributed to other models (cards attributed to none stay).
@@ -243,17 +256,12 @@ module ActiveAgent
       # One chip per scalar metadata value — an array or a hash (the judge's
       # trace ids, say) is a record, not a label — then the release when the
       # report names one, and the judge with its calls and spend.
-      def html_header(title)
+      def html_header
         chips = metadata_chips.map { |key, value| html_chip(key, value) }
         chips << html_chip("release", release_label) if release_label
         chips << html_chip("judge", judge_chip_text)
 
-        <<~HEADER
-          <header>
-          <div class="title-row"><h1>#{h(title)}</h1>#{copy_button('md-report', label: 'Copy as Markdown', title: 'Copy the whole report as GitHub-flavored Markdown')}</div>
-          <div class="chips">#{chips.join}</div>
-          </header>
-        HEADER
+        %(<header><div class="chips">#{chips.join}</div></header>)
       end
 
       def html_chip(key, value)

@@ -24,6 +24,7 @@ module ActiveAgent
 
       def to_markdown
         lines = [ "# #{markdown_title}", "" ]
+        lines.concat(overview_markdown_lines) if @results.any?
         lines << judged_by_line
         lines << ""
         lines << trials_line << "" if trials > 1

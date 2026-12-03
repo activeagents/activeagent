@@ -1,0 +1,536 @@
+{
+  "_note": "The Overview's wording, checked against utils/runOverview.mjs (test/runOverview.test.mjs) and lib/active_agent/evals/overview.rb (test/evals/overview_test.rb). Synthetic cases.",
+  "headlines": [
+    {
+      "status": "complete",
+      "bars": [
+        {
+          "short": "a",
+          "passed": 6,
+          "total": 8
+        }
+      ],
+      "text": "6 of 8 scenarios passed"
+    },
+    {
+      "status": "complete",
+      "bars": [
+        {
+          "short": "a",
+          "passed": 8,
+          "total": 8
+        }
+      ],
+      "text": "All 8 scenarios passed"
+    },
+    {
+      "status": "complete",
+      "bars": [
+        {
+          "short": "a",
+          "passed": 1,
+          "total": 1
+        }
+      ],
+      "text": "All 1 scenario passed"
+    },
+    {
+      "status": "complete",
+      "bars": [
+        {
+          "short": "a",
+          "passed": 5,
+          "total": 8
+        },
+        {
+          "short": "b",
+          "passed": 6,
+          "total": 8
+        }
+      ],
+      "text": "b passed 6 of 8 scenarios"
+    },
+    {
+      "status": "complete",
+      "bars": [
+        {
+          "short": "a",
+          "passed": 6,
+          "total": 8
+        },
+        {
+          "short": "b",
+          "passed": 6,
+          "total": 8
+        }
+      ],
+      "text": "Both models passed 6 of 8 scenarios"
+    },
+    {
+      "status": "complete",
+      "bars": [
+        {
+          "short": "a",
+          "passed": 6,
+          "total": 8
+        },
+        {
+          "short": "b",
+          "passed": 6,
+          "total": 8
+        },
+        {
+          "short": "c",
+          "passed": 2,
+          "total": 8
+        }
+      ],
+      "text": "a and b passed 6 of 8 scenarios"
+    },
+    {
+      "status": "complete",
+      "bars": [
+        {
+          "short": "a",
+          "passed": 8,
+          "total": 8
+        },
+        {
+          "short": "b",
+          "passed": 8,
+          "total": 8
+        },
+        {
+          "short": "c",
+          "passed": 8,
+          "total": 8
+        }
+      ],
+      "text": "All 3 models passed all 8 scenarios"
+    },
+    {
+      "status": "complete",
+      "bars": [
+        {
+          "short": "a",
+          "passed": 3,
+          "total": 8
+        },
+        {
+          "short": "b",
+          "passed": null,
+          "total": null
+        }
+      ],
+      "text": "3 of 8 scenarios passed"
+    },
+    {
+      "status": "complete",
+      "bars": [],
+      "totals": {
+        "passed": 2,
+        "total": 4
+      },
+      "text": "2 of 4 scenarios passed"
+    },
+    {
+      "status": "complete",
+      "bars": [],
+      "totals": {
+        "passed": 0,
+        "total": 0
+      },
+      "text": "Nothing was scored"
+    },
+    {
+      "status": "running",
+      "bars": [],
+      "settled": 3,
+      "expected": 16,
+      "text": "Running — 3 of 16 replays in"
+    },
+    {
+      "status": "pending",
+      "bars": [],
+      "text": "Running…"
+    },
+    {
+      "status": "failed",
+      "bars": [
+        {
+          "short": "a",
+          "passed": 1,
+          "total": 8
+        }
+      ],
+      "text": "This run stopped before it finished"
+    }
+  ],
+  "ledes": [
+    {
+      "status": "complete",
+      "runNumber": 2,
+      "agentName": "Support",
+      "scenarioCount": 8,
+      "modelCount": 2,
+      "judgedBy": "rules",
+      "duration": "3m 10s",
+      "cost": "~$0.02",
+      "delta": "+2 passed vs #1",
+      "text": "Run #2 replayed 8 scenarios through @Support against 2 models, scored by each scenario's own rules. It took 3m 10s and cost ~$0.02. +2 passed vs #1."
+    },
+    {
+      "status": "complete",
+      "agentName": "Support",
+      "scenarioCount": 1,
+      "modelCount": 1,
+      "judgedBy": "gpt-5-mini",
+      "delta": "first run",
+      "text": "This run replayed 1 scenario through @Support, judged by gpt-5-mini."
+    },
+    {
+      "status": "complete",
+      "scenarioCount": 5,
+      "modelCount": 2,
+      "judgedBy": "rules",
+      "cost": "$0.0100",
+      "delta": "same as #3",
+      "text": "This run replayed 5 scenarios against 2 models, scored by each scenario's own rules. It cost $0.0100. Same as #3."
+    },
+    {
+      "status": "running",
+      "runNumber": 3,
+      "scenarioCount": 2,
+      "modelCount": 1,
+      "judgedBy": "rules",
+      "sandbox": "acme/shop@main",
+      "duration": "1m",
+      "text": "Run #3 is replaying 2 scenarios, with acme/shop@main, scored by each scenario's own rules."
+    },
+    {
+      "status": "failed",
+      "runNumber": 4,
+      "agentName": "Support",
+      "scenarioCount": 2,
+      "modelCount": 3,
+      "judgedBy": "rules",
+      "text": "Run #4 was asked to replay 2 scenarios through @Support against 3 models, scored by each scenario's own rules."
+    }
+  ],
+  "needs": [
+    {
+      "expectations": {
+        "tools": [
+          "lookup_order"
+        ]
+      },
+      "text": "A call to lookup_order"
+    },
+    {
+      "expectations": {
+        "tools": [
+          "a",
+          "b",
+          "c"
+        ]
+      },
+      "text": "A call to a, b or c"
+    },
+    {
+      "expectations": {
+        "tools": [
+          "a"
+        ],
+        "contains": [
+          "5521"
+        ]
+      },
+      "text": "A call to a and a reply that mentions 5521"
+    },
+    {
+      "expectations": {
+        "tools": [
+          "a"
+        ],
+        "contains": [
+          "x",
+          "y"
+        ],
+        "not_contains": [
+          "z"
+        ]
+      },
+      "text": "A call to a, a reply that mentions x and y, and no mention of z"
+    },
+    {
+      "expectations": {
+        "contains": [
+          "30 days"
+        ]
+      },
+      "text": "A reply that mentions 30 days"
+    },
+    {
+      "expectations": {
+        "not_contains": "sunny"
+      },
+      "text": "No mention of sunny"
+    },
+    {
+      "expectations": {},
+      "text": "A reply that scores 70% or more"
+    },
+    {
+      "expectations": {},
+      "threshold": 0.85,
+      "text": "A reply that scores 85% or more"
+    }
+  ],
+  "pills": [
+    {
+      "result": {
+        "status": "passed",
+        "score": 0.97
+      },
+      "tone": "success",
+      "text": "pass 97%",
+      "title": "Passed"
+    },
+    {
+      "result": {
+        "status": "passed"
+      },
+      "tone": "success",
+      "text": "pass",
+      "title": "Passed"
+    },
+    {
+      "result": {
+        "status": "failed",
+        "fault": "low_quality",
+        "score": 0.55
+      },
+      "tone": "error",
+      "text": "low quality 55%",
+      "title": "The answer was not good enough"
+    },
+    {
+      "result": {
+        "status": "failed",
+        "fault": "expected_tool_not_called",
+        "score": 0.4
+      },
+      "tone": "error",
+      "text": "skipped a tool",
+      "title": "The agent skipped a tool it was expected to use"
+    },
+    {
+      "result": {
+        "status": "failed",
+        "fault": "tool_error"
+      },
+      "tone": "error",
+      "text": "tool error",
+      "title": "A tool returned an error"
+    },
+    {
+      "result": {
+        "status": "failed",
+        "fault": "missing_capability"
+      },
+      "tone": "error",
+      "text": "could not do it",
+      "title": "The agent has no way to do what was asked"
+    },
+    {
+      "result": {
+        "status": "failed",
+        "fault": "ungrounded_answer"
+      },
+      "tone": "error",
+      "text": "did not check",
+      "title": "The agent answered without checking"
+    },
+    {
+      "result": {
+        "status": "failed",
+        "fault": "forbidden_content"
+      },
+      "tone": "error",
+      "text": "said too much",
+      "title": "The answer said something it should not"
+    },
+    {
+      "result": {
+        "status": "failed",
+        "fault": "missing_content"
+      },
+      "tone": "error",
+      "text": "left something out",
+      "title": "The answer left out something it needed to say"
+    },
+    {
+      "result": {
+        "status": "failed",
+        "fault": "judge_unavailable"
+      },
+      "tone": "warning",
+      "text": "not judged",
+      "title": "The judge could not score the answer"
+    },
+    {
+      "result": {
+        "status": "failed",
+        "fault": "something_new",
+        "score": 0.1
+      },
+      "tone": "error",
+      "text": "something new",
+      "title": "Something new"
+    },
+    {
+      "result": {
+        "status": "failed",
+        "score": 0.2
+      },
+      "tone": "error",
+      "text": "failed 20%",
+      "title": "Something went wrong"
+    },
+    {
+      "result": {
+        "status": "errored"
+      },
+      "tone": "warning",
+      "text": "error",
+      "title": "The replay hit an error before the agent answered"
+    },
+    {
+      "result": null,
+      "tone": "muted",
+      "text": "—",
+      "title": "Not part of this run"
+    },
+    {
+      "result": {
+        "status": "pending"
+      },
+      "running": true,
+      "tone": "muted",
+      "text": "waiting",
+      "title": "This replay has not finished yet"
+    }
+  ],
+  "findings": {
+    "columns": [
+      "a",
+      "openrouter/b"
+    ],
+    "results": [
+      {
+        "scenario_key": "s1",
+        "model": "a",
+        "fault": "tool_error",
+        "summary": "Tool x failed."
+      },
+      {
+        "scenario_key": "s2",
+        "model": "a",
+        "fault": "missing_capability",
+        "summary": "Declined."
+      },
+      {
+        "scenario_key": "s2",
+        "model": "openrouter/b",
+        "fault": "missing_capability",
+        "summary": "Declined."
+      },
+      {
+        "scenario_key": "s3",
+        "model": "openrouter/b",
+        "fault": "low_quality",
+        "summary": "Scored 40%."
+      }
+    ],
+    "fix_items": [
+      {
+        "kind": "fault",
+        "fault": "tool_error",
+        "count": 1,
+        "scenario_keys": [
+          "s1"
+        ],
+        "models": [
+          "a"
+        ],
+        "recommendation": "Fix x."
+      },
+      {
+        "kind": "fault",
+        "fault": "missing_capability",
+        "count": 2,
+        "scenario_keys": [
+          "s2"
+        ],
+        "models": [],
+        "recommendation": "Add a tool."
+      },
+      {
+        "kind": "fault",
+        "fault": "low_quality",
+        "count": 1,
+        "scenario_keys": [
+          "s3"
+        ],
+        "models": [
+          "openrouter/b"
+        ],
+        "recommendation": ""
+      },
+      {
+        "kind": "instruction",
+        "fault": "instruction change",
+        "count": 1,
+        "scenario_keys": [
+          "s1",
+          "s3"
+        ],
+        "models": [
+          "a"
+        ],
+        "recommendation": "Clarify.",
+        "quote": "Ask first."
+      }
+    ],
+    "expected": [
+      {
+        "title": "The agent has no way to do what was asked",
+        "happened": "Declined.",
+        "fix": "Add a tool.",
+        "scope": "1 scenario · both models",
+        "tone": "error"
+      },
+      {
+        "title": "A tool returned an error",
+        "happened": "Tool x failed.",
+        "fix": "Fix x.",
+        "scope": "1 scenario · a",
+        "tone": "error"
+      },
+      {
+        "title": "The answer was not good enough",
+        "happened": "Scored 40%.",
+        "fix": null,
+        "scope": "1 scenario · b",
+        "tone": "error"
+      },
+      {
+        "title": "The judge suggests changing the instructions",
+        "happened": "“Ask first.”",
+        "fix": "Clarify.",
+        "scope": "2 scenarios · a",
+        "tone": "info"
+      }
+    ]
+  }
+}

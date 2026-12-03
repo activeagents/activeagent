@@ -24,6 +24,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Markdown and Copy link sit under the headline. The console is unchanged
   and one click away as **Details**; the browser remembers the choice, and
   a link to one scenario result still opens its row in Details.
+- **A run's report opens on the same Overview** (`activeagent`).
+  `Report#to_html` — the page the dashboard frames as a run's report and
+  the file it downloads — led with stat tiles and the scenario matrix. It
+  now opens on the Overview the dashboard's run page shows: the headline
+  and paragraph, What we found with a fix per finding, a pass bar per
+  model, and each scenario with what a pass needs, each model's verdict
+  and, behind the row, the reason, the tools called and the answer. The
+  earlier content is unchanged under **Full details**, and the page stacks
+  to one column on a phone. `Report#to_markdown` opens on the headline and
+  paragraph. The words are `ActiveAgent::Evals::Overview`'s, held to the
+  dashboard's by a fixture both suites test, and `overview_headline`,
+  `overview_lede` and `overview_findings` are public on a report.
 
 ### Fixed
 

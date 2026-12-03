@@ -1138,10 +1138,32 @@ class EvalsReportTest < ActiveSupport::TestCase
                "one more point on the suite's bar and the All row's 9/12 falls short"
   end
 
+  def test_the_html_and_markdown_open_on_the_overview_and_fold_the_figures_under_full_details
+    html = report.to_html
+    headline = report.overview_headline
+
+    assert_match(/\A\S+ passed \d of 5 scenarios\z|\ABoth models passed/, headline)
+    assert_includes html, "<h1>#{CGI.escapeHTML(headline)}</h1>"
+    assert_includes html, %(<p class="ov-lede">#{CGI.escapeHTML(report.overview_lede)}</p>)
+    assert_operator html.index("<h2>What we found</h2>"), :<, html.index("<h2>Results</h2>")
+    assert_operator html.index("<h2>Results</h2>"), :<, html.index("<h2>Scenario by scenario</h2>")
+    assert_operator html.index("<h2>Scenario by scenario</h2>"), :<, html.index(%(<details class="full">))
+    assert_operator html.index(%(<details class="full">)), :<, html.index(%(<section class="stats">)), "the tiles are Full details'"
+    assert_equal 5, html.scan(%(<details class="ov-row")).size, "one row per scenario"
+    assert_equal report.overview_findings.size, html.scan(%(<div class="ov-finding">)).size
+    assert_equal report.fix_items.size, report.overview_findings.size
+    report.overview_findings.each { |finding| assert_includes html, "<h3>#{CGI.escapeHTML(finding['title'])}</h3>" }
+    assert_equal 2, html.scan(%(<div class="ov-bar">)).size, "one bar per model"
+    assert_match(/<span class="ov-pill (success|error|warning)" title="[^"]+">[^<]+<\/span>/, html)
+
+    assert_equal "**#{headline}.** #{report.overview_lede}", report.to_markdown.lines[2].chomp
+    assert_not_includes Report.new(results: [], models: models).to_markdown, "**Nothing was scored"
+  end
+
   def test_to_h_and_the_markdown_name_the_trials_only_when_a_scenario_was_replayed
     assert_not report.to_h.key?("trials")
     assert report.to_h["results"].none? { |entry| entry.key?("trial") }, "a single-trial report serializes as an earlier gem wrote it"
-    assert_not_includes report.to_markdown, "replayed"
+    assert_not_includes report.to_markdown, "was replayed"
 
     hash = trial_report.to_h
     assert_equal 3, hash["trials"]

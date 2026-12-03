@@ -604,8 +604,11 @@ by scenario**: what the user asks, what a pass needs (`A call to
 lookup_order and a reply that mentions 5521`), and each model's verdict
 (`pass 94%`, `skipped a tool`, `low quality 55%`). Selecting a scenario
 shows, per model, why it passed or failed, the tools it called and its
-answer. **Open full report** leads to the run's shareable report page, next
-to Copy as Markdown and Copy link.
+answer. **Open full report** leads to the run's report page, next to Copy as
+Markdown and Copy link. The report — the page, and the HTML file it
+downloads for someone without access to the dashboard — opens on this same
+Overview, with the figures folded under **Full details** (see
+[Evaluations](/framework/evaluations)).
 
 **Details**, the other half of the toggle beside the suite's summary line,
 is the working view described below: every step with its cost and timing,

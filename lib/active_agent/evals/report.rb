@@ -7,6 +7,7 @@ module ActiveAgent
     # calls for, and the model that did best. Renders as a hash, JSON,
     # Markdown, or a self-contained HTML page (ReportHtml).
     class Report
+      include ReportOverview
       include ReportHtml
       include ReportMarkdown
 

@@ -1,6 +1,11 @@
 import { fmtScore } from './evalFormat.mjs';
 import { PASS_THRESHOLD, plural } from './evaluationRuns.mjs';
 
+// lib/active_agent/evals/overview.rb is the Ruby copy of these rules, which
+// the HTML and Markdown reports lead with. Both are held to one fixture,
+// test/fixtures/run-overview-words.json, so a wording changed here needs
+// the same change there, and the fixture.
+//
 // The words of a scenario run's Overview: the run read as a short report —
 // a headline, what was found, each model's result, and each scenario's
 // verdict with the reason behind it — rather than as the build console the
@@ -204,7 +209,7 @@ export const overviewHeadline = ({ run, bars = [], totals = { passed: 0, total: 
 // The paragraph under the headline: what ran, how long it took, what it
 // cost, and how it moved against the run before.
 export const overviewLede = ({
-  run, runNumber = null, agentName = 'agent', scenarioCount = 0, modelCount = 0, judgedBy = 'rules', duration = null, cost = null,
+  run, runNumber = null, agentName = null, scenarioCount = 0, modelCount = 0, judgedBy = 'rules', duration = null, cost = null,
   delta = null, sandbox = null,
 } = {}) => {
   if (!run) return '';
@@ -212,7 +217,7 @@ export const overviewLede = ({
   const verb = run.status === 'complete' ? 'replayed' : run.status === 'failed' ? 'was asked to replay' : 'is replaying';
   const against = modelCount > 1 ? ` against ${plural(modelCount, 'model')}` : '';
   const judge = judgedBy === 'rules' ? "scored by each scenario's own rules" : `judged by ${judgedBy}`;
-  const sentences = [`${subject} ${verb} ${plural(scenarioCount, 'scenario')} through @${agentName}${against}${sandbox ? `, with ${sandbox}` : ''}, ${judge}.`];
+  const sentences = [`${subject} ${verb} ${plural(scenarioCount, 'scenario')}${agentName ? ` through @${agentName}` : ''}${against}${sandbox ? `, with ${sandbox}` : ''}, ${judge}.`];
   if (run.status === 'complete') {
     const facts = [duration && `took ${duration}`, cost && `cost ${cost}`].filter(Boolean);
     if (facts.length) sentences.push(`It ${facts.join(' and ')}.`);
