@@ -111,7 +111,7 @@ jobs:
       # coupling — load_context(context_id:), add_user_message's attachments,
       # and the two persist_*_to_context overrides. The OTLP ingest file is
       # here because the source combination also takes activeagents-telemetry
-      # from source; under the released telemetry gem its tests skip.
+      # from source, ahead of the released gem.
       - name: Run the integration suite
         env:
           BUNDLE_GEMFILE: ${{ github.workspace }}/${{ matrix.gemfile }}

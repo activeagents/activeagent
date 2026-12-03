@@ -40,8 +40,7 @@ else
 end
 
 # activeagents-telemetry from source too, for what the dashboard does with a
-# telemetry gem newer than the released one (OpenTelemetry ingest needs 0.4).
-# Tests of those features skip under the released gem.
+# telemetry gem newer than the released one.
 gem "activeagents-telemetry",
   github: "activeagents/activeagents-telemetry",
   ref: ENV.fetch("ACTIVEAGENTS_TELEMETRY_REF", "main")

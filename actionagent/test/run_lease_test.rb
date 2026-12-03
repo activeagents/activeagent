@@ -112,7 +112,7 @@ class RunLeaseTest < ActiveSupport::TestCase
     assert @run.reload.complete?
   end
 
-  test "no lease is taken before migration 033 has run" do
+  test "no lease is taken before migration 036 has run" do
     seen = []
     ActionAgent::AgentRun.stub(:execution_leases?, false) do
       ActionAgent::AgentExecutionService.stub(:call, lease_seen(seen)) do
@@ -405,7 +405,7 @@ class RunLeaseExpiryTest < ActionDispatch::IntegrationTest
     assert_equal before, others.map { |run| run.reload.attributes }
   end
 
-  test "a run without a lease, such as one started before migration 033, is never expired" do
+  test "a run without a lease, such as one started before migration 036, is never expired" do
     run = leased_run(token: nil, expires_at: nil)
 
     assert_empty ActionAgent::AgentRun.lost
@@ -501,7 +501,7 @@ class RunLeaseExpiryTest < ActionDispatch::IntegrationTest
   end
 end
 
-# A host that upgraded the gem without running migration 033: the lease
+# A host that upgraded the gem without running migration 036: the lease
 # columns are gone from the table, so AgentRun has no execution_token or
 # execution_expires_at attribute at all. Every path that executes, records
 # or reads a run works as it did before leases, and none of them touches

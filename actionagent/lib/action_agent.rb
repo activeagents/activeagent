@@ -837,7 +837,7 @@ module ActionAgent
     # worker that finishes after that has its result discarded. Nothing is
     # executed again. 30 minutes by default: one provider call longer than
     # this, with no progress in between, is taken for a lost worker. nil
-    # takes no leases, as before migration 033.
+    # takes no leases, as before migration 036.
     # @return [ActiveSupport::Duration, nil]
     attr_accessor :run_lease_duration
 

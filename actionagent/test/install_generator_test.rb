@@ -316,6 +316,19 @@ class ActionAgentInstallGeneratorTest < Rails::Generators::TestCase
     connection&.drop_table(table, if_exists: true) if table
   end
 
+  # 034 and 035 shipped in 1.9.9, before the run leases did. An install
+  # upgraded from 1.9.9 therefore runs them first, and a fresh install must
+  # too, or the two would migrate in different orders.
+  test "a fresh install emits the run leases after the 1.9.9 migrations, as an upgrade from 1.9.9 does" do
+    run_generator [ "--skip-routes" ]
+    fresh = migration_version("add_agent_run_execution_leases")
+    assert_operator fresh, :>, migration_version("add_catalog_pass_bars")
+
+    FileUtils.rm(migration_file_name("db/migrate/add_agent_run_execution_leases.rb"))
+    run_generator [ "--skip-routes" ]
+    assert_operator migration_version("add_agent_run_execution_leases"), :>, migration_version("add_catalog_pass_bars")
+  end
+
   test "files in the numbered template directory that break the naming convention are not emitted" do
     with_numbered_templates(
       "001_create_widgets.rb.erb" => numbered_template("CreateWidgets"),
