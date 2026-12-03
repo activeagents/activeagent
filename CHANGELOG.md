@@ -79,6 +79,8 @@ and a run whose worker dies stays running as before.
   `instructions` were an array raised `ArgumentError: Message content must
   be a String` before any request. Each entry is now sent as its own system
   message.
+- **Anthropic beta flags reach the provider** (`activeagent`). Configured flags reach the Anthropic Messages header and the Amazon Bedrock InvokeModel request body, including requests that use MCP.
+
 - **Anthropic tool choice** (`activeagent`). The common `tool_choice: "none"`
   option now disables tool use without a conversion error.
 - **Ollama keeps parallel tool results apart** (`activeagent`). Before a

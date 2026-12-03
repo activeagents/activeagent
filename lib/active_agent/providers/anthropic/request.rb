@@ -94,8 +94,8 @@ module ActiveAgent
           # Step 6: Add betas parameter if using beta API
           if use_beta
             # Default to MCP beta version if not specified
-            beta_version = anthropic_beta || "mcp-client-2025-04-04"
-            transformed[:betas] = [ beta_version ]
+            beta_header = anthropic_beta.presence || "mcp-client-2025-04-04"
+            transformed[:betas] = beta_header.to_s.split(",").map(&:strip)
           end
 
           # Step 7: Create gem model - use Beta version if needed
