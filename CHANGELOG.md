@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Upgrading the dashboard: run `bin/rails generate action_agent:install --skip`
+and `bin/rails db:migrate` to install migration 033,
+`add_agent_run_execution_leases`. Until it runs, agent runs take no leases
+and a run whose worker dies stays running as before.
+
 ### Added
 
 - **OpenTelemetry ingest** (`actionagent`). The trace ingest endpoint
@@ -25,8 +30,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raised `NotImplementedError`, though OpenRouter serves an
   OpenAI-compatible `/embeddings` endpoint. The provider now sends
   embedding requests there, as the Requesty provider does.
+- **Azure OpenAI embeddings** (`activeagent`). `AzureProvider#embed` built
+  the request and then raised `NotImplementedError`. It now calls the
+  deployment's `/embeddings` endpoint. The Azure client's `auth_headers`
+  also accepts the options newer `openai` gem versions pass to it.
 
 ### Fixed
+
+- **Ollama `format` and `options` take effect** (`activeagent`). Requests
+  go to Ollama's OpenAI-compatible endpoint, which ignores the native
+  `format` and `options` fields, so `format: "json"`, a JSON schema and
+  `options: { num_predict: }` did nothing. They are now also sent as
+  `response_format`, `max_tokens` and the matching sampling parameters. A
+  value given at the top level wins.
+- **OpenRouter accepts a custom base URL** (`activeagent`). `base_url` was
+  read-only on the OpenRouter options, so passing it (or `uri_base`)
+  raised `ArgumentError`. The default endpoint is unchanged.
+- **RubyLLM embeddings report token usage** (`activeagent`).
+  `response.usage` was nil after an embedding even when the provider
+  reported prompt tokens. The input tokens are now summed across the
+  inputs. ruby_llm 1.x reports zero for an omitted count, so only positive
+  counts are kept there.
+- **OpenAI Chat cache writes are reported** (`activeagent`).
+  `prompt_tokens_details.cache_write_tokens` is now mapped to
+  `usage.cache_creation_tokens`, as the Anthropic provider already maps
+  its own field.
+- **Sampling parameters are dropped for prefixed model ids**
+  (`activeagent`). Model capability rules matched only a bare model name,
+  so a Bedrock id such as `eu.anthropic.claude-sonnet-5-v1:0` or a routed
+  `openai/gpt-5` kept `temperature` and `top_p` for a model that rejects
+  them. The region or vendor prefix and the `-vN:M` suffix are now ignored
+  when matching.
+- **The OpenAI providers load the `openai` gem 1.x** (`activeagent`).
+  The `openai` loader pinned the client gem to `~> 0.34`, so a bundle
+  holding openai 1.0 or later raised `LoadError` the moment any
+  OpenAI-family provider (OpenAI, OpenRouter, Ollama and the other
+  OpenAI-compatible providers) loaded. The loader and the gemspec's
+  development dependency now accept openai 0.34 through 1.x, and CI runs
+  the OpenAI, Azure, OpenRouter and Ollama provider tests against 1.3.
+- **Required tool choice works with OpenRouter** (`activeagent`). The
+  adapter now sends `tool_choice: "required"` and clears it after the
+  first tool call so the model can finish its response.
+- **RubyLLM keeps a tool's `input_schema`** (`activeagent`). A tool
+  defined with `input_schema` instead of `parameters` reached ruby_llm with
+  an empty schema, so the model was told the tool takes no arguments. The
+  provider now accepts either key, as the OpenAI providers do.
+- **Array instructions work with RubyLLM** (`activeagent`). An agent whose
+  `instructions` were an array raised `ArgumentError: Message content must
+  be a String` before any request. Each entry is now sent as its own system
+  message.
+- **Anthropic tool choice** (`activeagent`). The common `tool_choice: "none"`
+  option now disables tool use without a conversion error.
+- **Ollama keeps parallel tool results apart** (`activeagent`). Before a
+  request, consecutive same-role messages were merged, and parallel tool
+  calls append one `tool` message per call, so their results were
+  concatenated into a single message holding only the first
+  `tool_call_id`. Tool results and assistant messages with `tool_calls` are
+  no longer merged.
 
 - **RubyLLM totals count cached tokens** (`activeagent`). ruby_llm reports
   input apart from cache reads and writes, and the provider's
@@ -45,6 +105,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mock emitted `end_turn` in its stream but never recorded it, so
   `response.finish_reason` was `nil` after a streamed prompt, as it was not
   for the real providers. The mock now records it like they do.
+- **A Symbol `tool_choice` is cleared under RubyLLM** (`activeagent`). The
+  provider sends `tool_choice: :required` or `{ name: :get_weather }` to
+  RubyLLM, but the checks that clear a forced choice once the tool has run
+  compared Strings, so a Symbol choice forced every turn into another tool
+  call until `max_tool_turns` stopped it. Both forms are now cleared after
+  the tool is used, as the String forms already were.
+- **Anthropic keeps `cache_control` on a single text block** (`activeagent`).
+  A system prompt or message holding one text block was sent as a bare
+  string, which dropped the block's `cache_control` (or `citations`), so a
+  prompt marked for caching was never cached. Only a block holding nothing
+  but its text is shortened now.
+- **A catalog set run against a project keeps its selection** (`actionagent`).
+  Running a set with `project_id` stored the requested `keys` and `models`,
+  but `ProjectEvaluationJob` did not pass them on, so the run replayed every
+  enabled scenario under the agent's own model. It now replays the ones
+  asked for.
+- **Schema tools refuse a range filter that cannot apply** (`activeagent`).
+  A bound the column cannot read (`{"before" => "yesterday"}`,
+  `{"gt" => "thirty"}`, a blank or `nil` bound), an empty range object, and
+  a comparison on a string or boolean column were each answered as if they
+  had filtered: zero rows, every row, or a comparison with 0. Each now
+  returns the tool's error, as an unknown comparison already did.
+- **A run whose worker died is failed as lost instead of running forever**
+  (`actionagent`). Since a run is claimed once, a worker that died after
+  its claim left the run `running` for good: a redelivered job leaves a
+  running run alone. Each claim (the execution job's, the resume job's,
+  `Agent#test_execute`'s) now takes a lease (migration 033,
+  `config.run_lease_duration`, 30 minutes by default) that each LLM or
+  tool call renews. A running run whose lease ran out is failed with
+  `error_class` `ActionAgent::AgentRun::WorkerLost` when its page or the
+  run list is read, or when `ActionAgent::AgentRunExpiryJob` runs (not
+  scheduled by default). Nothing is executed again: the run's provider and
+  tool calls may already have taken effect. A worker that was only slow
+  has its result discarded, as a cancelled run's is, and a result now
+  only lands while the run holds its worker's lease, so whatever ended
+  the run first is kept. `test_execute` records its result the same way,
+  so a cancel during a synchronous test run is no longer overwritten. A
+  run with no lease, such as one running when the migration is installed,
+  is never failed as lost.
 
 ## [1.9.9] - 2026-11-18
 

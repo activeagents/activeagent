@@ -7,7 +7,7 @@ http_interactions:
       encoding: UTF-8
       string: '{"model":"google/gemini-2.0-flash-001","messages":[{"role":"user","content":"What''s
         the weather?"}],"tools":[{"type":"function","function":{"name":"get_weather","description":"Get
-        weather","parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"]}}}],"tool_choice":"any"}'
+        weather","parameters":{"type":"object","properties":{"location":{"type":"string"}},"required":["location"]}}}],"tool_choice":"required"}'
     headers:
       Accept-Encoding:
       - gzip;q=1.0,deflate;q=0.6,identity;q=0.3

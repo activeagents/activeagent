@@ -150,7 +150,7 @@ module ActiveAgent
 
         # Gets tool_choice bypassing gem validation
         #
-        # OpenRouter supports "any" which isn't valid in OpenAI gem types.
+        # Read the raw value so a cleared tool choice can be read as nil.
         #
         # @return [String, Hash, nil]
         def tool_choice
@@ -159,8 +159,7 @@ module ActiveAgent
 
         # Sets tool_choice bypassing gem validation
         #
-        # OpenRouter supports "any" which isn't valid in OpenAI gem types,
-        # so we bypass the gem's type validation by setting @data directly.
+        # Write the raw value so the tool loop can clear it with nil.
         #
         # @param value [String, Hash, nil]
         # @return [void]

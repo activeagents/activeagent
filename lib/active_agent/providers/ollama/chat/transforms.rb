@@ -98,13 +98,54 @@ module ActiveAgent
                 cleaned[key] = value
               end
 
+              map_to_openai_compatible_params(cleaned)
+            end
+
+            # Option keys with a direct equivalent on Ollama's /v1/chat/completions
+            OPENAI_COMPATIBLE_OPTIONS = {
+              num_predict: :max_tokens,
+              temperature: :temperature,
+              top_p: :top_p,
+              seed: :seed,
+              stop: :stop,
+              frequency_penalty: :frequency_penalty,
+              presence_penalty: :presence_penalty
+            }.freeze
+
+            # Copies format/options into their OpenAI-compatible fields
+            #
+            # Requests go to Ollama's OpenAI-compatible endpoint, which ignores the
+            # native top-level format/options fields. Explicit top-level params win.
+            #
+            # @param cleaned [Hash] cleaned request hash
+            # @return [Hash] request hash with OpenAI-compatible equivalents added
+            def map_to_openai_compatible_params(cleaned)
+              format = cleaned[:format]
+              if format && !cleaned.key?(:response_format)
+                if format.is_a?(Hash)
+                  cleaned[:response_format] = { type: "json_schema", json_schema: { name: "response", schema: format } }
+                elsif format.to_s == "json"
+                  cleaned[:response_format] = { type: "json_object" }
+                end
+              end
+
+              if cleaned[:options].is_a?(Hash)
+                cleaned[:options].symbolize_keys.each do |key, value|
+                  target = OPENAI_COMPATIBLE_OPTIONS[key]
+                  cleaned[target] = value if target && !value.nil? && !cleaned.key?(target)
+                end
+              end
+
               cleaned
             end
 
             # Groups consecutive same-role messages for Ollama
             #
             # Ollama requires consecutive messages with the same role to be merged
-            # by concatenating their content.
+            # by concatenating their content. Tool results and assistant messages
+            # carrying tool calls are never merged: each tool result is tied to
+            # its own tool_call_id (parallel calls produce consecutive tool
+            # messages), and merging would drop ids and calls.
             #
             # @param messages [Array<Hash>] array of message hashes
             # @return [Array<Hash>] grouped messages
@@ -113,7 +154,8 @@ module ActiveAgent
 
               grouped = []
               messages.each do |message|
-                if grouped.empty? || grouped.last[:role] != message[:role]
+                if grouped.empty? || grouped.last[:role] != message[:role] ||
+                    tool_message?(grouped.last) || tool_message?(message)
                   grouped << message.deep_dup
                 else
                   # Concatenate content for same-role messages
@@ -132,6 +174,12 @@ module ActiveAgent
               end
 
               grouped
+            end
+
+            # @param message [Hash]
+            # @return [Boolean] true for tool results and assistant tool calls
+            def tool_message?(message)
+              message[:role].to_s == "tool" || message[:tool_calls].present? || message.key?(:tool_call_id)
             end
           end
         end
