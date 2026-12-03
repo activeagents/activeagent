@@ -98,6 +98,44 @@ module ActiveAgent
                 cleaned[key] = value
               end
 
+              map_to_openai_compatible_params(cleaned)
+            end
+
+            # Option keys with a direct equivalent on Ollama's /v1/chat/completions
+            OPENAI_COMPATIBLE_OPTIONS = {
+              num_predict: :max_tokens,
+              temperature: :temperature,
+              top_p: :top_p,
+              seed: :seed,
+              stop: :stop,
+              frequency_penalty: :frequency_penalty,
+              presence_penalty: :presence_penalty
+            }.freeze
+
+            # Copies format/options into their OpenAI-compatible fields
+            #
+            # Requests go to Ollama's OpenAI-compatible endpoint, which ignores the
+            # native top-level format/options fields. Explicit top-level params win.
+            #
+            # @param cleaned [Hash] cleaned request hash
+            # @return [Hash] request hash with OpenAI-compatible equivalents added
+            def map_to_openai_compatible_params(cleaned)
+              format = cleaned[:format]
+              if format && !cleaned.key?(:response_format)
+                if format.is_a?(Hash)
+                  cleaned[:response_format] = { type: "json_schema", json_schema: { name: "response", schema: format } }
+                elsif format.to_s == "json"
+                  cleaned[:response_format] = { type: "json_object" }
+                end
+              end
+
+              if cleaned[:options].is_a?(Hash)
+                cleaned[:options].symbolize_keys.each do |key, value|
+                  target = OPENAI_COMPATIBLE_OPTIONS[key]
+                  cleaned[target] = value if target && !value.nil? && !cleaned.key?(target)
+                end
+              end
+
               cleaned
             end
 

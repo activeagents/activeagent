@@ -11,6 +11,7 @@ rescue LoadError
 end
 
 require_relative "../../../../lib/active_agent/providers/ollama/chat/transforms"
+require_relative "../../../../lib/active_agent/providers/ollama/chat/request"
 
 module Providers
   module Ollama
@@ -356,6 +357,67 @@ module Providers
           assert result[:messages][0][:content].is_a?(Array) || result[:messages][0][:content].is_a?(String)
           assert_equal "hi", result[:messages][1][:content]
           assert_equal "json", result[:format]
+        end
+
+        # OpenAI-compatible mapping of format/options
+        def cleanup_with(ollama_params, openai_hash = { messages: [], model: "llama3" })
+          gem_object = OpenStruct.new(data: {})
+          def gem_object.instance_variable_get(key)
+            @data ||= {}
+            key == :@data ? @data : super
+          end
+
+          transforms.cleanup_serialized_request(openai_hash, ollama_params, {}, gem_object)
+        end
+
+        test "cleanup_serialized_request maps format json to response_format" do
+          result = cleanup_with(format: "json")
+
+          assert_equal({ type: "json_object" }, result[:response_format])
+        end
+
+        test "cleanup_serialized_request maps format schema to json_schema response_format" do
+          schema = { type: "object", properties: { name: { type: "string" } } }
+          result = cleanup_with(format: schema)
+
+          assert_equal(
+            { type: "json_schema", json_schema: { name: "response", schema: schema } },
+            result[:response_format]
+          )
+        end
+
+        test "cleanup_serialized_request keeps explicit response_format over format" do
+          result = cleanup_with({ format: "json" }, { messages: [], response_format: { type: "text" } })
+
+          assert_equal({ type: "text" }, result[:response_format])
+        end
+
+        test "cleanup_serialized_request maps options with OpenAI equivalents" do
+          result = cleanup_with(options: { num_predict: 5, temperature: 0.2, num_ctx: 4096 })
+
+          assert_equal 5, result[:max_tokens]
+          assert_equal 0.2, result[:temperature]
+          refute result.key?(:num_ctx)
+        end
+
+        test "cleanup_serialized_request keeps explicit top-level params over options" do
+          result = cleanup_with({ options: { temperature: 0.2 } }, { messages: [], temperature: 0.9 })
+
+          assert_equal 0.9, result[:temperature]
+        end
+
+        test "request serialize maps options and format" do
+          request = ActiveAgent::Providers::Ollama::Chat::Request.new(
+            model: "llama3",
+            messages: [ { role: "user", content: "hi" } ],
+            format: "json",
+            options: { num_predict: 5, temperature: 0.2 }
+          )
+          result = request.serialize
+
+          assert_equal({ type: "json_object" }, result[:response_format])
+          assert_equal 5, result[:max_tokens]
+          assert_equal 0.2, result[:temperature]
         end
       end
     end
