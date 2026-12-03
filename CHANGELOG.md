@@ -36,6 +36,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   development dependency now accept openai 0.34 through 1.x, and CI runs
   the OpenAI provider, usage and docs tests against 1.3 beside the 0.34,
   0.35 and 0.69 legs.
+- **Required tool choice works with OpenRouter** (`activeagent`). The
+  adapter now sends `tool_choice: "required"` and clears it after the
+  first tool call so the model can finish its response.
 - **RubyLLM totals count cached tokens** (`activeagent`). ruby_llm reports
   input apart from cache reads and writes, and the provider's
   `usage.total_tokens` fell back to input plus output, so a prompt that

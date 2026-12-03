@@ -273,7 +273,7 @@ module Integration
                 }
               }
             ],
-            tool_choice: "any"
+            tool_choice: "required"
           }
           def common_format_tool_choice_required
             prompt(
@@ -346,6 +346,37 @@ module Integration
               tool_choice: { name: "get_weather" }
             )
           end
+        end
+
+        test "required tool choice is cleared after the first tool call" do
+          tool_call = {
+            id: "call_weather", type: "function",
+            function: { name: "get_weather", arguments: { location: "Boston" }.to_json }
+          }
+          replies = [
+            { message: { role: "assistant", tool_calls: [ tool_call ] }, finish_reason: "tool_calls" },
+            { message: { role: "assistant", content: "It's sunny in Boston." }, finish_reason: "stop" }
+          ]
+          responses = replies.map do |reply|
+            body = {
+              id: "weather-completion", object: "chat.completion", created: 1,
+              model: "google/gemini-2.0-flash-001", choices: [ reply.merge(index: 0) ]
+            }
+            { headers: { "Content-Type" => "application/json" }, body: body.to_json }
+          end
+          requests = []
+          stub_request(:post, "https://openrouter.ai/api/v1/chat/completions").to_return do |request|
+            requests << JSON.parse(request.body)
+            responses.fetch(requests.size - 1)
+          end
+
+          response = TestAgent.common_format_tool_choice_required.generate_now
+
+          assert_equal "It's sunny in Boston.", response.message.content
+          assert_equal 2, requests.size
+          assert_equal "required", requests.first["tool_choice"]
+          assert_equal "call_weather", requests.last["messages"].last["tool_call_id"]
+          assert_nil requests.last["tool_choice"]
         end
 
         ################################################################################

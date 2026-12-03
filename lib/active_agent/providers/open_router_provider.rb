@@ -53,11 +53,11 @@ module ActiveAgent
         super
       end
 
-      # Returns true if tool_choice == "any" (OpenRouter's equivalent of "required").
+      # Returns true if tool_choice == "required".
       #
       # @return [Boolean]
       def tool_choice_forces_required?
-        request.tool_choice == "any"
+        request.tool_choice == "required"
       end
 
       # Merges streaming delta into the message with role cleanup.
