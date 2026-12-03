@@ -70,6 +70,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   compared Strings, so a Symbol choice forced every turn into another tool
   call until `max_tool_turns` stopped it. Both forms are now cleared after
   the tool is used, as the String forms already were.
+- **Anthropic keeps `cache_control` on a single text block** (`activeagent`).
+  A system prompt or message holding one text block was sent as a bare
+  string, which dropped the block's `cache_control` (or `citations`), so a
+  prompt marked for caching was never cached. Only a block holding nothing
+  but its text is shortened now.
 
 ## [1.9.9] - 2026-11-18
 
