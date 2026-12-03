@@ -42,6 +42,32 @@ module ActiveAgent
         end
       end
 
+      # The traces that most need a look, worst first (traces_attention):
+      # those with negative feedback or a failure, and why.
+      def traces_attention(argv)
+        arguments = {}
+        argv = parse(argv, "traces attention [--agent SLUG] [--since 7d] [--limit N]") do |p|
+          p.on("--agent SLUG", "A dashboard agent's slug") { |v| arguments[:agent] = v }
+          p.on("--since DURATION", "How far back: minutes, or 30m, 6h, 7d (default 7d)") { |v| arguments[:since_minutes] = since_minutes(v) }
+          p.on("--limit N", "At most N traces (max 100)") { |v| arguments[:limit] = positive_integer(v, "--limit") }
+        end
+        return EXIT_SUCCESS unless argv
+        raise Error.new("unexpected arguments: #{argv.join(" ")}", exit_code: EXIT_USAGE) unless argv.empty?
+
+        payload = client.tool("traces_attention", arguments)
+        emit(payload) do
+          table(payload.fetch("traces", []), {
+            "TRACE" => ->(t) { t["short_id"] },
+            "TIME" => ->(t) { t["timestamp"] },
+            "AGENT" => ->(t) { [ t["agent"], t["action"] ].compact.join("#") },
+            "SCORE" => ->(t) { t.dig("attention", "score") },
+            "WHY" => ->(t) { Array(t.dig("attention", "reasons")).join(", ") },
+            "USER" => ->(t) { t.dig("attention", "user_reference") }
+          }, empty: "Nothing needs attention in the last #{payload["window_minutes"]} minutes.")
+          @out.puts "(more traces match; raise --limit or narrow the window)" if payload["truncated"]
+        end
+      end
+
       # One trace as the dashboard's trace page shows it: its spans, tool
       # calls and errors, with long values cut (traces_get).
       def traces_get(argv)

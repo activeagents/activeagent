@@ -44,6 +44,8 @@ use the trace ID and span ID recorded by your application's telemetry.
 | `comment` | Optional text, at most 5,000 characters. |
 | `span_id` | Optional recorded span ID within this trace, at most 128 characters. |
 | `user_reference` | Optional opaque end-user identifier, at most 255 characters. Avoid email addresses and unnecessary personal data. |
+| `source` | Optional `end_user` (the default) or `implicit`. `reviewer` is reserved for marks made in the dashboard. |
+| `signal` | Optional name for an implicit signal, such as `regenerated` or `abandoned`: lowercase letters, digits, `_`, `.` and `-`, at most 64 characters. Only with `source: "implicit"`. |
 
 Use one stable `feedback_id` per end user and target response/interaction. Retries
 with the same trace and feedback ID update that vote rather than adding another.
@@ -78,10 +80,75 @@ an empty state rather than a zero satisfaction score. These are user votes,
 separate from automated evaluations.
 
 The dashboard reads `GET <mount>/api/feedback` using the dashboard session.
-Optional query parameters are `agent_id`, `rating`, `from`, `to` and `page`.
+Optional query parameters are `agent_id`, `rating`, `source`, `trace` (a
+trace's record id or trace ID), `from`, `to` and `page`.
 Dates use `YYYY-MM-DD`. Response fields include `feedback`, `total`, `positive`,
 `negative`, `positive_percentage` and `page`. Reads and submissions both scope
 feedback through the associated workspace's traces.
+
+## Implicit signals
+
+Not every unhappy user presses thumbs down. When your application sees a user
+regenerate an answer, abandon a reply or rephrase the same question, report it
+as implicit feedback on the trace:
+
+```sh
+curl "$DASHBOARD_URL/api/feedback" \
+  -H "Authorization: Bearer $TELEMETRY_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{"feedback":{"trace_id":"trace-example","feedback_id":"regenerated-example","rating":"negative","source":"implicit","signal":"regenerated","user_reference":"user-example"}}'
+```
+
+The signal names are yours to choose. The dashboard shows them and counts
+them; it does not interpret them.
+
+## Review a trace in the dashboard
+
+Open a trace on the **Traces** page. Under its spans, **Your review** marks the
+trace good or bad with an optional note. Each dashboard user holds one review
+per trace: marking again replaces it and **Clear** removes it. The same panel
+lists every piece of feedback the trace holds, with its source.
+
+The dashboard writes reviews with `PUT <mount>/api/traces/:id/review`
+(`rating`, optional `comment`) and `DELETE <mount>/api/traces/:id/review`,
+using the dashboard session. The ingest key cannot create or overwrite a
+review.
+
+## Needs attention
+
+The **Needs attention** panel at the top of the Traces page ranks the traces
+most worth a person's time, over the last 24 hours, 7 days or 30 days. On an
+agent's own Traces tab it covers that agent only.
+
+A trace scores:
+
+| Observation | Points |
+| --- | --- |
+| Each end-user thumbs down | 3 |
+| A reviewer's bad mark | 3 |
+| Each negative implicit signal | 2 |
+| The trace failed | 2 |
+
+A trace a reviewer marked good leaves the list, whatever else it holds: someone
+has looked at it and judged it fine.
+
+The panel also groups the listed traces by end user and by session. To make
+that possible, set two attributes on the trace's root span, using the
+OpenTelemetry names:
+
+| Attribute | Meaning |
+| --- | --- |
+| `user.id` | An opaque identifier for the end user. Avoid email addresses. |
+| `session.id` | The conversation or session the interaction belongs to. |
+
+Feedback's own `user_reference` names the user when the trace does not carry
+`user.id`. Each report reads the 1,000 most recent negative feedback rows and
+the 1,000 most recent failed traces in its window.
+
+The same ranking is available outside the browser: `GET
+<mount>/api/feedback/attention` (`minutes`, `agent_id`, `limit`) with the
+dashboard session, the `traces_attention` MCP tool, and `activeagent traces
+attention`.
 
 Feedback currently attaches to ingested telemetry traces; a conversation that
 has not produced an ingested trace cannot receive feedback through this endpoint.

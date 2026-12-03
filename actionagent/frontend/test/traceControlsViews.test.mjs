@@ -25,7 +25,9 @@ before(async () => {
   window.ACTIVE_AGENT_DASHBOARD = { mountPath: '/dashboard' };
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   globalThis.fetch = async (url) => {
-    requests.push(String(url));
+    // The Needs attention panel's own request is not one of the view's trace
+    // queries, which are what these tests read.
+    if (!String(url).includes('/api/feedback/attention')) requests.push(String(url));
     return { ok: true, json: async () => payload };
   };
   const result = await build({
