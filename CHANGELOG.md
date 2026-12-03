@@ -30,17 +30,44 @@ and a run whose worker dies stays running as before.
   raised `NotImplementedError`, though OpenRouter serves an
   OpenAI-compatible `/embeddings` endpoint. The provider now sends
   embedding requests there, as the Requesty provider does.
+- **Azure OpenAI embeddings** (`activeagent`). `AzureProvider#embed` built
+  the request and then raised `NotImplementedError`. It now calls the
+  deployment's `/embeddings` endpoint. The Azure client's `auth_headers`
+  also accepts the options newer `openai` gem versions pass to it.
 
 ### Fixed
 
+- **Ollama `format` and `options` take effect** (`activeagent`). Requests
+  go to Ollama's OpenAI-compatible endpoint, which ignores the native
+  `format` and `options` fields, so `format: "json"`, a JSON schema and
+  `options: { num_predict: }` did nothing. They are now also sent as
+  `response_format`, `max_tokens` and the matching sampling parameters. A
+  value given at the top level wins.
+- **OpenRouter accepts a custom base URL** (`activeagent`). `base_url` was
+  read-only on the OpenRouter options, so passing it (or `uri_base`)
+  raised `ArgumentError`. The default endpoint is unchanged.
+- **RubyLLM embeddings report token usage** (`activeagent`).
+  `response.usage` was nil after an embedding even when the provider
+  reported prompt tokens. The input tokens are now summed across the
+  inputs. ruby_llm 1.x reports zero for an omitted count, so only positive
+  counts are kept there.
+- **OpenAI Chat cache writes are reported** (`activeagent`).
+  `prompt_tokens_details.cache_write_tokens` is now mapped to
+  `usage.cache_creation_tokens`, as the Anthropic provider already maps
+  its own field.
+- **Sampling parameters are dropped for prefixed model ids**
+  (`activeagent`). Model capability rules matched only a bare model name,
+  so a Bedrock id such as `eu.anthropic.claude-sonnet-5-v1:0` or a routed
+  `openai/gpt-5` kept `temperature` and `top_p` for a model that rejects
+  them. The region or vendor prefix and the `-vN:M` suffix are now ignored
+  when matching.
 - **The OpenAI providers load the `openai` gem 1.x** (`activeagent`).
   The `openai` loader pinned the client gem to `~> 0.34`, so a bundle
   holding openai 1.0 or later raised `LoadError` the moment any
   OpenAI-family provider (OpenAI, OpenRouter, Ollama and the other
   OpenAI-compatible providers) loaded. The loader and the gemspec's
   development dependency now accept openai 0.34 through 1.x, and CI runs
-  the OpenAI provider, usage and docs tests against 1.3 beside the 0.34,
-  0.35 and 0.69 legs.
+  the OpenAI, Azure, OpenRouter and Ollama provider tests against 1.3.
 - **Required tool choice works with OpenRouter** (`activeagent`). The
   adapter now sends `tool_choice: "required"` and clears it after the
   first tool call so the model can finish its response.
