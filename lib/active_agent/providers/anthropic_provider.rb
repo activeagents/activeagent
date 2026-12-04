@@ -43,6 +43,7 @@ module ActiveAgent
       def initialize(kwargs = {})
         super
 
+        context[:anthropic_beta] = options.anthropic_beta if options.anthropic_beta.present?
         self.json_format_retry_count = options.max_retries
       end
 
