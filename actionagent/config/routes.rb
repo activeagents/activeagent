@@ -44,6 +44,7 @@ ActionAgent::Engine.routes.draw do
 
     post "feedback", to: "feedback_ingest#create"
     get "feedback", to: "feedbacks#index"
+    get "feedback/attention", to: "feedbacks#attention"
 
     # A JSON API has no :new or :edit forms to serve.
     resources :agents, except: [ :new, :edit ] do
@@ -249,6 +250,9 @@ ActionAgent::Engine.routes.draw do
     # POST is the SDK's authenticated-by-token ingest above, GET is the
     # dashboard's session-authenticated read.
     resources :traces, only: [ :index, :show ], controller: "trace_reports", as: :trace_reports
+    # The signed-in user's own good/bad mark on a trace.
+    put "traces/:trace_id/review", to: "trace_reviews#update", as: :trace_review
+    delete "traces/:trace_id/review", to: "trace_reviews#destroy"
     resource :metrics, only: [ :show ], controller: "metrics"
 
     # Conversations (contexts, messages, generations) behind Interactions.
@@ -271,6 +275,12 @@ ActionAgent::Engine.routes.draw do
         delete "scenarios/:scenario_id", action: :destroy_scenario
       end
     end
+
+    # An evaluation's judge checked against the people who rated its agent's
+    # traces, and the reworded criteria that check proposes.
+    get "evaluations/:evaluation_id/calibration", to: "evaluation_calibrations#show", as: :evaluation_calibration
+    post "evaluations/:evaluation_id/calibration", to: "evaluation_calibrations#create"
+    post "evaluations/:evaluation_id/calibration/apply", to: "evaluation_calibrations#apply"
 
     # Scenario catalogs: YAML catalogs of scenarios (products, sets), imported
     # from a document, a file or a connected repository, exported as YAML,

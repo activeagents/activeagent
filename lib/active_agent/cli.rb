@@ -93,10 +93,10 @@ module ActiveAgent
       "login" => "Store a dashboard URL and API key as a profile",
       "logout" => "Remove a stored profile",
       "status" => "Check the URL and keys against the dashboard",
-      "evals" => "Evaluations: list, runs, run, report, import",
+      "evals" => "Evaluations: list, runs, run, calibration, report, import",
       "catalogs" => "Scenario catalogs: list, import (or preview), export",
       "agents" => "Agents: list, versions",
-      "traces" => "Telemetry traces: list, get, export, import",
+      "traces" => "Telemetry traces: list, attention, get, export, import",
       "version" => "Print the version"
     }.freeze
 
@@ -108,10 +108,10 @@ module ActiveAgent
       when "logout" then logout(argv)
       when "status" then status(argv)
       when "version" then print_version
-      when "evals" then subcommand("evals", argv, %w[list runs run report import])
+      when "evals" then subcommand("evals", argv, %w[list runs run calibration report import])
       when "catalogs" then subcommand("catalogs", argv, %w[list import export])
       when "agents" then subcommand("agents", argv, %w[list versions])
-      when "traces" then subcommand("traces", argv, %w[list get export import])
+      when "traces" then subcommand("traces", argv, %w[list attention get export import])
       else
         raise Error.new("unknown command '#{command}'. Commands: #{COMMANDS.keys.join(", ")}", exit_code: EXIT_USAGE)
       end

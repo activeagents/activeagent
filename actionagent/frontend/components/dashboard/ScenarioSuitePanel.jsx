@@ -18,6 +18,7 @@ import { RunRail, runRows } from './evaluations/RunsList';
 import RunHeader from './evaluations/RunHeader';
 import GateTable from './evaluations/GateTable';
 import CriteriaFooter from './evaluations/CriteriaFooter';
+import JudgeCalibration from './evaluations/JudgeCalibration';
 import { scenariosToText } from '../../utils/scenarioSuiteText.mjs';
 import {
   FixList, ModelsPanel, ScenarioDetail, ScenarioMatrix,
@@ -1145,6 +1146,8 @@ export default function ScenarioSuitePanel({
           )}
         </div>
       )}
+
+      <JudgeCalibration evaluation={evaluation} onChanged={onChanged} />
 
       {/* Footer. The run's total closes its spend line: the suite has no
           SpendStrip to carry it. */}

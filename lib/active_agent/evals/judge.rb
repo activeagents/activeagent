@@ -10,8 +10,9 @@ module ActiveAgent
     #     RubyLLM.chat(model: "claude-opus-5").with_instructions(instructions).ask(prompt).content
     #   end
     #
-    # A judge serves three different calls, and a block that accepts `kind:` is
-    # told which one it is serving — `:score`, `:recommend` or `:verdict` — so a
+    # A judge serves four different calls, and a block that accepts `kind:` is
+    # told which one it is serving — `:score`, `:recommend`, `:verdict` or
+    # `:revise` — so a
     # host can trace them apart, budget them apart, or score with a cheaper model
     # than it writes the verdict with:
     #
@@ -32,14 +33,16 @@ module ActiveAgent
                            '{"score": <float between 0.0 and 1.0>}'
       RECOMMEND_INSTRUCTIONS = "You diagnose why an AI agent failed a task and recommend the fix. Respond ONLY with JSON."
       VERDICT_INSTRUCTIONS = "You are an impartial evaluation judge comparing model cohorts. Respond ONLY with JSON."
+      REVISE_INSTRUCTIONS = "You improve the grading criteria an evaluation judge scores answers against, so its " \
+                            "scores match how people rated the same answers. Respond ONLY with JSON."
 
       attr_reader :label
 
       # @param label [String] how reports name the judge (usually its model)
       # @yieldparam instructions [String] the system prompt
       # @yieldparam prompt [String] the user prompt
-      # @yieldparam kind [Symbol] which call this is — `:score`, `:recommend` or
-      #   `:verdict`. Passed only to a block that accepts it.
+      # @yieldparam kind [Symbol] which call this is — `:score`, `:recommend`,
+      #   `:verdict` or `:revise`. Passed only to a block that accepts it.
       # @yieldreturn [String] the completion text
       # How much of a scenario's notes the judge reads. Where a suite's notes
       # are its grading rubric, a "Must not…" clause tends to come last, and a
@@ -181,6 +184,54 @@ module ActiveAgent
         return nil unless parsed && summaries.key?(parsed["winner"])
 
         { "winner" => parsed["winner"], "rationale" => parsed["rationale"].to_s }
+      end
+
+      # Rewords one criterion so the judge scores `disagreements` the way the
+      # people who rated them did. Each disagreement is an answer this
+      # criterion scored against a person's rating: `{ prompt:, answer:,
+      # rating:, comment:, score: }`. A criterion with no `config.prompt` is
+      # the task judgement (#score_task), and the revision is then a criterion
+      # to add.
+      #
+      # Returns a hash with `prompt` (the revised criterion), `rationale` and,
+      # when the people relied on something the judge is never shown,
+      # `missing_evidence`; nil when the judge proposes nothing usable.
+      def revise_criterion(criterion:, disagreements:)
+        current = criterion.dig("config", "prompt").presence
+        cases = disagreements.each_with_index.map do |example, index|
+          <<~CASE
+            Case #{index + 1}: the judge scored this #{format('%.2f', example[:score])}; a person rated it #{example[:rating]}.
+            #{"The person's comment: #{example[:comment].to_s.truncate(500)}\n" if example[:comment].present?}The user asked:
+            #{example[:prompt].to_s.truncate(600)}
+            The agent answered:
+            #{example[:answer].to_s.truncate(1_200)}
+          CASE
+        end.join("\n")
+
+        parsed = parse_object(ask(REVISE_INSTRUCTIONS, <<~PROMPT, :revise))
+          An evaluation judge scores an AI agent's answers from 0.0 to 1.0 against this criterion:
+          ---
+          #{current || '(none: the judge scores only whether the task the user asked for was done)'}
+          ---
+
+          On the cases below its score went against how a person rated the same answer.
+
+          #{cases}
+          Rewrite the criterion so a judge following it would score these cases as the people rated them, while
+          still scoring other answers sensibly. Keep it general: state what a good answer does and what a bad one
+          does, and do not mention these cases or their details. If the people relied on something the judge is
+          never shown (the judge reads only the user's message and the agent's answer), say what that is.
+          Respond ONLY with JSON:
+          {"prompt": "<the revised criterion>",
+           "rationale": "<two sentences at most on what the criterion missed>",
+           "missing_evidence": "<what the judge would need to see>" or null}
+        PROMPT
+
+        return nil unless parsed && parsed["prompt"].is_a?(String) && parsed["prompt"].present?
+
+        %w[prompt rationale missing_evidence].each_with_object({}) do |key, revision|
+          revision[key] = parsed[key].strip if parsed[key].is_a?(String) && parsed[key].present?
+        end
       end
 
       private

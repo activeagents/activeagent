@@ -7,6 +7,7 @@ import ScenarioSuitePanel from './ScenarioSuitePanel';
 import EvaluationForm from './evaluations/EvaluationForm';
 import EvaluationRunDetail from './evaluations/EvaluationRunDetail';
 import CriteriaFooter from './evaluations/CriteriaFooter';
+import JudgeCalibration from './evaluations/JudgeCalibration';
 import CopyMarkdownButton from './evaluations/CopyMarkdownButton';
 import CopyLinkButton from './evaluations/CopyLinkButton';
 import ModelLeaderboard from './evaluations/ModelLeaderboard';
@@ -743,6 +744,7 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
                         onOpen={(candidate) => openRunDetail(evaluation, candidate)}
                         testId="evaluation-runs-panel"
                       />
+                      <JudgeCalibration evaluation={evaluation} onChanged={fetchEvaluations} />
                       <CriteriaFooter
                         evaluation={evaluation}
                         run={run}

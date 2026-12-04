@@ -43,7 +43,7 @@ module ActionAgent
         judge_model: evaluation.judge_model,
         criteria: evaluation.criteria,
         compare_models: evaluation.compare_models,
-        config: evaluation.config,
+        config: evaluation.config.except(JudgeCalibration::CONFIG_KEY),
         sample_size: evaluation.sample_size,
         scenario_suite: evaluation.scenario_suite?,
         scenario_count: evaluation.scenarios.size,
