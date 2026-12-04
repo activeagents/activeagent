@@ -37,7 +37,7 @@ Gem::Specification.new do |spec|
   spec.add_dependency "railties", ">= 7.2", "<= 9.0"
   # Shared tracing core (Configuration, Span, Trace, Reporter) — the
   # framework's Telemetry module is a thin layer over this gem.
-  spec.add_dependency "activeagents-telemetry", "~> 0.1"
+  spec.add_dependency "activeagents-telemetry", "~> 0.4"
 
   spec.add_development_dependency "jbuilder", "~> 2.14"
 

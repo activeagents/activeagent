@@ -259,7 +259,7 @@ agent_run_expiry:
   that wait that long; `nil` takes no leases.
 - Cancelling a run does not stop a provider call already in flight; it
   keeps that call's result from being recorded.
-- A run already running when migration 033 was installed has no lease and
+- A run already running when migration 036 was installed has no lease and
   is never failed as lost. Cancel it if its worker is gone. Without the
   migration, runs take no leases and behave as before.
 

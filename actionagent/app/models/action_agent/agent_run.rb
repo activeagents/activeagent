@@ -170,7 +170,7 @@ module ActionAgent
       end
     end
 
-    # Whether migration 033's lease columns are installed. A host that
+    # Whether migration 036's lease columns are installed. A host that
     # upgraded the gem without running the generator takes no leases and
     # runs as before, instead of failing every claim on a missing column.
     def self.execution_leases?
@@ -394,7 +394,7 @@ module ActionAgent
 
     # Running runs whose lease ran out: no claim, renewal or result from
     # their worker within ActionAgent.run_lease_duration. A run without a
-    # lease (claimed before migration 033, or with leases off) is never
+    # lease (claimed before migration 036, or with leases off) is never
     # among them. Needs the lease columns (see .execution_leases?).
     scope :lost, ->(now = Time.current) {
       running.where.not(execution_token: nil).where(execution_expires_at: ..now)
