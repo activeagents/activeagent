@@ -22,6 +22,7 @@ All providers accept `mcps:`. 🟩 means the provider runs a remote `url:` serve
 | **DeepSeek**                  | 🟦             | 🟦                 | Ignores `mcp_servers` rather than rejecting it |
 | **Gemini**                    | 🟦             | 🟦                 | |
 | **Mock**                      | 🟦             | 🟦                 | Accepted, but Mock never emits tool calls |
+| **Morse**                     | 🟦             | 🟦                 | |
 | **Ollama**                    | 🟦             | 🟦                 | |
 | **OpenAI** (Chat Completions) | 🟦             | 🟦                 | |
 | **OpenAI** (Responses API)    | 🟩             | 🟦                 | |

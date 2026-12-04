@@ -35,6 +35,13 @@ and a run whose worker dies stays running as before.
   deployment's `/embeddings` endpoint. The Azure client's `auth_headers`
   also accepts the options newer `openai` gem versions pass to it.
 
+- **Morse as an OpenAI-compatible provider** (`activeagent`).
+  `service: "Morse"` generates through `https://inference.trymorse.ai/v1`,
+  a private inference API whose catalog includes uncensored open-weight
+  models (such as `z-ai/glm-5.3-flash-uncensored`) alongside standard
+  ones, with the key from `MORSE_API_KEY`; a thin subclass of the OpenAI
+  provider, like Runcrate.
+
 ### Fixed
 
 - **Ollama `format` and `options` take effect** (`activeagent`). Requests
