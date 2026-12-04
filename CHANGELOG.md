@@ -65,6 +65,14 @@ prompts, since cache reads and writes are now counted.
 - **OpenRouter accepts a custom base URL** (`activeagent`). `base_url` was
   read-only on the OpenRouter options, so passing it (or `uri_base`)
   raised `ArgumentError`. The default endpoint is unchanged.
+- **A subclass can switch its embedding provider** (`activeagent`).
+  `embed_with` merged the parent's `embed_options` over the new provider's
+  configuration, so a child that switched services kept the parent's
+  model, dimensions and credentials, and sent them to the new provider.
+  As `generate_with` already does, a child that switches provider now
+  starts from that provider's configuration, and one that names another
+  configuration for the same provider still inherits the parent's
+  options.
 - **RubyLLM embeddings report token usage** (`activeagent`).
   `response.usage` was nil after an embedding even when the provider
   reported prompt tokens. The input tokens are now summed across the

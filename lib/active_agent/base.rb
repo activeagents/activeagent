@@ -137,10 +137,11 @@ module ActiveAgent
     # @example
     #   embed_with :openai, model: "text-embedding-3-large"
     def self.embed_with(provider_reference, **agent_options)
+      previous_provider = embed_provider_klass
       self.embed_provider = provider_reference
 
       global_options    = provider_config_load(provider_reference)
-      inherited_options = self.embed_options || {}
+      inherited_options = previous_provider == embed_provider_klass ? (embed_options || {}) : {}
 
       self.embed_options = global_options.merge(inherited_options).merge(agent_options)
     end
