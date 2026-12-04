@@ -393,8 +393,10 @@ class McpDashboardToolsTest < ActionDispatch::IntegrationTest
 
   test "evaluations_calibrate queues a check that evaluations_calibration reads back" do
     assert_equal "none", structured(call_tool("evaluations_calibration", { evaluation_id: @suite.id })).dig("calibration", "status")
-    assert_equal true, call_tool("evaluations_calibrate", { evaluation_id: @suite.id }).dig("result", "isError"),
-      "a check started with no credentials for the judge"
+    # The host's own provider configuration counts as credentials, and the
+    # dummy app has one wherever its Rails credentials can be read (CI).
+    refused = ActiveAgent.stub(:configuration, {}) { call_tool("evaluations_calibrate", { evaluation_id: @suite.id }) }
+    assert_equal true, refused.dig("result", "isError"), "a check started with no credentials for the judge"
 
     ActionAgent::ProviderKey.create!(provider: "openrouter", credential: "sk-or-judge")
     started = structured(call_tool("evaluations_calibrate", { evaluation_id: @suite.id, limit: 5 }))
