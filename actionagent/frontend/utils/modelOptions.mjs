@@ -22,10 +22,10 @@ const INFERENCE_RULES = [
 ];
 
 // The providers a scenario run resolves a model name against:
-// ActionAgent::ScenarioEvaluationRunner::CANDIDATE_PROVIDERS. `mock` is the
-// framework's test double. The pickers never offer its models, but a name
-// whose first segment is `mock` still resolves to it.
-export const RUN_PROVIDERS = ['openai', 'anthropic', 'ollama', 'openrouter', 'mock'];
+// ActionAgent::ScenarioEvaluationRunner::CANDIDATE_PROVIDERS. This also
+// covers the framework's test double and explicit development CLI names.
+// The catalog only offers models from the providers enabled by the host.
+export const RUN_PROVIDERS = ['openai', 'anthropic', 'ollama', 'openrouter', 'mock', 'codex', 'claude_code'];
 
 // Returns `{ provider, model }` for a model name, as ModelSpec.parse resolves
 // it against `providers`. `provider` is null when the name names none, so the
