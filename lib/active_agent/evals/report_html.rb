@@ -321,7 +321,7 @@ module ActiveAgent
           else
             "agent only · #{plural(costs['priced'], 'scenario run')} priced"
           end
-        html_tile("Cost", fmt_cost(costs["total"], estimated: costs["estimated"]), sub)
+        html_tile(costs["total"] && incomplete_run_cost? ? "Known cost" : "Cost", fmt_cost(costs["total"], estimated: costs["estimated"]), sub)
       end
 
       def models_subline
@@ -623,10 +623,9 @@ module ActiveAgent
       # "~$0.0243 · judge ~$0.0015" under a cell: what this answer cost and
       # what judging it cost. A result with no cost at all shows no line.
       def html_cell_cost(result)
-        text = result_cost_text(result)
-        return "" if text.nil?
+        return "" if result.replay.cost.nil? && result.judge_usage.nil?
 
-        %(<div class="cost-line"#{cost_title_attr([ result ], estimated: result.estimated_cost?)}>#{h(text)}</div>)
+        %(<div class="cost-line"#{cost_title_attr([ result ], estimated: result.estimated_cost?)}>#{h(answer_cost(result))}</div>)
       end
 
       # The cost line under a trials cell: the replays' costs summed, the
@@ -646,15 +645,6 @@ module ActiveAgent
           parts << "judge #{fmt_cost(judge_costs.sum, estimated: results.any? { |result| estimated_usage?(result.judge_usage) })}"
         end
         %(<div class="cost-line"#{cost_title_attr(results, estimated: priced_from_tokens)}>#{h(parts.join(' · '))}</div>)
-      end
-
-      def result_cost_text(result)
-        judge_cost = result.judge_usage&.dig("cost")
-        return nil if result.replay.cost.nil? && judge_cost.nil?
-
-        parts = [ fmt_cost(result.replay.cost, estimated: result.estimated_cost?) ]
-        parts << "judge #{fmt_cost(judge_cost, estimated: estimated_usage?(result.judge_usage))}" if judge_cost
-        parts.join(" · ")
       end
 
       def html_calls(result, empty:)
@@ -712,7 +702,7 @@ module ActiveAgent
         [
           replay.duration_ms && fmt_ms(replay.duration_ms),
           replay.total_tokens.positive? ? "#{fmt_k(replay.total_tokens)} tokens" : nil,
-          result_cost_text(result)
+          "answer cost #{answer_cost(result)}"
         ].compact.join(" · ")
       end
 
@@ -732,7 +722,7 @@ module ActiveAgent
           if items.any?
             %(<div class="fixes">#{items.each_with_index.map { |item, index| html_fix_card(item, index) }.join}</div>)
           else
-            %(<div class="nothing">[+] nothing to fix</div>)
+            %(<div class="nothing">#{faulted.empty? ? "[+] nothing to fix" : "No suggested fixes recorded."}</div>)
           end
 
         <<~FIXES
@@ -867,7 +857,8 @@ module ActiveAgent
         costs = run_costs
         return nil if costs["total"].nil?
 
-        parts = [ "cost #{fmt_cost(costs['total'], estimated: costs['estimated'])}" ]
+        label = incomplete_run_cost? ? "known cost" : "cost"
+        parts = [ "#{label} #{fmt_cost(costs['total'], estimated: costs['estimated'])}" ]
         if judge_usage
           parts << "agent #{fmt_cost(costs['cost'], estimated: costs['estimated'])}"
           parts << "judge #{fmt_cost(costs['judge_cost'], estimated: judge_estimated?)}"

@@ -766,7 +766,7 @@ export default function ScenarioSuitePanel({
     >
       {!initialResultId && <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>{summary}</span>
-        <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span style={{ marginLeft: 'auto', minWidth: 0, maxWidth: '100%', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <Button size="sm" onClick={() => { setEditText(scenariosToText(scenarios)); setEditError(null); setEditing(!editing); }}>
             {editing ? 'Cancel' : 'Edit scenarios'}
           </Button>
@@ -777,7 +777,7 @@ export default function ScenarioSuitePanel({
             inputLabel="Models to run"
             placeholder="models, e.g. gpt-5-mini, ollama/qwen3:8b"
             title="Blank runs the suite's saved models, or the agent's own model when it has none. Prefix a typed name with its provider (ollama/llama3.2) when the name alone is ambiguous."
-            style={{ ...inputStyle, minWidth: 250, maxWidth: 420 }}
+            style={{ ...inputStyle, minWidth: 'min(250px, 100%)', maxWidth: 'min(420px, 100%)' }}
             testId="suite-models-picker"
           />
           {sandboxOptions.length > 0 && (
@@ -861,6 +861,7 @@ export default function ScenarioSuitePanel({
           loading={detailLoading}
           scenarios={matrixScenarios.filter(inRun)}
           group={groupFilter}
+          onGroupChange={setGroupFilter}
           resultsByKey={resultsByKey}
           results={results}
           fixItems={fixItems}

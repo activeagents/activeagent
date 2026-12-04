@@ -1,10 +1,30 @@
-import { fmtScore } from './evalFormat.mjs';
+import { fmtScore, fmtSpend } from './evalFormat.mjs';
 import { PASS_THRESHOLD, plural } from './evaluationRuns.mjs';
 
 // lib/active_agent/evals/overview.rb is the Ruby copy of these rules, which
 // the HTML and Markdown reports lead with. Both are held to one fixture,
 // test/fixtures/run-overview-words.json, so a wording changed here needs
 // the same change there, and the fixture.
+
+// One observation per completed model trial. Include failed attempts and
+// actual zero-cost trials. A judge call is evaluation overhead.
+export function answerStats(results) {
+  const settled = results.filter((r) => ['passed', 'failed', 'errored'].includes(r.status));
+  const priced = settled.filter((r) => r.cost != null && r.cost !== '' && Number.isFinite(Number(r.cost)));
+  return {
+    total: settled.length, passed: settled.filter((r) => r.status === 'passed').length,
+    priced: priced.length,
+    average: priced.length ? priced.reduce((sum, r) => sum + Number(r.cost), 0) / priced.length : null,
+    estimated: priced.some((r) => r.cost_source === 'estimated'),
+  };
+}
+
+export function averageAnswerCost(stats) {
+  if (!stats.total) return '—';
+  if (!stats.priced) return 'Price unavailable';
+  const coverage = stats.priced < stats.total ? ` (${stats.priced}/${stats.total} priced)` : '';
+  return fmtSpend(stats.average, { estimated: stats.estimated }) + coverage;
+}
 
 // A fault as a finding's headline: what happened, in a sentence a person
 // who has never seen the fault taxonomy can read.

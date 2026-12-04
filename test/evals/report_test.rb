@@ -298,8 +298,8 @@ class EvalsReportTest < ActiveSupport::TestCase
     assert block, "one block per scenario"
     assert_includes block, "<summary><code>s_order</code> Where is order &lt;b&gt;ABC-123&lt;/b&gt;? — ❌ gpt-5-mini · ❌ openrouter/meta-llama/llama-3.1-8b</summary>\n\n**Prompt**",
                     "the summary escapes HTML and a blank line lets GitHub render the Markdown inside"
-    assert_includes block, "| Model | Status | Score | Tools | Fault | Cost |"
-    assert_includes block, "| `openrouter/meta-llama/llama-3.1-8b` | ❌ failed | 50% | — | missing capability | — |"
+    assert_includes block, "| Model | Status | Score | Tools | Fault | Answer cost |"
+    assert_includes block, "| `openrouter/meta-llama/llama-3.1-8b` | ❌ failed | 50% | — | missing capability | Unpriced |"
     assert_includes block, "> &lt;img src=x onerror=alert(1)&gt; no such order", "an answer cannot open HTML inside the block"
     assert_includes block, "- Expects tools: `lookup_order`"
   end
@@ -355,7 +355,7 @@ class EvalsReportTest < ActiveSupport::TestCase
     assert_equal 1, visible(html).scan("Alice changed it on Monday.").size, "one visible answer per replay"
     assert_includes html, %(<span class="badge success">passed · 100%</span>)
     assert_includes html, %(<span class="badge error">failed · 50%</span>)
-    assert_includes html, "2.5s · 89 tokens · $0.0012", "a reported cost carries no estimate mark"
+    assert_includes html, "2.5s · 89 tokens · answer cost $0.0012", "a reported cost carries no estimate mark"
     assert_includes html, "<b>[!] tool error</b> — Tool index_status returned an error while answering."
     assert_includes html, "A call to <code>lookup_order</code>"
     assert_includes html, "<footer>"
@@ -539,6 +539,57 @@ class EvalsReportTest < ActiveSupport::TestCase
     run_usage = { "calls" => 1, "input_tokens" => 900, "output_tokens" => 60, "cost" => 0.004, "model" => "judge-1", "by_kind" => { "verdict" => 1 }, "source" => "meter" }
     Report.new(results: results, models: models, metadata: { "run" => 9, "judge_trace_ids" => %w[t1 t2], "sandbox" => { "id" => 1 } },
                judge_usage: run_usage, release: { "digest" => "abc123def456", "revision" => "deploy-7" }, **options)
+  end
+
+  def test_overview_compares_quality_and_answer_cost_per_trial_without_judge_overhead
+    example = scenario("q", "Find the title", group: "Catalog")
+    judge = { "calls" => 1, "cost" => 0.90, "source" => "reported" }
+    attempts = [
+      result(example, gpt, replay(answer: "found", cost: 0.03, metadata: { "cost_source" => "estimated" }), trial: 1),
+      result(example, gpt, replay(error: "timed out", cost: 0), trial: 2, score: nil),
+      result(example, llama, replay(answer: "found", metadata: { "judge_usage" => judge }))
+    ]
+    run = Report.new(results: attempts, models: models)
+    [ run.to_markdown, visible(run.to_html) ].each do |export|
+      assert_includes export, "Average answer cost ~$0.0150 (2/3 priced)"
+      assert_includes export, "Judge total $0.9000"
+      assert_includes export, "Unpriced · judge $0.9000"
+      assert_includes export, "Results by question family"
+    end
+    assert_includes run.to_markdown, "| Catalog | 2/3 · 67% | ~$0.0150 (2/3 priced) |"
+    assert_includes run.scenario_markdown("q"), "run error | $0.00"
+    assert_equal [ 1, 2 ], run.overview_bars.first.values_at("passed", "total")
+  end
+
+  def test_overview_with_a_failed_replay_and_no_recorded_fix
+    failed = Result.new(scenario: scenario, spec: gpt, replay: replay, scores: {}, score: 0.2, status: "failed")
+    run = Report.new(results: [ failed ], models: [ gpt ])
+
+    assert_empty run.overview_findings
+    assert_includes visible(run.to_html), "No suggested fixes recorded."
+    assert_not_includes visible(run.to_html), "Every replay passed."
+    assert_includes run.to_markdown, "_No suggested fixes recorded._"
+  end
+
+  def test_judge_calls_with_missing_prices_leave_the_known_run_cost_visible
+    sample = result(scenario, gpt, replay(cost: 0.01))
+    unknown = { "calls" => 1 }
+    run = Report.new(results: [ sample ], models: [ gpt ], judge_usage: unknown)
+
+    assert_not_includes run.overview_lede, "$"
+    [ visible(run.to_html), run.to_markdown ].each do |export|
+      assert_includes export, "Known run cost $0.0100 · Judge total unpriced"
+    end
+    assert_includes run.to_markdown, "**Known total: $0.0100**"
+
+    priced = result(scenario, gpt, replay(cost: 0.01, metadata: { "judge_usage" => { "calls" => 1, "cost" => 0.02 } }))
+    partial = Report.new(results: [ priced ], models: [ gpt ], judge_usage: unknown)
+    assert_not_includes partial.overview_lede, "$"
+    assert_includes partial.to_markdown, "Known run cost $0.0300 · Known judge cost $0.0200"
+
+    free = Report.new(results: [ sample ], models: [ gpt ], judge_usage: { "calls" => 1, "cost" => 0 })
+    assert_includes free.overview_lede, "$0.0100"
+    assert_includes free.to_markdown, "Judge total $0.00"
   end
 
   def test_model_summaries_count_reported_and_estimated_replays_and_the_judges_spend_apart
@@ -1076,8 +1127,8 @@ class EvalsReportTest < ActiveSupport::TestCase
 
     assert_equal [ "| `gpt-5-mini` · trial 1 | ✅ passed | 100% | inbox_status | — | $0.0012 |",
                    "| `gpt-5-mini` · trial 2 | ✅ passed | 100% | inbox_status | — | $0.0010 |",
-                   "| `gpt-5-mini` · trial 3 | ❌ failed | 50% | find_tickets | expected tool not called | — |",
-                   "| `openrouter/meta-llama/llama-3.1-8b` | ✅ passed | 100% | inbox_status, check_async | — | — |" ], rows.map(&:chomp)
+                   "| `gpt-5-mini` · trial 3 | ❌ failed | 50% | find_tickets | expected tool not called | Unpriced |",
+                   "| `openrouter/meta-llama/llama-3.1-8b` | ✅ passed | 100% | inbox_status, check_async | — | Unpriced |" ], rows.map(&:chomp)
     assert_includes markdown, "**`gpt-5-mini` · trial 3** — ❌ failed\n\nFault: expected tool not called"
     assert_includes markdown, "**`openrouter/meta-llama/llama-3.1-8b`** — ✅ passed", "a model with one replay keeps its plain name"
     assert_includes markdown, "> Still healthy."

@@ -152,6 +152,20 @@ test('a sampling run reads its scorecards, then the criteria, then what to fix',
   assertInOrder(html, ['data-testid="model-scorecard"', 'data-testid="criteria-matrix"', 'data-testid="fix-item"']);
 });
 
+test('the overview labels partial judge costs without understating the cost of the evaluation', () => {
+  const run = (judge) => ({
+    id: 7, status: 'complete', created_at: at, completed_at: at, selection: { scenario_keys: ['a'], models: [spec] },
+    scores: {}, usage: { replays: 1, priced: 1, cost: 0.01, judge },
+    results: [result('a', 'passed', { cost: 0.01, score: 1, judge_usage: { calls: 1 } })],
+  });
+  const html = render('ScenarioSuitePanel', suite(run({ calls: 1, source: 'reported', cost: null })));
+  assert.doesNotMatch(between(html, 'data-testid="overview-lede"', '</p>'), /\$/);
+  assert.match(html, /Known run cost \$0\.0100/);
+  assert.match(html, /Judge total unpriced/);
+  const metered = render('ScenarioSuitePanel', suite(run({ calls: 1, source: 'meter', cost: 0.02, run: { cost: null } })));
+  assert.match(between(metered, 'data-testid="overview-lede"', '</p>'), /~\$0\.0300/);
+});
+
 test('a run whose results have not landed reads as loading', () => {
   const html = render('ScenarioSuitePanel', suite({
     id: 7, status: 'complete', created_at: at, completed_at: at, samples_evaluated: 1, samples_passed: 1,

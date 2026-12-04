@@ -38,3 +38,78 @@
   background-position: right 0.75rem center;
   background-size: 1rem;
 }
+
+.aa-run-report {
+  container: run-report / inline-size;
+  min-width: 0;
+}
+
+.aa-scenario-report,
+.aa-report-scenarios {
+  overflow-wrap: anywhere;
+}
+
+.aa-report-scenarios td {
+  padding: 12px;
+  vertical-align: top;
+}
+
+.aa-report-cell-label { display: none; }
+
+@container run-report (max-width: 36rem) {
+  /* Keep the same column headers and links when the rows stack on a phone.
+     Each verdict carries its model name so it can be read in place. */
+  .aa-report-scenarios,
+  .aa-report-scenarios tbody,
+  .aa-report-scenarios tr,
+  .aa-report-scenarios td { display: block; }
+
+  .aa-report-scenarios thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .aa-report-scenarios tbody > tr { padding: 10px 12px; }
+  .aa-report-scenarios td { padding: 4px 0; }
+
+  .aa-report-cell-label {
+    display: block;
+    font-size: 12px;
+    color: var(--color-text-secondary);
+    margin-bottom: 2px;
+  }
+
+  .aa-report-scenarios td:first-child a,
+  .aa-report-scenarios td:first-child button {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 40rem) {
+  .aa-run-report :is(button, summary),
+  .aa-scenario-report :is(button, summary) {
+    min-height: 44px;
+  }
+
+  .aa-scenario-transcript summary { align-content: center; }
+  .aa-scenario-transcript form > div > label { max-width: 100%; }
+  .aa-scenario-transcript :is(select, textarea) { font-size: 16px; }
+}
+
+.aa-report-families { min-width: 0; color: var(--color-text-primary); }
+.aa-report-families > summary { cursor: pointer; padding-block: 10px; font-weight: 600; }
+.aa-report-families table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.aa-report-families th, .aa-report-families td {
+  padding: 8px 4px; text-align: right; vertical-align: top;
+  border-bottom: 1px solid var(--color-border-light); font-variant-numeric: tabular-nums;
+}
+.aa-report-families th:first-child { text-align: left; overflow-wrap: anywhere; }
+.aa-report-families th button {
+  color: var(--color-info); background: none; border: 0; padding: 4px 0;
+  text-align: left; cursor: pointer; font: inherit;
+}

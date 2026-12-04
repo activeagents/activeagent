@@ -1292,7 +1292,8 @@ function ResultCard({ label, run, result, expects, running, evaluationId = null,
     { key: 'score', label: 'Score', unit: pass ? 'passed' : 'failed', value: result.score == null ? null : fmtScore(result.score), rank: pass ? 'good' : 'poor' },
     { key: 'time', label: 'Time', unit: 'to answer', value: result.duration_ms == null ? null : fmtMs(result.duration_ms) },
     { key: 'tokens', label: 'Tokens', unit: tokens == null ? null : `${fmtK(result.input_tokens || 0)}→${fmtK(result.output_tokens || 0)}`, value: tokens == null ? null : fmtK(tokens) },
-    { key: 'cost', label: 'Cost', unit: result.judge_usage?.cost != null ? `judge ${fmtSpend(result.judge_usage.cost, { estimated: resultJudgeEstimated(result) })}` : 'agent', value: result.cost == null ? null : fmtSpend(result.cost, { estimated: resultEstimated(result) }), title: resultCostTitle(result) },
+    { key: 'cost', label: 'Answer cost', value: result.cost == null ? 'Unpriced' : fmtSpend(result.cost, { estimated: resultEstimated(result) }), title: resultCostTitle(result) },
+    { key: 'judge', label: 'Judge cost', value: result.judge_usage ? (result.judge_usage.cost == null ? 'Unpriced' : fmtSpend(result.judge_usage.cost, { estimated: resultJudgeEstimated(result) })) : null },
   ];
 
   return shell(

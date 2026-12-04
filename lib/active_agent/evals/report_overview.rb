@@ -15,6 +15,8 @@ module ActiveAgent
     # report page and in a downloaded file. The figures the dashboard keeps
     # under Details follow it on the HTML page, folded under "Full details".
     module ReportOverview
+      ANSWER_COST_METHOD = "Average answer cost uses priced, completed attempts, including failures. Judge fees are tracked separately."
+
       # Count the recorded replays on every model.
       def overview_headline
         Overview.headline(status: "complete", totals: { "passed" => @results.count(&:passed?), "total" => @results.size })
@@ -26,18 +28,17 @@ module ActiveAgent
         lede = Overview.lede(
           status: "complete", agent_name: @agent_name == "the agent" ? nil : @agent_name,
           scenario_count: scenario_cohorts.size, model_count: @models.size, judged_by: judge_name,
-          cost: costs["total"] && Format.money(costs["total"], estimated: costs["estimated"])
+          cost: costs["total"] && !incomplete_run_cost? ? Format.money(costs["total"], estimated: costs["estimated"]) : nil
         )
         trials > 1 ? "#{lede} Scenarios had up to #{trials} trials per model." : lede
       end
 
-      # One `{ "label", "short", "passed", "total" }` per model, counted in
-      # scenarios: with several trials a scenario passes on a model only
-      # when each of its replays did.
+      # The same unit as the headline: a result for one model and trial.
       def overview_bars
         @overview_bars ||= @models.map do |spec|
-          cells = scenario_cohorts.filter_map { |cohort| cohort.select { |result| result.label == spec.label }.presence }
-          { "label" => spec.label, "short" => short_name(spec), "passed" => cells.count { |cell| cell.all?(&:passed?) }, "total" => cells.size }
+          cohort = @results.select { |result| result.label == spec.label }
+          { "label" => spec.label, "short" => short_name(spec), "passed" => cohort.count(&:passed?), "total" => cohort.size,
+            "average_cost" => overview_average_cost(cohort) }
         end
       end
 
@@ -53,10 +54,45 @@ module ActiveAgent
       # The Markdown report's opening lines: the headline in bold, then the
       # paragraph.
       def overview_markdown_lines
-        [ "**#{overview_headline}.** #{overview_lede}", history_summary, overview_performance ].compact.flat_map { |paragraph| [ paragraph, "" ] }
+        lines = [ "**#{overview_headline}.** #{overview_lede}", overview_cost_line, history_summary, overview_performance ].compact.flat_map { |paragraph| [ paragraph, "" ] }
+        lines.concat([ ANSWER_COST_METHOD, "" ])
+        return lines if overview_families.empty?
+
+        lines + [ "## Results by question family", "", "| Question family | Passed | Avg. answer cost |", "|---|---:|---:|" ] +
+          overview_families.map { |name, passed, average| "| #{cell(html_text(name))} | #{passed} | #{average} |" } + [ "" ]
       end
 
       private
+
+      def overview_average_cost(cohort)
+        prices = cohort.filter_map { |result| result.replay.cost }
+        return "Price unavailable" if prices.empty?
+
+        average = Format.money(prices.sum.to_f / prices.length, estimated: cohort.any?(&:estimated_cost?))
+        prices.length == cohort.size ? average : "#{average} (#{prices.length}/#{cohort.size} priced)"
+      end
+
+      def overview_cost_line
+        return if @results.empty?
+
+        text = "Average answer cost #{overview_average_cost(@results)}"
+        costs = run_costs
+        text += " · Known run cost #{Format.money(costs['total'], estimated: costs['estimated'])}" if costs["total"] && incomplete_run_cost?
+        if judge_usage
+          overhead = judge_usage["cost"] ? Format.money(judge_usage["cost"], estimated: judge_usage["estimated"]) : "unpriced"
+          label = judge_usage["cost"] && unpriced_judge_usage? ? "Known judge cost" : "Judge total"
+          text += " · #{label} #{overhead}"
+        end
+        text
+      end
+
+      def overview_families
+        @overview_families ||= @results.group_by { |result| result.scenario.group }.filter_map do |group, cohort|
+          next if group.blank?
+
+          [ group_name(cohort.first.scenario), Format.passes(cohort.count(&:passed?), cohort.size), overview_average_cost(cohort) ]
+        end
+      end
 
       def overview_performance
         settled = @results.select { |result| %w[passed failed errored].include?(result.status.to_s) }
@@ -126,6 +162,7 @@ module ActiveAgent
       def html_overview
         <<~OVERVIEW
           <article class="ov">
+          #{html_overview_families}
           #{html_overview_findings}
           #{html_overview_results}
           #{html_overview_scenarios}
@@ -145,10 +182,24 @@ module ActiveAgent
           <div class="title-row"><span class="ov-eyebrow">#{h(title)}</span>#{copy_button('md-report', label: 'Copy as Markdown', title: 'Copy the whole report as GitHub-flavored Markdown')}</div>
           <h1>#{h(overview_headline)}</h1>
           <p class="ov-lede">#{h(overview_lede)}</p>
+          #{%(<p class="ov-method">#{h(overview_cost_line)}</p>) if overview_cost_line}
           #{%(<p class="ov-trend #{trend}">#{h(trend_text)}</p>) if trend_text}
           #{%(<p class="ov-method">#{h(performance)}</p>) if performance}
           </header>
         HEADER
+      end
+
+      def html_overview_families
+        return "" if overview_families.empty?
+
+        rows = overview_families.map do |name, passed, average|
+          %(<tr><th scope="row">#{h(name)}</th><td>#{h(passed)}</td><td>#{h(average)}</td></tr>)
+        end
+        <<~FAMILIES
+          <details class="ov-families"><summary>Results by question family (#{rows.size})</summary>
+          <table><thead><tr><th scope="col">Question family</th><th scope="col">Passed</th><th scope="col">Avg. answer cost</th></tr></thead>
+          <tbody>#{rows.join}</tbody></table></details>
+        FAMILIES
       end
 
       def html_overview_findings
@@ -156,7 +207,8 @@ module ActiveAgent
 
         found = overview_findings
         if found.empty?
-          return %(<section class="ov-section"><div class="ov-h"><h2>What we found</h2><span class="ov-aside">Nothing to fix — every replay passed.</span></div></section>)
+          message = @results.all?(&:passed?) ? "Every replay passed." : "No suggested fixes recorded."
+          return %(<section class="ov-section"><div class="ov-h"><h2>What we found</h2><span class="ov-aside">#{message}</span></div></section>)
         end
 
         cards = found.map do |finding|
@@ -182,12 +234,12 @@ module ActiveAgent
         rows = bars.each_with_index.sort_by { |bar, index| [ -bar["passed"], index ] }.map do |bar, _index|
           ratio = bar["passed"].to_f / bar["total"]
           <<~BAR
-            <div class="ov-bar"><span class="ov-name" title="#{h(bar['label'])}">#{h(bar['short'])}</span><span class="ov-track"><span class="ov-fill #{tone_for(ratio)}" style="width:#{(ratio * 100).round}%"></span></span><span class="ov-score">#{bar['passed']}/#{bar['total']}</span></div>
+            <div class="ov-bar"><span class="ov-name" title="#{h(bar['label'])}">#{h(bar['short'])}</span><span class="ov-track"><span class="ov-fill #{tone_for(ratio)}" style="width:#{(ratio * 100).round}%"></span></span><span class="ov-score">#{bar['passed']}/#{bar['total']}</span><span class="ov-aside ov-average">Average answer cost #{h(bar['average_cost'])}</span></div>
           BAR
         end
         <<~RESULTS
           <section class="ov-section">
-          <div class="ov-h"><h2>Results</h2><span class="ov-aside">Scenarios passed, out of #{scenario_cohorts.size}</span></div>
+          <div class="ov-h"><h2>Results</h2><span class="ov-aside">Replays passed per model</span></div>
           <div class="ov-bars">#{rows.join}</div>
           </section>
         RESULTS
@@ -215,6 +267,10 @@ module ActiveAgent
           part["code"] ? %(<code>#{h(part['code'])}</code>) : h(part["text"])
         end.join
         key = [ scenario.key, group_name(scenario).presence ].compact.join(" · ")
+        verdicts = @models.zip(cells).map do |spec, cell|
+          price = cell.any? ? %(<small class="ov-unit-cost">#{cell.size > 1 ? "Avg. answer cost" : "Answer cost"} #{h(overview_average_cost(cell))}</small>) : ""
+          %(<span data-model="#{h(short_name(spec))}">#{html_pill(overview_cell_pill(cell))}#{price}</span>)
+        end
         cards = cells.flat_map do |cell|
           cell.map { |result| html_result_card(result, numbered: cell.size > 1) }
         end
@@ -223,7 +279,7 @@ module ActiveAgent
 
         <<~ROW
           <details class="ov-row" id="#{h(anchor(scenario))}">
-          <summary class="ov-grid" id="ov-#{h(anchor(scenario))}"><span class="ov-ask">#{h(scenario.prompt)}<span class="ov-key">#{h(key)}</span></span><span class="ov-needs">#{needs}</span>#{@models.zip(cells).map { |spec, cell| %(<span data-model="#{h(short_name(spec))}">#{html_pill(overview_cell_pill(cell))}</span>) }.join}</summary>
+          <summary class="ov-grid" id="ov-#{h(anchor(scenario))}"><span class="ov-ask">#{h(scenario.prompt)}<span class="ov-key">#{h(key)}</span></span><span class="ov-needs">#{needs}</span>#{verdicts.join}</summary>
           <div class="ov-why">#{notes}<div class="ov-explanations">#{cards.join}</div>
           <div class="drill-copy">#{copy_button(md_id, title: "Copy #{scenario.key} as Markdown")}#{markdown_store(md_id, scenario_markdown(scenario.key, answer_limit: ReportHtml::ANSWER_LIMIT))}</div></div>
           </details>
@@ -237,7 +293,7 @@ module ActiveAgent
         scores = judge_name == "rules" ? "scores come from rules, with no judge model." : "scores come from #{judge_name}."
         legend = run_costs["estimated"] && run_costs["total"] ? " Costs marked ~ are estimated from tokens × model rates." : ""
         subject = @agent_name == "the agent" ? "the agent" : "@#{@agent_name}"
-        %(<p class="ov-method"><strong>Method. </strong>#{h("Each scenario is one user message replayed through #{subject} in a fresh conversation#{replays}. A replay passes when its own checks hold and it scores #{Format.score(@threshold)} or more; #{scores}#{legend}")}</p>)
+        %(<p class="ov-method"><strong>Method. </strong>#{h("Each scenario is one user message replayed through #{subject} in a fresh conversation#{replays}. A replay passes when its own checks hold and it scores #{Format.score(@threshold)} or more; #{scores} #{ANSWER_COST_METHOD}#{legend}")}</p>)
       end
 
       # The Overview's styles: the dashboard's RunOverview.jsx, as classes.
@@ -264,6 +320,8 @@ module ActiveAgent
         .ov-scope { margin-top: auto; padding-top: 4px; font-size: 13px; }
         .ov-bars { display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
         .ov-bar { display: grid; grid-template-columns: minmax(110px, 200px) minmax(80px, 1fr) 56px; align-items: center; gap: 12px; }
+        .ov-families th, .ov-families td { padding: 6px; overflow-wrap: anywhere; }
+        .ov-average { grid-column: 1 / -1; }
         .ov-name { font-family: var(--font-mono); font-size: 13px; color: var(--color-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
         .ov-track { height: 12px; border-radius: 999px; background: var(--color-muted); overflow: hidden; }
         .ov-fill { display: block; height: 100%; border-radius: 999px; }
@@ -284,6 +342,7 @@ module ActiveAgent
         .ov-key { display: block; margin-top: 3px; font-family: var(--font-mono); font-size: 11px; color: var(--color-text-muted); }
         .ov-needs { font-size: 13px; line-height: 20px; color: var(--color-text-cell); }
         .ov code { font-family: var(--font-mono); font-size: 0.88em; padding: 1px 5px; border-radius: 4px; background: var(--color-muted); color: var(--color-text-primary); overflow-wrap: anywhere; }
+        .ov-unit-cost { display: block; color: var(--color-text-secondary); }
         .ov-pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--color-muted); color: var(--color-text-secondary); }
         .ov-pill.success { background: var(--color-success-soft); color: var(--color-success-text); }
         .ov-pill.warning { background: var(--color-warning-soft); color: var(--color-warning-text); }

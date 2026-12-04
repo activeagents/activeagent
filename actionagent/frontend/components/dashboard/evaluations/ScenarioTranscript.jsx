@@ -11,7 +11,7 @@ const sources = {
 const muted = { color: 'var(--color-text-secondary)', fontSize: 12 };
 const control = {
   color: 'var(--color-text-primary)', background: 'var(--color-card)',
-  border: '1px solid var(--color-border-strong)', borderRadius: 6, padding: '5px 8px', font: 'inherit', maxWidth: '100%',
+  border: '1px solid var(--color-border-strong)', borderRadius: 6, padding: '5px 8px', fontFamily: 'inherit', maxWidth: '100%',
 };
 
 function AnnotationForm({ url, messages, onSave, onCancel }) {
@@ -131,7 +131,7 @@ export default function ScenarioTranscript({ evaluationId, runId, result }) {
   const [opened, setOpened] = useState(false);
   const url = `/api/evaluations/${evaluationId}/runs/${runId}/results/${result.id}`;
   return (
-    <details onToggle={event => { if (event.currentTarget.open) setOpened(true); }}
+    <details className="aa-scenario-transcript" onToggle={event => { if (event.currentTarget.open) setOpened(true); }}
       style={{ fontSize: 13, color: 'var(--color-text-cell)', borderTop: '1px solid var(--color-border)', paddingTop: 8 }}>
       <summary style={{ cursor: 'pointer', fontWeight: 600 }}>Transcript and annotations</summary>
       {opened && <TranscriptContent key={url} url={url} />}

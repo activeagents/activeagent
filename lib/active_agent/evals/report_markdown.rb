@@ -80,7 +80,8 @@ module ActiveAgent
         items = items.select { |item| Array(item["models"]).empty? || item["models"].include?(model) } if model.present?
         lines = [ "#{heading} What to fix#{" for `#{model}`" if model.present?}", "" ]
         if items.empty?
-          lines << "_Nothing to fix._"
+          scope = model.present? ? @results.select { |result| result.label == model } : @results
+          lines << (scope.any? && scope.all?(&:passed?) ? "_Nothing to fix._" : "_No suggested fixes recorded._")
         else
           sub = "#{heading}#"
           lines << items.map { |item| fix_item_markdown(item, heading: sub) }.join("\n\n")
@@ -161,11 +162,11 @@ module ActiveAgent
         body << "**Prompt**" << "" << quoted(scenario.prompt).join("\n") << ""
         expectations = expectation_lines(scenario)
         body.concat(expectations).push("") if expectations.any?
-        body << "| Model | Status | Score | Tools | Fault | Cost |" << "|---|---|---|---|---|---|"
+        body << "| Model | Status | Score | Tools | Fault | Answer cost |" << "|---|---|---|---|---|---|"
         cohort.each do |result|
           tools = result.replay.tool_calls.map { |call| "#{call['name']}#{' ✗' if call['error']}" }.join(", ")
           body << "| #{[ name.call(result), status_text(result), (result.score ? Format.score(result.score) : '—'), tools.presence || '—',
-                         result.fault&.tr('_', ' ') || '—', (result.replay.cost ? answer_cost(result) : '—') ].map { |text| cell(text) }.join(' | ')} |"
+                         result.fault&.tr('_', ' ') || '—', answer_cost(result) ].map { |text| cell(text) }.join(' | ')} |"
         end
         body << ""
         cohort.each do |result|

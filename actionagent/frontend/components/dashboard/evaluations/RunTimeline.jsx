@@ -24,7 +24,7 @@ function releaseLabel(run) {
 function RunPoint({ run, number, previous, latest, onOpen }) {
   const score = run.status === 'complete' && run.samples_evaluated > 0;
   return (
-    <div style={{ flex: '1 1 170px', minWidth: 0, display: 'grid', gap: 4 }}>
+    <div style={{ minWidth: 0, display: 'grid', gap: 4 }}>
       <span style={muted}>{previous ? 'Previous run' : latest ? 'Latest run' : 'Selected run'}</span>
       <div style={{ display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: 8 }}>
         {previous ? <button type="button" onClick={() => onOpen(run)} aria-label={`Open previous run #${number}`}
@@ -87,8 +87,8 @@ export default function RunTimeline({ run, number, rows, onOpen, latest }) {
         setExpanded(false);
         onOpen(candidate);
       }} />}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-        {previous && <><RunPoint run={previous.run} number={previous.number} previous onOpen={onOpen}/><span aria-hidden="true" style={{ color: secondary }}>→</span></>}
+      <div style={{ display: 'grid', gridTemplateColumns: previous ? 'minmax(0, 1fr) auto minmax(0, 1fr)' : 'minmax(0, 1fr)', gap: 8, alignItems: 'start' }}>
+        {previous && <><RunPoint run={previous.run} number={previous.number} previous onOpen={onOpen}/><span aria-hidden="true" style={{ color: secondary, alignSelf: 'center' }}>→</span></>}
         <RunPoint run={run} number={number} latest={latest}/>
       </div>
       <div style={{ fontSize: 13, color: TONE.muted.text, borderTop: border, paddingTop: 8 }}>

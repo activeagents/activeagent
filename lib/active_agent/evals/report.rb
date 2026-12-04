@@ -253,6 +253,7 @@ module ActiveAgent
         return @judge_usage = nil if parts.empty?
 
         costs = parts.filter_map { |usage| usage["cost"] }
+        @unpriced_judge_usage = costs.size < parts.size
         @judge_usage = {
           "calls" => parts.sum { |usage| usage["calls"].to_i },
           "input_tokens" => parts.sum { |usage| usage["input_tokens"].to_i },
@@ -425,6 +426,14 @@ module ActiveAgent
         trials > 1 ? hashes : hashes.map { |hash| hash.except("trial") }
       end
 
+      def unpriced_judge_usage?
+        judge_usage && @unpriced_judge_usage
+      end
+
+      def incomplete_run_cost?
+        run_costs["unpriced"].positive? || unpriced_judge_usage?
+      end
+
       # Whether a model summary's cost is an estimate — any replay priced
       # from tokens, or some replay unpriced, which leaves the sum a lower
       # bound — and so reads with a "~".
@@ -437,6 +446,9 @@ module ActiveAgent
       # caller's own figure.
       def estimated_usage?(usage)
         return false unless usage.is_a?(Hash)
+
+        return usage["estimated"] if usage.key?("estimated")
+        return usage[:estimated] if usage.key?(:estimated)
 
         source = (usage["source"] || usage[:source]).to_s
         source.present? && source != "reported"
@@ -726,7 +738,8 @@ module ActiveAgent
 
         parts = [ "agent #{Format.money(costs['cost'], estimated: costs['estimated'])}" ]
         parts << "judge #{Format.money(costs['judge_cost'], estimated: judge_usage&.dig('estimated') == true)}" if judge_usage
-        lines = [ "**Total: #{Format.money(costs['total'], estimated: costs['estimated'])}** (#{parts.join(' · ')})" ]
+        label = incomplete_run_cost? ? "Known total" : "Total"
+        lines = [ "**#{label}: #{Format.money(costs['total'], estimated: costs['estimated'])}** (#{parts.join(' · ')})" ]
         lines << "_#{Format::LEGEND}_" if costs["estimated"]
         lines << ""
       end
@@ -807,9 +820,11 @@ module ActiveAgent
       # "~$0.0243 · judge ~$0.0015": what one answer cost, and what judging
       # it cost.
       def answer_cost(result)
-        text = Format.money(result.replay.cost, estimated: result.estimated_cost?)
-        judge_cost = result.judge_usage&.dig("cost")
-        text += " · judge #{Format.money(judge_cost, estimated: estimated_usage?(result.judge_usage))}" if judge_cost
+        text = result.replay.cost.nil? ? "Unpriced" : Format.money(result.replay.cost, estimated: result.estimated_cost?)
+        if (usage = result.judge_usage)
+          judge = usage["cost"].nil? ? "unpriced" : Format.money(usage["cost"], estimated: estimated_usage?(usage))
+          text = "#{text} · judge #{judge}"
+        end
         text
       end
     end

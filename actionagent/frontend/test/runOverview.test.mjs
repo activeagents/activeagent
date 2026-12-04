@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  findings, overviewHeadline, overviewLede, passNeedsText, verdictPill,
+  answerStats, averageAnswerCost, findings, overviewHeadline, overviewLede, passNeedsText, verdictPill,
 } from '../utils/runOverview.mjs';
 
 // The words of a scenario run's Overview: the headline, the paragraph under
@@ -117,4 +117,19 @@ test('the shared fixture: findings', () => {
   const { columns, results, fix_items: fixItems, expected } = words.findings;
   const found = findings(fixItems, results.map(({ summary, ...result }) => ({ ...result, diagnosis: { summary } })), columns);
   assert.deepEqual(found.map(({ title, happened, fix, scope, tone }) => ({ title, happened, fix, scope, tone })), expected);
+});
+
+test('per-answer quality and cost include settled trials, distinguish free and unpriced, and exclude judge overhead', () => {
+  const results = [
+    { status: 'passed', cost: '0.03', cost_source: 'estimated', judge_usage: { cost: 2 } },
+    { status: 'errored', cost: 0, cost_source: 'no_usage' },
+    { status: 'failed', cost: null },
+    { status: 'pending', cost: 100 },
+  ];
+  const stats = answerStats(results);
+  assert.deepEqual(stats, { total: 3, passed: 1, priced: 2, average: 0.015, estimated: true });
+  assert.equal(averageAnswerCost(stats), '~$0.0150 (2/3 priced)');
+  assert.equal(averageAnswerCost(answerStats([results[1]])), '$0.00');
+  assert.equal(averageAnswerCost(answerStats([results[2]])), 'Price unavailable');
+  assert.equal(averageAnswerCost(answerStats([results[3]])), '—');
 });

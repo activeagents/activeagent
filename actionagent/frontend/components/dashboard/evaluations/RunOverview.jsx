@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Button, Chip, MONO, TONE, toneFor } from '../primitives';
 import { dashboardPath } from '../../../utils/dashboardPath';
 import { markdownPartUrl, reportExports } from '../../../utils/reportExport.mjs';
@@ -9,10 +9,10 @@ import { ScenarioDetail } from '../EvaluationRunPanels';
 import ImplementFixButton from './ImplementFixButton';
 import RunTimeline from './RunTimeline';
 import { fmtMs } from '../../../utils/format';
-import { fmtScore, fmtSpend } from '../../../utils/evalFormat.mjs';
+import { fmtPasses, fmtScore, fmtSpend } from '../../../utils/evalFormat.mjs';
 import { PASS_THRESHOLD, fmtDuration, plural, runElapsedMs } from '../../../utils/evaluationRuns.mjs';
 import {
-  findings as findingsFor, overviewHeadline, overviewLede, passNeeds, verdictPill,
+  answerStats, averageAnswerCost, findings as findingsFor, overviewHeadline, overviewLede, passNeeds, verdictPill,
 } from '../../../utils/runOverview.mjs';
 import CopyMarkdownButton from './CopyMarkdownButton';
 import CopyLinkButton from './CopyLinkButton';
@@ -30,7 +30,6 @@ const prose = { margin: 0, fontSize: 14, lineHeight: '22px', color: BODY, textWr
 const small = { fontSize: 13, lineHeight: '19px', color: SECONDARY, textWrap: 'pretty' };
 const code = { fontFamily: MONO, fontSize: '0.88em', padding: '1px 5px', borderRadius: 4, background: 'var(--color-muted)', color: PRIMARY, overflowWrap: 'anywhere' };
 const th = { textAlign: 'left', padding: '8px 12px', fontSize: 12, fontWeight: 600, color: SECONDARY, whiteSpace: 'nowrap', verticalAlign: 'bottom' };
-const td = { padding: '12px', verticalAlign: 'top' };
 
 function Pill({ pill, testId }) {
   const tone = TONE[pill.tone] || TONE.muted;
@@ -72,10 +71,11 @@ export default function RunOverview({
   settledCount = 0, expectedResults = 0, running = false, loading = false, scenarios = [], resultsByKey = {}, results = [],
   fixItems = [], judgedBy = 'rules', spend = null, sandboxLabel = null, reportPath = null, markdownUrl = null,
   rerun = { keys: [], dropped: [] }, evaluationId = null, labelFor = (result) => result?.model,
-  onOpenRun, onRerunFailed, onRunAgain, group = null, linkedResultId = null,
+  onOpenRun, onRerunFailed, onRunAgain, group = null, onGroupChange, linkedResultId = null,
   onSelectResult, onBackToRun, onRerunKeys, onToggleEnabled, runnableFor,
 }) {
   const [openKey, setOpenKey] = useState(null);
+  const scenarioFilters = useRef(null);
   const [filter, setFilter] = useState('all');
   const [allFindings, setAllFindings] = useState(false);
   if (!run) return null;
@@ -83,10 +83,16 @@ export default function RunOverview({
   const complete = run.status === 'complete';
   const failed = run.status === 'failed';
   const elapsed = runElapsedMs(run);
+  const judge = spend?.judge;
+  // The engine meter covers the whole run even when the cost of an individual call is unknown.
+  const missingJudgePrice = judge && (judge.cost == null || (judge.source && judge.source !== 'meter' && (
+    (judge.run && judge.run.cost == null) || results.some((r) => r.judge_usage && r.judge_usage.cost == null)
+  )));
+  const knownCostsOnly = missingJudgePrice || (spend?.agent && spend.agent.priced !== spend.agent.count);
   const lede = overviewLede({
     run, runNumber, agentName, scenarioCount: scenarios.length, modelCount: columns.length, judgedBy,
     duration: elapsed ? fmtDuration(elapsed) : null,
-    cost: spend?.total != null ? fmtSpend(spend.total, { estimated: spend.totalEstimated }) : null,
+    cost: spend?.total != null && !knownCostsOnly ? fmtSpend(spend.total, { estimated: spend.totalEstimated }) : null,
     sandbox: sandboxLabel,
   });
   const found = loading ? [] : findingsFor(fixItems, results, columns, labelFor);
@@ -96,6 +102,20 @@ export default function RunOverview({
     byScenario.get(result.scenario_key).push(result);
   }
   const replaysFor = (scenario) => byScenario.get(scenario.key) || [];
+  const overall = answerStats(results);
+  const families = new Map();
+  for (const scenario of scenarios) {
+    const replays = replaysFor(scenario);
+    if (!scenario.group || !replays.length) continue;
+    if (!families.has(scenario.group)) families.set(scenario.group, []);
+    families.get(scenario.group).push(...replays);
+  }
+  const inspectGroup = (value) => {
+    onGroupChange(value);
+    setFilter('all');
+    scenarioFilters.current?.scrollIntoView({ block: 'start' });
+    scenarioFilters.current?.focus({ preventScroll: true });
+  };
   const changed = (result) => run.comparison?.results?.[result.id]?.kind;
   const filters = {
     all: () => true,
@@ -119,7 +139,7 @@ export default function RunOverview({
     const target = results.find((r) => r.id === linkedResultId);
     const scenario = target && scenarios.find((s) => s.key === target.scenario_key);
     return (
-      <article data-testid="scenario-report" style={{ display: 'grid', gap: 12, fontFamily: TEXT }}>
+      <article className="aa-scenario-report" data-testid="scenario-report" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 12, fontFamily: TEXT }}>
         <div><Button size="sm" onClick={onBackToRun}>← Run #{runNumber} report</Button></div>
         {scenario ? <>
           <span style={small}>{[scenario.group, scenario.key].filter(Boolean).join(' · ')}</span>
@@ -140,13 +160,18 @@ export default function RunOverview({
   const ranked = bars.map((bar, at) => ({ bar, at })).sort((a, b) => ((b.bar.passed ?? -1) - (a.bar.passed ?? -1)) || (a.at - b.at)).map((entry) => entry.bar);
 
   return (
-    <article data-testid="run-overview" style={{ display: 'flex', flexDirection: 'column', gap: 32, maxWidth: 940, fontFamily: TEXT, padding: '8px 4px 4px' }}>
+    <article className="aa-run-report" data-testid="run-overview" style={{ display: 'flex', flexDirection: 'column', gap: 32, maxWidth: 940, fontFamily: TEXT, padding: '8px 4px 4px' }}>
       {/* The run in one sentence, then a paragraph. */}
       <header style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <h1 data-testid="overview-headline" style={{ margin: 0, fontSize: 28, lineHeight: '34px', fontWeight: 700, letterSpacing: '-0.02em', color: PRIMARY, textWrap: 'balance' }}>
           {overviewHeadline({ run, bars, totals, settled: settledCount, expected: expectedResults })}
         </h1>
         <p data-testid="overview-lede" style={{ ...prose, fontSize: 15, lineHeight: '24px', maxWidth: 720 }}>{lede}</p>
+        {!loading && overall.total > 0 && <p style={{ ...prose, margin: 0 }}>
+          <strong>Average answer cost</strong> {averageAnswerCost(overall)}
+          {spend?.total != null && knownCostsOnly && <span style={small}>{` · Known run cost ${fmtSpend(spend.total, { estimated: spend.totalEstimated })}`}</span>}
+          {judge && <span style={small}>{` · ${missingJudgePrice && judge.cost != null ? 'Known judge cost' : 'Judge total'} ${judge.cost == null ? 'unpriced' : fmtSpend(judge.cost, { estimated: judge.estimated })}`}</span>}
+        </p>}
         {!loading && results.length > 0 && <p style={{ ...small, margin: 0 }}>
           {plural(errors, 'execution error')}{p95 != null && ` · P95 replay latency ${fmtMs(p95)} (${durations.length} timed)`}
         </p>}
@@ -175,6 +200,19 @@ export default function RunOverview({
           <CopyLinkButton evaluationId={evaluationId} runId={run.id} label="Copy link" testId="overview-copy-link" title="Copy a link that opens this run, for a teammate in your organization" />
         </div>
       </header>
+
+      {!loading && families.size > 0 && <details className="aa-report-families">
+        <summary>Results by question family ({families.size})</summary>
+        <table>
+          <thead><tr><th scope="col">Question family</th><th scope="col">Passed</th><th scope="col">Avg. answer cost</th></tr></thead>
+          <tbody>{Array.from(families, ([name, replays]) => {
+            const stats = answerStats(replays);
+            return <tr key={name}><th scope="row">{onGroupChange
+              ? <button type="button" onClick={() => inspectGroup(name)}>{name}</button>
+              : name}</th><td>{fmtPasses(stats.passed, stats.total)}</td><td>{averageAnswerCost(stats)}</td></tr>;
+          })}</tbody>
+        </table>
+      </details>}
 
       {/* What the run found: one card per fault, each with its fix. */}
       {complete && !loading && (
@@ -223,16 +261,18 @@ export default function RunOverview({
         <Section title="Results" aside="Replays passed per model" testId="overview-results">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 720 }}>
             {ranked.map((bar) => {
+              const stats = answerStats(bar.label ? results.filter((r) => labelFor(r) === bar.label) : results);
               const counted = bar.passed != null && bar.total;
               const ratio = counted ? bar.passed / bar.total : 0;
               const tone = TONE[toneFor(ratio)];
               return (
-                <div key={bar.label || 'all'} data-testid="overview-bar" style={{ display: 'grid', gridTemplateColumns: 'minmax(110px, 200px) minmax(80px, 1fr) 56px', alignItems: 'center', gap: 12 }}>
+                <div key={bar.label || 'all'} data-testid="overview-bar" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 200px) minmax(40px, 1fr) max-content', alignItems: 'center', gap: 12 }}>
                   <span style={{ fontFamily: MONO, fontSize: 13, color: PRIMARY, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={bar.label || undefined}>{bar.short || 'all'}</span>
                   <span style={{ height: 12, borderRadius: 999, background: 'var(--color-muted)', overflow: 'hidden' }}>
                     <span style={{ display: 'block', height: '100%', width: `${Math.round(ratio * 100)}%`, borderRadius: 999, background: tone.strong }} />
                   </span>
                   <span style={{ fontSize: 14, fontWeight: 650, color: PRIMARY, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{counted ? `${bar.passed}/${bar.total}` : '—'}</span>
+                  {!loading && stats.total > 0 && <span style={{ ...small, gridColumn: '1 / -1' }}>Average answer cost {averageAnswerCost(stats)}</span>}
                 </div>
               );
             })}
@@ -247,7 +287,8 @@ export default function RunOverview({
           aside="Open a scenario to review its verdict and transcript."
           testId="overview-scenarios"
         >
-          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <div ref={scenarioFilters} tabIndex={-1} style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {group && onGroupChange && <Button size="sm" onClick={() => inspectGroup(null)} title="Show all question families">{group} ×</Button>}
             {Object.entries({ all: 'All', failed: 'Failed', regressed: 'Newly failing', improved: 'Newly passing' }).map(([value, label]) => {
               const count = scope.filter(filters[value]).length;
               if (!count && value !== 'all' && value !== filter) return null;
@@ -255,15 +296,15 @@ export default function RunOverview({
             })}
           </div>
           <div style={{ border: '1px solid var(--color-border)', borderRadius: 12, overflowX: 'auto', background: 'var(--color-card)' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid var(--color-border)' }}>
-                  <th style={{ ...th, width: '38%' }}>The user asks</th>
-                  <th style={{ ...th, minWidth: 170 }}>A pass needs</th>
-                  {columns.map((label) => <th key={label} style={{ ...th, fontFamily: MONO, fontWeight: 600, color: PRIMARY }} title={label}>{shortOf(label)}</th>)}
+            <table className="aa-report-scenarios" role="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+              <thead role="rowgroup">
+                <tr role="row" style={{ borderBottom: '1px solid var(--color-border)' }}>
+                  <th role="columnheader" scope="col" style={{ ...th, width: '38%' }}>The user asks</th>
+                  <th role="columnheader" scope="col" style={{ ...th, minWidth: 170 }}>A pass needs</th>
+                  {columns.map((label) => <th key={label} role="columnheader" scope="col" style={{ ...th, fontFamily: MONO, fontWeight: 600, color: PRIMARY }} title={label}>{shortOf(label)}</th>)}
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {rows.map((scenario, index) => {
                   const open = openKey === scenario.key;
                   const toggle = () => select(scenario);
@@ -271,14 +312,14 @@ export default function RunOverview({
                   const path = id && evaluationLinkPath({ evaluationId, runId: run.id, resultId: id });
                   return (
                     <React.Fragment key={scenario.key}>
-                      <tr
+                      <tr role="row"
                         id={`overview-scenario-${scenario.key}`}
                         data-testid="overview-scenario"
                         data-open={open ? 'true' : undefined}
                         onClick={toggle}
                         style={{ borderTop: index ? '1px solid var(--color-border-light)' : undefined, cursor: 'pointer', background: open ? 'var(--color-background)' : undefined }}
                       >
-                        <td style={td}>
+                        <td role="cell">
                           {path ? <a href={hrefFor(path)} onClick={(event) => {
                             event.stopPropagation();
                             if (!onSelectResult || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
@@ -291,22 +332,28 @@ export default function RunOverview({
                             {scenario.key}{scenario.group ? ` · ${scenario.group}` : ''}
                           </div>
                         </td>
-                        <td style={{ ...td, fontSize: 13, lineHeight: '20px', color: BODY }}><Needs scenario={scenario} /></td>
+                        <td role="cell" style={{ fontSize: 13, lineHeight: '20px', color: BODY }}>
+                          <span className="aa-report-cell-label" aria-hidden="true">To pass</span>
+                          <Needs scenario={scenario} />
+                        </td>
                         {columns.map((label) => {
                           const matches = replaysFor(scenario).filter((r) => labelFor(r) === label);
                           const single = matches[0] || resultsByKey[scenario.key]?.[label];
+                          const stats = answerStats(matches.length ? matches : (single ? [single] : []));
                           const movements = new Set(matches.map(changed));
-                          return <td key={label} style={td}>
-                            {matches.length > 1 ? <span>{matches.filter((r) => r.status === 'passed').length}/{matches.length} passed</span>
+                          return <td key={label} role="cell">
+                            <span className="aa-report-cell-label" aria-hidden="true" title={label}>{shortOf(label)}</span>
+                            {matches.length > 1 && stats.total ? <span>{stats.passed}/{stats.total} passed</span>
                               : <Pill pill={verdictPill(single, { running: loading })} testId="overview-verdict" />}
+                            {stats.total > 0 && <div style={small}>{stats.total > 1 ? 'Avg. answer cost' : 'Answer cost'} {averageAnswerCost(stats)}</div>}
                             {movements.has('regressed') && <div style={{ ...small, color: TONE.error.text }}>↓ Newly failing</div>}
                             {movements.has('improved') && <div style={{ ...small, color: TONE.success.text }}>↑ Newly passing</div>}
                           </td>;
                         })}
                       </tr>
                       {open && (
-                        <tr data-testid="overview-scenario-detail" style={{ background: 'var(--color-background)' }}>
-                          <td colSpan={2 + columns.length} style={{ padding: '4px 12px 16px' }}>
+                        <tr role="row" data-testid="overview-scenario-detail" style={{ background: 'var(--color-background)' }}>
+                          <td role="cell" colSpan={2 + columns.length} style={{ padding: '4px 12px 16px' }}>
                             {renderScenario(scenario)}
                           </td>
                         </tr>
@@ -315,7 +362,7 @@ export default function RunOverview({
                   );
                 })}
                 {loading && (
-                  <tr><td colSpan={2 + columns.length} style={{ ...td, ...small }}>Loading this run’s results…</td></tr>
+                  <tr role="row"><td role="cell" colSpan={2 + columns.length} style={small}>Loading this run’s results…</td></tr>
                 )}
               </tbody>
             </table>
@@ -331,6 +378,7 @@ export default function RunOverview({
           {columns.length > 1 ? ' for each selected model' : ''}
           {`. A replay passes when its own checks hold and it scores ${fmtScore(PASS_THRESHOLD)} or more; `}
           {judgedBy === 'rules' ? 'scores come from rules, with no judge model.' : `scores come from ${judgedBy}.`}
+          {' Average answer cost uses priced, completed attempts, including failures. Judge fees are tracked separately.'}
           {spend?.totalEstimated ? ' Costs marked ~ are estimated from tokens × model rates.' : ''}
         </p>
       )}
