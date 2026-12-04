@@ -1135,6 +1135,7 @@ calls.
 | `traces_search` | Summary rows of traces, newest first, filtered by `agent` (class name or dashboard slug), `status` (`error` or `ok`), `service`, `since_minutes`, `min_tokens` and `min_duration_ms`; at most 100 |
 | `traces_get` | One trace by id, OpenTelemetry trace id or its first 8 characters: spans, tool calls with their arguments and results, tokens, estimated cost and failed spans |
 | `traces_export` | The same trace whole, as the payload `POST <mount>/api/traces` ingests (`{ traces: [trace], sdk }`), its spans untruncated and the owner's credentials masked, so it can be sent to another dashboard with that dashboard's ingest key |
+| `traces_attention` | The traces that most need a look, worst first: those with negative [feedback](/framework/feedback#needs-attention) or a failure, each with its score and reasons, plus the end users and sessions they belong to. Filtered by `agent` (dashboard slug) and `since_minutes`; at most 100 |
 | `input_requests_list` | The pending [input requests](#input-requests) of the key's runs, newest first, in the API's shape; `run_id` filters to one run |
 | `input_requests_answer` | Answers a `text` or `choice` request as the key's caller, under the same permission check as the API. A `confirm` or `secret` request is refused with an error that points to the dashboard |
 | `catalogs_list` | The owner's [scenario catalogs](#scenario-catalogs): each with its products, sets, scenario count, digest and whether its document is in Active Storage |

@@ -735,4 +735,16 @@ class ActiveAgentCLITest < Minitest::Test
     assert_includes out, "more traces match"
     assert_equal CLI::EXIT_USAGE, cli("traces", "list", "--since", "soon").first
   end
+
+  def test_traces_attention_lists_flagged_traces_with_their_reasons
+    stub_tool("traces_attention", { traces: [ { short_id: "abcd1234", agent: "SupportAgent", action: "reply",
+                                                attention: { score: 5, reasons: [ "thumbs down", "failed" ], user_reference: "user-1" } } ],
+                                    truncated: false, window_minutes: 1440 },
+              arguments: { "since_minutes" => 1440 })
+
+    code, out, = cli("traces", "attention", "--since", "1d")
+
+    assert_equal 0, code, out
+    assert_match(/^abcd1234\s+-\s+SupportAgent#reply\s+5\s+thumbs down, failed\s+user-1/, out)
+  end
 end

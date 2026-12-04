@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+Upgrading the dashboard: run `bin/rails generate action_agent:install --skip`
+and `bin/rails db:migrate` to install migration 039,
+`add_interaction_feedback_sources`, which feedback ingest and the Traces
+page need.
+
+### Added
+
+- **Feedback as a review signal** (`actionagent`). Interaction feedback now
+  has a `source`: an end user's vote, an `implicit` signal the reporting
+  application observed (a regenerated answer, an abandoned reply, named by
+  `signal`), or a dashboard user's own review. A trace's detail lists its
+  feedback and lets the signed-in user mark it good or bad with a note
+  (`PUT`/`DELETE <mount>/api/traces/:id/review`). A **Needs attention** panel
+  on the Traces page ranks traces by negative feedback and failures and groups
+  them by end user and session, read from the root span's `user.id` and
+  `session.id` attributes; the same ranking is `GET
+  <mount>/api/feedback/attention`, the `traces_attention` MCP tool and
+  `activeagent traces attention`. Trace listings carry each trace's feedback
+  counts. See [User feedback](docs/framework/feedback.md).
+
 ## [1.9.10] - 2026-12-02
 
 The dashboard takes OpenTelemetry: an application in any language can

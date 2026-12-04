@@ -37,8 +37,8 @@ module ActionAgent
 
       NAMES = %w[
         evaluations_list evaluations_get evaluations_create scenarios_merge explorations_submit evaluations_run
-        evaluation_runs_get evaluation_runs_compare traces_search traces_get traces_export input_requests_list
-        input_requests_answer catalogs_list catalogs_import catalogs_preview catalogs_export catalog_set_run agents_versions
+        evaluation_runs_get evaluation_runs_compare traces_search traces_get traces_export traces_attention
+        input_requests_list input_requests_answer catalogs_list catalogs_import catalogs_preview catalogs_export catalog_set_run agents_versions
       ].freeze
 
       # The kinds input_requests_answer answers. An approval and a secret are
@@ -440,6 +440,25 @@ module ActionAgent
           }
         },
         {
+          name: "traces_attention",
+          description: "The traces that most need a person to look at them, worst first: those with negative " \
+                       "feedback (an end user's thumbs down, an implicit signal such as a regenerated answer, a " \
+                       "reviewer's bad mark) or that failed, each with its score and reasons, plus the end users and " \
+                       "sessions they belong to. Traces a reviewer marked good are left out.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              agent: { type: "string", description: "A dashboard agent's slug" },
+              since_minutes: {
+                type: "integer",
+                description: "How far back to look (default #{FeedbacksController::DEFAULT_ATTENTION_MINUTES}, " \
+                             "max #{FeedbacksController::MAX_ATTENTION_MINUTES})"
+              },
+              limit: { type: "integer", description: "At most this many traces (default #{TRACE_LIMIT}, max #{MAX_TRACE_LIMIT})" }
+            }
+          }
+        },
+        {
           name: "agents_versions",
           description: "An agent's versions, newest first: each with its number, what it changed from the version " \
                        "before (diff), who made it, whether it is the agent's current version, and whether it was cut " \
@@ -491,6 +510,7 @@ module ActionAgent
         when "traces_search" then traces_search_tool
         when "traces_get" then traces_get_tool
         when "traces_export" then traces_export_tool
+        when "traces_attention" then traces_attention_tool
         when "input_requests_list" then input_requests_list_tool
         when "input_requests_answer" then input_requests_answer_tool
         when "catalogs_list" then catalogs_list_tool
@@ -887,6 +907,21 @@ module ActionAgent
           truncated: traces.size > limit,
           window_minutes: window
         }
+      end
+
+      def traces_attention_tool
+        window = integer_argument(:since_minutes, default: FeedbacksController::DEFAULT_ATTENTION_MINUTES, min: 1,
+          max: FeedbacksController::MAX_ATTENTION_MINUTES)
+        limit = integer_argument(:limit, default: TRACE_LIMIT, min: 1, max: MAX_TRACE_LIMIT)
+        scope = owned_traces
+        if (slug = tool_argument(:agent).presence)
+          agent = owner_agents.find_by(slug: slug.to_s) or raise ToolError, "No agent #{slug.to_s.truncate(64)} was found"
+          scope = agent.telemetry_traces(scope)
+        end
+
+        to = Time.current
+        report = FeedbackAttention.new(scope, from: to - window.minutes, to: to, limit: limit).as_json
+        PayloadBounds.bound(report, max_string: MAX_STRING).merge(window_minutes: window)
       end
 
       def traces_get_tool

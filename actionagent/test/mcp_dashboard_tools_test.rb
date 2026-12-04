@@ -9,8 +9,8 @@ class McpDashboardToolsTest < ActionDispatch::IntegrationTest
   RUNTIME_TOKEN = "aa_runtime_dashboard_tools_s3cret"
   DASHBOARD_TOOLS = %w[
     evaluations_list evaluations_get evaluations_create scenarios_merge explorations_submit evaluations_run
-    evaluation_runs_get evaluation_runs_compare traces_search traces_get traces_export input_requests_list
-    input_requests_answer catalogs_list catalogs_import catalogs_preview catalogs_export catalog_set_run agents_versions
+    evaluation_runs_get evaluation_runs_compare traces_search traces_get traces_export traces_attention
+    input_requests_list input_requests_answer catalogs_list catalogs_import catalogs_preview catalogs_export catalog_set_run agents_versions
   ].freeze
 
   # A trace model whose tenant is its service name, so a multi-tenant scope
@@ -375,6 +375,19 @@ class McpDashboardToolsTest < ActionDispatch::IntegrationTest
 
     assert_equal 32, structured(call_tool("traces_search", { limit: 5_000 }))["traces"].size
     assert_equal 1, structured(call_tool("traces_search", { limit: 1 }))["traces"].size
+  end
+
+  test "traces_attention ranks traces with negative feedback or a failure" do
+    disliked = create_trace(agent_class: "SupportAgent", input: 10, output: 10)
+    ActionAgent::InteractionFeedback.create!(telemetry_trace: disliked, feedback_id: "vote", rating: "negative", user_reference: "user-1")
+    failed = create_trace(agent_class: "SupportAgent", status: "ERROR", error: "Tool lookup_order failed", input: 10, output: 10)
+    create_trace(agent_class: "SupportAgent", input: 10, output: 10)
+
+    result = structured(call_tool("traces_attention"))
+    assert_equal [ disliked.trace_id, failed.trace_id ], result["traces"].map { |row| row["trace_id"] }
+    assert_equal [ "thumbs down" ], result["traces"].first.dig("attention", "reasons")
+    assert_equal [ "user-1" ], result["users"].map { |row| row["user_reference"] }
+    assert_equal true, call_tool("traces_attention", { agent: "no-such-agent" }).dig("result", "isError")
   end
 
   test "traces_search accepts a dashboard agent's slug" do
