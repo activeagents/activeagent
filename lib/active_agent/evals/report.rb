@@ -254,6 +254,11 @@ module ActiveAgent
 
         costs = parts.filter_map { |usage| usage["cost"] }
         @unpriced_judge_usage = costs.size < parts.size
+        run_detail = if @run_judge_usage&.dig("estimate_cost") == false
+          @run_judge_usage.slice("estimate_cost", "input_tokens", "output_tokens", "model")
+        else
+          {}
+        end
         @judge_usage = {
           "calls" => parts.sum { |usage| usage["calls"].to_i },
           "input_tokens" => parts.sum { |usage| usage["input_tokens"].to_i },
@@ -266,7 +271,7 @@ module ActiveAgent
             "calls" => @run_judge_usage["calls"].to_i,
             "cost" => @run_judge_usage["cost"]&.to_f,
             "by_kind" => usage_by_kind([ @run_judge_usage ])
-          }
+          }.merge(run_detail)
         }.compact
       end
 

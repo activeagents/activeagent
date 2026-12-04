@@ -650,7 +650,7 @@ module ActionAgent
         "model" => usage["model"].is_a?(String) ? usage["model"].first(200).presence : nil,
         "by_kind" => by_kind,
         "source" => JUDGE_USAGE_SOURCES.include?(usage["source"]) ? usage["source"] : "reported"
-      }
+      }.tap { |part| part["estimate_cost"] = false if usage["estimate_cost"] == false }
     end
 
     # The first +bytes+ bytes of +text+, dropping a character the cut splits,

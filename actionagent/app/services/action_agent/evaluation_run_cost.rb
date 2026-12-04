@@ -2,7 +2,7 @@
 
 module ActionAgent
   # What an evaluation run cost, worked out from everything the run and its
-  # results recorded, so that no cost shows blank where tokens exist.
+  # results recorded and the pricing policy the publisher supplied.
   #
   # Each scenario result is priced down a chain, the first link that applies
   # winning, and says which link it was (`cost_source`):
@@ -16,7 +16,7 @@ module ActionAgent
   #                lower bound, for a result that recorded no tokens at all
   #   no_usage   — both token counts recorded as zero: nothing was
   #                generated, so the result cost $0.00 (an errored replay)
-  #   unpriced   — no tokens, no trace and no text: nothing to price from
+  #   unpriced   — no evidence to price, or the publisher disabled estimation
   #
   # An estimate carries its rate (`cost_rate`: $ per million tokens, where
   # it came from, and the tokens it was applied to), so a figure can show
@@ -37,7 +37,7 @@ module ActionAgent
   # worked out fresh each time. `preload` prices several runs with one
   # query per table.
   class EvaluationRunCost
-    CACHE_VERSION = 2
+    CACHE_VERSION = 3
     CACHE_TTL = 7.days
     # The approximation the context meter applies to text it sizes itself.
     CHARS_PER_TOKEN = 4
@@ -124,7 +124,7 @@ module ActionAgent
       return judge.except("run", "estimated") if judge["source"] == "meter"
       return nil unless judge["run"]
 
-      judge["run"].merge("model" => judge["model"], "source" => judge["source"]).compact
+      { "model" => judge["model"], "source" => judge["source"] }.merge(judge["run"]).compact
     end
 
     # Costs per scenario and for the run (see Api::EvaluationsController#show_run).
@@ -184,9 +184,11 @@ module ActionAgent
 
     # The agent's cost of one result, down the chain in the class comment.
     def result_entry(row, traces)
-      if !row.cost.nil? && imported?
+      estimates_disabled = row.replay_metadata["estimate_cost"] == false
+      if !row.cost.nil? && (imported? || estimates_disabled)
         return { "cost" => row.cost.to_f, "reported_cost" => row.cost.to_f, "cost_source" => "reported", "cost_rate" => nil }
       end
+      return unpriced_entry.except("judge_usage") if estimates_disabled
 
       if !row.cost.nil?
         rate = ModelPricing.rate_detail(row.model, provider: row.provider)
@@ -306,7 +308,7 @@ module ActionAgent
       model = usage["model"].presence
       cost = usage["cost"].is_a?(Numeric) ? usage["cost"].to_f : nil
       estimated = false
-      if cost.nil? && (input.positive? || output.positive?)
+      if cost.nil? && usage["estimate_cost"] != false && (input.positive? || output.positive?)
         cost = ModelPricing.estimate(model: model, input_tokens: input, output_tokens: output)
         estimated = true
       end
@@ -320,7 +322,7 @@ module ActionAgent
         "by_kind" => by_kind,
         "source" => "reported",
         "estimated" => estimated
-      }
+      }.tap { |part| part["estimate_cost"] = false if usage["estimate_cost"] == false }
     end
 
     # Judge traces priced from their input and output tokens — never their
@@ -345,6 +347,8 @@ module ActionAgent
 
     def sum_judge(parts, run_part, source)
       costs = parts.filter_map { |part| part["cost"] }
+      run_keys = %w[calls cost by_kind]
+      run_keys += %w[estimate_cost input_tokens output_tokens model] if run_part&.dig("estimate_cost") == false
       {
         "calls" => parts.sum { |part| part["calls"].to_i },
         "input_tokens" => parts.sum { |part| part["input_tokens"].to_i },
@@ -354,7 +358,7 @@ module ActionAgent
         "by_kind" => parts.each_with_object({}) { |part, tally| (part["by_kind"] || {}).each { |kind, count| tally[kind] = tally.fetch(kind, 0) + count.to_i } },
         "source" => source,
         "estimated" => parts.any? { |part| part["estimated"] },
-        "run" => run_part && { "calls" => run_part["calls"].to_i, "cost" => run_part["cost"], "by_kind" => run_part["by_kind"] || {} }
+        "run" => run_part&.slice(*run_keys)
       }.compact
     end
 
