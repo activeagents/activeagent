@@ -60,7 +60,7 @@ module ActiveAgent
           duration = clock - started
           usage    = response.usage
           model    = response.model.presence || generation_model(response)
-          cost     = Pricing.cost_for(usage: usage, model: model, rates: budget.rates)
+          cost     = Pricing.cost_for(usage: usage, model: model, rates: budget.rates || agent_budget.rates)
 
           record(tokens: usage&.total_tokens, cost: cost, duration: duration)
 
@@ -80,6 +80,12 @@ module ActiveAgent
       # @return [Budget]
       def budget = definition.budget
 
+      def agent_budget = owner.class.delegation_budget
+
+      def refusal_policy = budget.on_exceeded || agent_budget.policy
+
+      def timeout = [ budget.timeout, agent_budget.timeout ].compact.min
+
       # Agent-wide ledger first, then this delegation's own — a call has to
       # clear both.
       #
@@ -90,7 +96,7 @@ module ActiveAgent
 
       # @return [Budget::Violation, nil]
       def budget_violation
-        owner.class.delegation_budget.violation_for(ledgers.first) || budget.violation_for(ledgers.last)
+        agent_budget.violation_for(ledgers.first) || budget.violation_for(ledgers.last)
       end
 
       # @param tokens [Integer, nil]
@@ -189,9 +195,9 @@ module ActiveAgent
       # @yield the delegated generation
       # @return [Object]
       def with_timeout
-        return yield unless budget.timeout
+        return yield unless timeout
 
-        Timeout.timeout(budget.timeout) { yield }
+        Timeout.timeout(timeout) { yield }
       end
 
       # @param response [ActiveAgent::Providers::Common::PromptResponse]
@@ -234,7 +240,7 @@ module ActiveAgent
           status: :budget_exceeded, limit: violation.limit, allowed: violation.allowed, used: violation.used
         ))
 
-        if budget.policy == :raise
+        if refusal_policy == :raise
           raise BudgetExceededError.new(violation, definition: definition)
         end
 
@@ -244,16 +250,16 @@ module ActiveAgent
       # @param duration [Float]
       # @return [Hash]
       def timed_out(duration)
-        if budget.policy == :raise
-          raise TimeoutError, "#{definition.agent_class}##{definition.action} exceeded its #{budget.timeout}s delegation timeout"
+        if refusal_policy == :raise
+          raise TimeoutError, "#{definition.agent_class}##{definition.action} exceeded its #{timeout}s delegation timeout"
         end
 
         {
           error: "timeout",
           limit: "timeout",
-          allowed: budget.timeout,
+          allowed: timeout,
           used: duration.round(3),
-          message: "The #{definition.tool_name} delegation timed out after #{budget.timeout}s. " \
+          message: "The #{definition.tool_name} delegation timed out after #{timeout}s. " \
                    "Answer with the information you already have, or call it with a smaller request."
         }
       end
@@ -269,7 +275,7 @@ module ActiveAgent
       def input_required(response, payload)
         payload[:status] = :input_required
 
-        if budget.policy == :raise
+        if refusal_policy == :raise
           raise InputRequiredError, "#{definition.agent_class}##{definition.action} stopped to ask the user for input " \
                                     "(#{response.input_requests.map(&:tool_name).join(", ")}), which a delegated agent cannot do"
         end

@@ -536,6 +536,59 @@ class DelegationTest < ActiveSupport::TestCase
     assert_equal 2, ScriptedProvider.results.count { |result| result.is_a?(String) }
   end
 
+  test "the agent-wide rate prices both ledgers and trips the shared cost limit" do
+    parent = scripted_agent(delegate: SummarizerAgent)
+    parent.delegation_budget max_cost: 0.5, rates: { input: 1_000_000, output: 1_000_000 }
+    agent = parent.new
+
+    agent.summarize(text: "one")
+
+    assert_operator agent.delegation_ledger.cost, :>=, 0.5
+    assert_equal agent.delegation_ledger.cost, agent.delegation_ledger_for(:summarize).cost
+    assert_equal "max_cost", agent.outline(text: "two")[:limit]
+  end
+
+  test "a delegation can override the agent-wide rates and refusal policy" do
+    parent = scripted_agent(delegate: SummarizerAgent, budget: { rates: { input: 0, output: 0 }, on_exceeded: :stop })
+    parent.delegation_budget max_calls: 1, rates: { input: 1_000_000, output: 1_000_000 }, on_exceeded: :raise
+    agent = parent.new
+
+    agent.summarize(text: "one")
+
+    assert_equal 0.0, agent.delegation_ledger.cost
+    assert_equal "max_calls", agent.summarize(text: "two")[:limit]
+  end
+
+  test "an exhausted agent-wide budget can raise" do
+    parent = scripted_agent(delegate: SummarizerAgent)
+    parent.delegation_budget max_calls: 1, on_exceeded: :raise
+    agent = parent.new
+    agent.summarize(text: "one")
+
+    assert_raises(ActiveAgent::Delegation::BudgetExceededError) { agent.outline(text: "two") }
+  end
+
+  test "a delegation cannot extend the agent-wide timeout" do
+    sub = Class.new(SummarizerAgent) { self._prompt_provider_klass = SlowProvider }
+    parent = scripted_agent(delegate: sub, budget: { timeout: 0.5 })
+    parent.delegation_budget timeout: 0.05
+
+    result = parent.new.summarize(text: "one")
+
+    assert_equal "timeout", result[:error]
+    assert_equal 0.05, result[:allowed]
+    assert_match(/0\.05s/, result[:message])
+  end
+
+  test "a shorter delegation timeout uses the agent-wide refusal policy by default" do
+    sub = Class.new(SummarizerAgent) { self._prompt_provider_klass = SlowProvider }
+    parent = scripted_agent(delegate: sub, budget: { timeout: 0.05 })
+    parent.delegation_budget timeout: 0.5, on_exceeded: :raise
+
+    error = assert_raises(ActiveAgent::Delegation::TimeoutError) { parent.new.summarize(text: "one") }
+    assert_match(/0\.05s/, error.message)
+  end
+
   test "a token budget stops delegating once the sub-agent has spent it" do
     parent = scripted_agent(
       [ :summarize, { text: "one" } ], [ :summarize, { text: "two" } ],
