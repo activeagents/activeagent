@@ -12,10 +12,10 @@ export function FlowDialog({ title, onClose, children }) {
     return () => dialog?.close?.();
   }, []);
   return <dialog ref={ref} className="aa-fix-dialog" aria-label={title} onCancel={(event) => { event.preventDefault(); onClose(); }}
-    style={{ width: 'min(760px, calc(100vw - 32px))', maxHeight: 'calc(100dvh - 40px)', boxSizing: 'border-box', padding: 0, borderRadius: 16, border: '1px solid var(--color-border)', background: 'var(--color-card, var(--color-background))', color: 'var(--color-text-primary)' }}>
+    style={{ width: 'min(760px, calc(100vw - 24px))', margin: 'auto', maxHeight: 'calc(100dvh - 32px)', boxSizing: 'border-box', padding: 0, borderRadius: 16, border: '1px solid var(--color-border)', background: 'var(--color-card, var(--color-background))', color: 'var(--color-text-primary)' }}>
     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, padding: '20px 24px', borderBottom: '1px solid var(--color-border)' }}>
       <h2 style={{ margin: 0, fontSize: 19, letterSpacing: '-0.02em' }}>{title}</h2>
-      <button type="button" aria-label="Close dialog" onClick={onClose} style={{ background: 'none', border: 0, color: 'var(--color-text-secondary)', cursor: 'pointer', fontSize: 24 }}>×</button>
+      <button type="button" aria-label="Close dialog" onClick={onClose} style={{ background: 'none', border: 0, color: 'var(--color-text-secondary)', cursor: 'pointer', minWidth: 44, minHeight: 44, fontSize: 24 }}>×</button>
     </div>
     <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 18 }}>{children}</div>
   </dialog>;

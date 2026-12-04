@@ -17,6 +17,12 @@ module ActionAgent
 
       include RunSandbox
 
+      included do
+        rescue_from LocalEvaluationRunner::Unavailable do |error|
+          render json: { error: error.message, errors: [ error.message ] }, status: :unprocessable_entity
+        end
+      end
+
       private
 
       # Starts a run of +evaluation+ and returns it. A scenario suite replays
@@ -32,6 +38,8 @@ module ActionAgent
         return evaluation.run_later!(**selection) if evaluation.scenario_suite?
 
         evaluation.run!
+      rescue LocalEvaluationRunner::Unavailable
+        raise
       rescue StandardError => e
         Rails.logger.warn(
           "[ActionAgent] evaluation #{evaluation.id} run failed: #{e.class}: #{e.message}"

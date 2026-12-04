@@ -24,6 +24,7 @@ module ActiveAgent
 
       def to_markdown
         lines = [ "# #{markdown_title}", "" ]
+        lines.concat(overview_markdown_lines) if @results.any?
         lines << judged_by_line
         lines << ""
         lines << trials_line << "" if trials > 1
@@ -32,11 +33,11 @@ module ActiveAgent
         lines.concat(total_lines)
         lines.concat(gates_markdown).push("") if pass_thresholds && gates.any?
         lines.concat(verdict_lines)
+        lines << fix_items_markdown(heading: "##") << ""
         lines.concat(comparison_lines)
         lines.concat(matrix_table)
         lines.concat([ "", "## Answers", "" ])
         scenario_keys.each { |key| lines << scenario_markdown(key, details: true, answer_limit: MARKDOWN_ANSWER_LIMIT) << "" }
-        lines << fix_items_markdown(heading: "##")
         "#{lines.join("\n").rstrip}\n"
       end
 
@@ -79,7 +80,8 @@ module ActiveAgent
         items = items.select { |item| Array(item["models"]).empty? || item["models"].include?(model) } if model.present?
         lines = [ "#{heading} What to fix#{" for `#{model}`" if model.present?}", "" ]
         if items.empty?
-          lines << "_Nothing to fix._"
+          scope = model.present? ? @results.select { |result| result.label == model } : @results
+          lines << (scope.any? && scope.all?(&:passed?) ? "_Nothing to fix._" : "_No suggested fixes recorded._")
         else
           sub = "#{heading}#"
           lines << items.map { |item| fix_item_markdown(item, heading: sub) }.join("\n\n")
@@ -160,16 +162,19 @@ module ActiveAgent
         body << "**Prompt**" << "" << quoted(scenario.prompt).join("\n") << ""
         expectations = expectation_lines(scenario)
         body.concat(expectations).push("") if expectations.any?
-        body << "| Model | Status | Score | Tools | Fault | Cost |" << "|---|---|---|---|---|---|"
+        body << "| Model | Status | Score | Tools | Fault | Answer cost |" << "|---|---|---|---|---|---|"
         cohort.each do |result|
           tools = result.replay.tool_calls.map { |call| "#{call['name']}#{' ✗' if call['error']}" }.join(", ")
           body << "| #{[ name.call(result), status_text(result), (result.score ? Format.score(result.score) : '—'), tools.presence || '—',
-                         result.fault&.tr('_', ' ') || '—', (result.replay.cost ? answer_cost(result) : '—') ].map { |text| cell(text) }.join(' | ')} |"
+                         result.fault&.tr('_', ' ') || '—', answer_cost(result) ].map { |text| cell(text) }.join(' | ')} |"
         end
         body << ""
         cohort.each do |result|
           body << "**#{name.call(result)}** — #{status_text(result)}"
           body << ""
+          history = history_for(result)
+          body << history << "" if history
+          notes_for(result).each { |note| body << "> **#{note['heading']}** — #{note['body'].gsub(/\s*\n\s*/, ' ')}" << "" }
           body << "Fault: #{result.fault.tr('_', ' ')} — #{[ result.summary, result.recommendation ].compact.join(' ')}" << "" if result.fault
           body << "Error: #{result.replay.error}" << "" if result.replay.error
           answer = result.replay.answer.to_s
@@ -207,7 +212,7 @@ module ActiveAgent
       end
 
       def trials_line
-        "Each scenario was replayed #{trials} times; a model's pass rate counts every replay."
+        "Model pass rates count every recorded trial."
       end
 
       # "**Best model: gpt-5-mini**" with the verdict's rationale under it

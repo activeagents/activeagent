@@ -1146,6 +1146,39 @@ class EvaluationReportsReleaseApiTest < ActionDispatch::IntegrationTest
     assert_not result["diagnosis"].key?("_judge_usage")
   end
 
+  test "a publisher can keep replay and judge usage unpriced across import and export" do
+    result_judge = { "estimate_cost" => false, "calls" => 1, "input_tokens" => 80, "output_tokens" => 5, "model" => "result-judge" }
+    run_judge = result_judge.merge("model" => "run-judge", "input_tokens" => 40)
+    publish(envelope(result: { "metadata" => { "estimate_cost" => false }, "judge_usage" => result_judge },
+                     report: { "judge_usage" => { "run" => run_judge } }))
+    assert_response :created
+    run = ActionAgent::EvaluationRun.find(json_response["id"])
+    row = run.scenario_results.sole
+    assert_equal [ nil, "unpriced", nil ], run.cost_breakdown.result(row).values_at("cost", "cost_source", "cost_rate")
+    assert_equal [ 0, 1, nil, 100, 20 ], run.usage.values_at(:priced, :unpriced, :cost, :input_tokens, :output_tokens)
+    assert_equal [ 120, 10, nil, false ], run.judge_usage.values_at("input_tokens", "output_tokens", "cost", "estimated")
+
+    [ run.to_report.to_h, ActionAgent::EvaluationReportExport.new(run).envelope.fetch("report") ].each do |report|
+      replay = report.fetch("results").sole
+      assert_equal false, replay.dig("metadata", "estimate_cost")
+      assert_nil replay["cost"]
+      assert_equal result_judge, replay.fetch("judge_usage").slice(*result_judge.keys)
+      assert_equal run_judge, report.dig("judge_usage", "run").slice(*run_judge.keys)
+    end
+  end
+
+  test "reported charges including zero take precedence over the pricing opt-out" do
+    usage = { "estimate_cost" => false, "calls" => 1, "input_tokens" => 80, "cost" => 0 }
+    publish(envelope(result: { "cost" => 0, "metadata" => { "estimate_cost" => false }, "judge_usage" => usage },
+                     report: { "judge_usage" => { "run" => usage.merge("cost" => 0.125) } }))
+    assert_response :created
+    run = ActionAgent::EvaluationRun.find(json_response["id"])
+    entry = run.cost_breakdown.result(run.scenario_results.sole)
+    assert_equal [ 0.0, 0.0, "reported" ], entry.values_at("cost", "reported_cost", "cost_source")
+    assert_equal 0.0, entry.dig("judge_usage", "cost")
+    assert_equal [ 0.125, false ], run.judge_usage.values_at("cost", "estimated")
+  end
+
   # The one scenario under the one model replayed twice: the base result and
   # a second trial that failed, with whatever the test changes on it.
   def trials_envelope(second: {})

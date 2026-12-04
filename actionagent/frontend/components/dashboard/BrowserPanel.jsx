@@ -10,7 +10,7 @@ import LiveView from './LiveView';
 // backend can start ("headless", and "headed" where it can open a window).
 // `watchOnOpen` starts watching as soon as its live view is shown, and
 // `onChange` is told the browser after a start or stop.
-export default function BrowserPanel({ sandbox, modes, watchOnOpen = false, onChange }) {
+export default function BrowserPanel({ sandbox, modes, watchOnOpen = false, handBackLabel, onChange }) {
   const { darkMode } = useTheme();
   const [browser, setBrowser] = useState(sandbox.browser || null);
   const [inWindow, setInWindow] = useState(false);
@@ -91,7 +91,7 @@ export default function BrowserPanel({ sandbox, modes, watchOnOpen = false, onCh
           Runs against this sandbox reach it as <code className="font-mono">{browser.server_key}</code>.
         </p>
       )}
-      {running && browser.live_url && <LiveView key={browser.started_at} sessionId={sandbox.session_id} headed={browser.mode === 'headed'} watchOnOpen={watchOnOpen} />}
+      {running && browser.live_url && <LiveView key={browser.started_at} sessionId={sandbox.session_id} headed={browser.mode === 'headed'} watchOnOpen={watchOnOpen} handBackLabel={handBackLabel} />}
       {running && !browser.live_url && <p className={`text-xs ${muted}`}>This browser has no live view to watch.</p>}
     </div>
   );

@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 36) do
+ActiveRecord::Schema[8.0].define(version: 38) do
   create_table "active_agent_agent_contexts", force: :cascade do |t|
     t.string "action_name", null: false
     t.string "agent_name", null: false
@@ -264,6 +264,7 @@ ActiveRecord::Schema[8.0].define(version: 36) do
     t.string "base_commit", null: false
     t.text "body"
     t.string "branch", null: false
+    t.bigint "code_session_id"
     t.text "commit_message"
     t.string "compare_url"
     t.datetime "created_at", null: false
@@ -285,8 +286,22 @@ ActiveRecord::Schema[8.0].define(version: 36) do
     t.string "url"
     t.bigint "user_id"
     t.index [ "account_id" ], name: "index_active_agent_draft_pull_requests_on_account"
+    t.index [ "code_session_id" ], name: "index_active_agent_draft_pull_requests_on_code_session_id"
     t.index [ "sandbox_session_id" ], name: "index_active_agent_draft_pull_requests_on_sandbox_session"
     t.index [ "user_id" ], name: "index_active_agent_draft_pull_requests_on_user"
+  end
+
+  create_table "active_agent_evaluation_annotations", force: :cascade do |t|
+    t.integer "evaluation_scenario_result_id", null: false
+    t.string "request_key", limit: 64, null: false
+    t.string "purpose", limit: 16, null: false
+    t.string "message_key"
+    t.string "message_label"
+    t.string "user_reference"
+    t.text "body", null: false
+    t.datetime "created_at", null: false
+    t.datetime "updated_at", null: false
+    t.index [ "evaluation_scenario_result_id", "request_key" ], name: "index_eval_annotations_on_result_and_key", unique: true
   end
 
   create_table "active_agent_evaluation_runs", force: :cascade do |t|
@@ -935,6 +950,8 @@ ActiveRecord::Schema[8.0].define(version: 36) do
     t.index [ "email" ], name: "index_users_on_email", unique: true
   end
 
+  add_foreign_key "active_agent_draft_pull_requests", "active_agent_code_sessions", column: "code_session_id", on_delete: :nullify
+  add_foreign_key "active_agent_evaluation_annotations", "active_agent_evaluation_scenario_results", column: "evaluation_scenario_result_id", on_delete: :cascade
   add_foreign_key "active_storage_attachments", "active_storage_blobs", column: "blob_id"
   add_foreign_key "active_storage_variant_records", "active_storage_blobs", column: "blob_id"
   add_foreign_key "agent_generations", "agent_contexts"

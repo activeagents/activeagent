@@ -73,6 +73,7 @@ module ActionAgent
       scores["_cohorts"] = cohort_summaries(samples, per_sample_scores) if samples.any?
       scores["_judge_usage"] = judge_usage if judge_usage
       scores["_judge"] = judge_descriptor if judge_usage
+      scores["_judge_label"] = judge_display_label if judge_usage && local_judge?
 
       run.update!(
         status: :complete,
@@ -92,6 +93,9 @@ module ActionAgent
     def judge_provider
       @judge_provider ||= begin
         raw = @evaluation&.judge_model.presence
+        local = @evaluation && LocalEvaluationRunner.validate_judge!(@evaluation, raw)
+        return @judge_provider = local.to_sym if local
+
         spec = raw && ActiveAgent::Evals::ModelSpec.parse(raw, default_provider: nil)
         if spec&.provider.present?
           provider = spec.provider.to_sym
@@ -177,6 +181,7 @@ module ActionAgent
       end
       scores["_judge_usage"] = judge_usage if judge_usage
       scores["_judge"] = judge_descriptor if judge_usage
+      scores["_judge_label"] = judge_display_label if judge_usage && local_judge?
 
       run.update!(
         status: :complete,
@@ -302,15 +307,21 @@ module ActionAgent
       usage = response.respond_to?(:usage) ? response.usage : nil
       input_tokens = judge_input_tokens(usage)
       output_tokens = usage.respond_to?(:output_tokens) ? usage.output_tokens.to_i : 0
-      model = (response.respond_to?(:model) && response.model.presence) || @evaluation.judge_model.presence
-      cost = ModelPricing.estimate(model: model, provider: judge_provider, input_tokens: input_tokens, output_tokens: output_tokens)
+      model = response.model.presence if response.respond_to?(:model)
+      if local_judge?
+        model = nil if model == judge_display_label
+      else
+        model ||= @evaluation.judge_model.presence
+        cost = ModelPricing.estimate(model: model, provider: judge_provider, input_tokens: input_tokens, output_tokens: output_tokens)
+      end
 
       @judge_usage ||= { "calls" => 0, "input_tokens" => 0, "output_tokens" => 0, "cost" => nil, "model" => nil, "by_kind" => {}, "models" => {} }
       @judge_usage["calls"] += 1
       @judge_usage["input_tokens"] += input_tokens
       @judge_usage["output_tokens"] += output_tokens
       @judge_usage["cost"] = (@judge_usage["cost"] || 0.0) + cost if cost
-      @judge_usage["model"] ||= model
+      @judge_usage["estimate_cost"] = false if local_judge?
+      @judge_usage["model"] ||= model || (judge_display_label if local_judge?)
       @judge_usage["by_kind"][kind.to_s] = @judge_usage["by_kind"].fetch(kind.to_s, 0) + 1
       (@judge_usage["models"] ||= {})[model] = @judge_usage["models"].fetch(model, 0) + 1 if model
     end
@@ -335,7 +346,12 @@ module ActionAgent
 
     # How a run names its judge: the model it asked for, else the one model
     # that answered, else the provider's default.
+    def local_judge?(provider = judge_provider)
+      LocalEvaluationRunner::LABELS.key?(provider.to_s)
+    end
+
     def judge_display_label
+      return LocalEvaluationRunner::LABELS.fetch(judge_provider.to_s) if local_judge?
       return nil unless judge_provider
       return judge_requested_model if judge_requested_model
 
@@ -599,6 +615,7 @@ module ActionAgent
         "judge" => @evaluation.judge_model.presence || judge_provider.to_s
       }
     rescue StandardError => e
+      raise if local_judge?
       Rails.logger.error("[EvaluationRunnerService] Verdict error: #{e.class} - #{e.message}")
       nil
     end
@@ -617,6 +634,7 @@ module ActionAgent
 
       parse_judge_score(response.message&.content)
     rescue StandardError => e
+      raise if local_judge?
       Rails.logger.error("[EvaluationRunnerService] Judge error: #{e.class} - #{e.message}")
       nil
     end
@@ -685,6 +703,7 @@ module ActionAgent
     end
 
     def judge_model_setting
+      return [ "local_login", nil ] if local_judge?
       return @judge_model_setting if defined?(@judge_model_setting)
 
       config = ActiveAgent.configuration[judge_provider]
@@ -702,14 +721,18 @@ module ActionAgent
     def judge_class
       @judge_class ||= begin
         provider = judge_provider
-        model = judge_pinned_model(provider)
-        options = owner_provider_options(provider).dup
-        options[:model] = model if model
-
-        Class.new(ActiveAgent::Base) do
+        klass = Class.new(ActiveAgent::Base) do
           define_singleton_method(:name) { JUDGE_AGENT_NAME }
-          generate_with provider, **options
         end
+        if local_judge?(provider)
+          LocalEvaluationRunner.configure(klass, provider.to_s, tools: [], mcps: [])
+        else
+          options = owner_provider_options(provider).dup
+          model = judge_pinned_model(provider)
+          options[:model] = model if model
+          klass.generate_with provider, **options
+        end
+        klass
       end
     end
 

@@ -5,9 +5,8 @@ import test, { after, before } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
-// The run report's export controls, rendered to static markup: the suite
-// run header's downloads and copy, and the "Copy as Markdown" buttons on
-// What to fix, its cards and the Models panel.
+// The run report's downloads and the Markdown copies for the complete report,
+// findings, individual fixes and model diagnostics.
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const bundlePath = fileURLToPath(new URL(`../node_modules/.cache/report-export-views-${process.pid}.mjs`, import.meta.url));
@@ -27,10 +26,10 @@ before(async () => {
         import React from 'react';
         import { renderToStaticMarkup } from 'react-dom/server';
         import { ThemeProvider } from './contexts/ThemeContext.jsx';
-        import RunHeader from './components/dashboard/evaluations/RunHeader.jsx';
-        import { FixList, ModelsPanel } from './components/dashboard/EvaluationRunPanels.jsx';
+        import RunOverview from './components/dashboard/evaluations/RunOverview.jsx';
+        import { ModelsPanel } from './components/dashboard/EvaluationRunPanels.jsx';
 
-        const views = { RunHeader, FixList, ModelsPanel };
+        const views = { RunOverview, ModelsPanel };
         export const render = (name, props) =>
           renderToStaticMarkup(React.createElement(ThemeProvider, null, React.createElement(views[name], props)));
       `,
@@ -41,7 +40,7 @@ before(async () => {
     write: false,
     format: 'esm',
     platform: 'node',
-    external: ['react', 'react-dom', 'react-dom/server', '@rails/actioncable'],
+    packages: 'external',
     logLevel: 'error',
   });
   mkdirSync(dirname(bundlePath), { recursive: true });
@@ -54,26 +53,26 @@ after(() => rmSync(bundlePath, { force: true }));
 const run = { id: 12, status: 'complete', created_at: '2026-10-21T09:00:00Z', completed_at: '2026-10-21T09:01:00Z', scores: {} };
 
 test('a complete run links its report downloads and copies it as Markdown', () => {
-  const html = render('RunHeader', { run, reportPath: '/evaluations/3/runs/12/report' });
+  const html = render('RunOverview', { run, reportPath: '/evaluations/3/runs/12/report', markdownUrl: '/activeagents/api/evaluations/3/runs/12/report.md' });
   assert.match(html, /href="\/activeagents\/api\/evaluations\/3\/runs\/12\/report\?download=1"/);
   assert.match(html, /href="\/activeagents\/api\/evaluations\/3\/runs\/12\/report\.json\?download=1"/);
   assert.match(html, /href="\/activeagents\/api\/evaluations\/3\/runs\/12\/report\.md\?download=1"/);
-  assert.match(html, /data-testid="suite-run-copy-markdown"/);
+  assert.match(html, /data-testid="overview-copy-markdown"/);
 });
 
 test('a run without a report offers no downloads', () => {
-  const html = render('RunHeader', { run: { ...run, status: 'running' } });
-  assert.doesNotMatch(html, /suite-run-exports/);
+  const html = render('RunOverview', { run: { ...run, status: 'running' } });
+  assert.doesNotMatch(html, /overview-export-|overview-copy-markdown/);
 });
 
 test('What to fix copies the section and each card as Markdown', () => {
   const items = [{ kind: 'fault', fault: 'missing_capability', count: 1, scenario_keys: ['s1'], models: ['m'], recommendation: 'Add a tool', tools: [], markdown: '### ❗ missing capability' }];
-  const html = render('FixList', { items, columns: ['m'], markdownUrl: '/activeagents/api/evaluations/3/runs/12/report.md' });
+  const html = render('RunOverview', { run, fixItems: items, columns: ['m'], markdownUrl: '/activeagents/api/evaluations/3/runs/12/report.md' });
   assert.match(html, /data-testid="copy-fixes-markdown"/);
-  assert.match(html, />Copy What to fix as Markdown</);
+  assert.match(html, />Copy findings as Markdown</);
   assert.match(html, /data-testid="copy-fix-markdown"/);
 
-  const bare = render('FixList', { items: items.map(({ markdown, ...item }) => item), columns: ['m'] });
+  const bare = render('RunOverview', { run, fixItems: items.map(({ markdown, ...item }) => item), columns: ['m'] });
   assert.doesNotMatch(bare, /copy-fix-markdown|copy-fixes-markdown/, 'nothing to copy without the server Markdown');
 });
 

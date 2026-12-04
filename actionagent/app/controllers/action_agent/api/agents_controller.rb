@@ -57,7 +57,7 @@ module ActionAgent
           @agents = @agents.where("LOWER(name) LIKE ?", "%#{params[:q].to_s.downcase}%")
         end
 
-        scorecards = AgentScorecard.for_agents(@agents)
+        scorecards = AgentScorecard.for_agents(@agents, traces: owned_traces)
         cards = sort_cards(
           @agents.map { |agent| agent_json(agent).merge(stats: scorecards[agent.id]) },
           params[:sort]
