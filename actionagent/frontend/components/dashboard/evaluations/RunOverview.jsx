@@ -189,7 +189,7 @@ export default function RunOverview({
                 <div key={finding.id} data-testid="overview-finding" style={{ border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--color-card)', minWidth: 0 }}>
                   <h3 style={{ margin: 0, fontSize: 15, lineHeight: '21px', fontWeight: 650, color: PRIMARY, textWrap: 'balance' }}>{finding.title}</h3>
                   {finding.happened && <p style={{ ...prose, fontSize: 13, lineHeight: '20px' }}>{finding.happened}</p>}
-                  {evaluation ? <ImplementFixButton key={`${run.id}-${finding.id}`} overview item={finding.item} evaluation={evaluation} run={run} />
+                  {evaluation ? <ImplementFixButton key={`${run.id}-${finding.id}`} item={finding.item} evaluation={evaluation} run={run} />
                     : finding.fix && <p style={prose}>{finding.fix}</p>}
                   <button
                     type="button"

@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 const directory = fileURLToPath(new URL('..', import.meta.url));
 const bundle = `${directory}/node_modules/.cache/login-${process.pid}.mjs`;
 const sandbox = { session_id: 'fixture', status: 'ready', repository: 'fixture/support' };
-const item = { kind: 'fault', fault: 'expected_tool_not_called', scenario_keys: ['lookup'], models: ['mock/demo'] };
+const item = { kind: 'fault', fault: 'expected_tool_not_called', scenario_keys: ['lookup'], models: ['mock/demo'], recommendation: 'Call lookup before answering.' };
 let window, views, login, requests, fixes, afterCode;
 before(async () => {
   ({ window } = new JSDOM('<!doctype html><body></body>', { url: 'http://localhost/settings' }));
@@ -28,8 +28,12 @@ before(async () => {
       if (method === 'DELETE') login = { status: 'disconnected', logged_in: false };
       body = { login };
     }
+    if (method === 'POST' && url === '/api/sandboxes/fixture/code_sessions/12/cancel') {
+      fixes.code_sessions[0].status = 'cancelled';
+      body = { code_session: fixes.code_sessions[0] };
+    }
     if (url.endsWith('/claude_login/code')) { login = afterCode || { status: 'connected', logged_in: true, auth_method: 'claude.ai' }; body = { login }; }
-    return { ok: !!body, status: body ? 200 : 404, json: async () => body || {} };
+    return { ok: !!body, status: body ? 200 : 404, json: async () => structuredClone(body || {}) };
   };
   const { outputFiles } = await build({ stdin: { contents: `
     import React, { act } from 'react'; import { createRoot } from 'react-dom/client';
@@ -48,6 +52,7 @@ before(async () => {
 });
 after(() => { rmSync(bundle, { force: true }); window.close(); });
 const button = (node, label) => [...node.querySelectorAll('button')].find((entry) => entry.textContent.trim() === label);
+const fixButtons = (node) => [...node.querySelectorAll('button')].filter(entry => entry.textContent.endsWith('Open fix in sandbox →'));
 const click = async (node) => views.act(async () => { assert.ok(node); node.click(); });
 async function waitFor(check) {
   for (let i = 0; i < 180; i += 1) {
@@ -61,7 +66,10 @@ for (const name of ['settings', 'fix']) test(`${name} shares the login protocol,
   const node = document.body.appendChild(document.createElement('div')); let mounted;
   await views.act(async () => { mounted = views.mount(node, name, { item, evaluation: { id: 1, name: 'Support' }, run: { id: 7 } }); });
   try {
-    if (name === 'fix') await click(await waitFor(() => button(node, 'Implement with Claude Code')));
+    if (name === 'fix') {
+      assert.equal(requests.length, 0);
+      await click(fixButtons(node)[0]);
+    }
     await waitFor(() => button(node, 'Sign in with your Claude subscription'));
     await click(button(node, 'Sign in with your Claude subscription'));
     const input = await waitFor(() => node.querySelector('input[placeholder="Paste the code from Claude"]'));
@@ -81,19 +89,39 @@ for (const name of ['settings', 'fix']) test(`${name} shares the login protocol,
   } finally { await views.act(async () => mounted.unmount()); node.remove(); }
 });
 
-test('the cards of one run share one workspace load, and stay hidden where a fix cannot run', async () => {
+test('finding cards load their checkout on demand and show setup when a fix cannot run', async () => {
   login = { status: 'disconnected', logged_in: false };
-  for (const [workspace, shown] of [[null, true], [{ project: null, sandboxes: [], code_sessions: [], supported: true, auth_mode: 'api_key' }, false], [{ project: { id: 1 }, sandboxes: [], code_sessions: [], supported: false, auth_mode: 'api_key' }, false]]) {
-    requests = []; fixes = workspace;
+  for (const [project, supported] of [[null, true], [{ id: 1 }, false]]) {
+    requests = [];
+    fixes = { project, supported, sandboxes: [], code_sessions: [], auth_mode: 'api_key' };
     const node = document.body.appendChild(document.createElement('div')); let mounted;
     await views.act(async () => { mounted = views.mount(node, 'fix', { item, evaluation: { id: 1, name: 'Support' }, run: { id: 7 } }, 3); });
     try {
-      await waitFor(() => requests.length > 0);
-      await views.act(() => new Promise((resolve) => setTimeout(resolve, 20)));
-      assert.equal(requests.filter((request) => request.url.endsWith('/fixes')).length, 1);
-      assert.equal(node.querySelectorAll('[data-testid="implement-fix"]').length, shown ? 3 : 0);
+      assert.equal(fixButtons(node).length, 3);
+      assert.equal(requests.length, 0);
+      await click(fixButtons(node)[1]);
+      const dialog = await waitFor(() => node.querySelector('dialog[aria-label="Sandbox for suggested fix"]'));
+      assert.equal(requests.filter(request => request.url.endsWith('/fixes')).length, 1);
+      assert.match(dialog.textContent, project ? /cannot refresh the checkout/ : /Link this evaluation to its repository/);
+      assert.equal(dialog.querySelector('a').getAttribute('href'), project ? '/projects/1' : '/projects');
+      assert.equal(button(dialog, 'Apply fix and reevaluate'), undefined);
+      assert.equal(requests.filter(request => request.method === 'POST').length, 0);
     } finally { await views.act(async () => mounted.unmount()); node.remove(); fixes = null; }
   }
+});
+
+test('opening an active fix allows cancelling its existing sandbox session', async () => {
+  requests = [];
+  fixes = { project: { id: 1 }, supported: true, sandboxes: [sandbox], auth_mode: 'api_key',
+    code_sessions: [{ id: 12, status: 'running', fix_item: item, sandbox_session_id: sandbox.session_id }] };
+  const node = document.body.appendChild(document.createElement('div')); let mounted;
+  await views.act(async () => { mounted = views.mount(node, 'fix', { item, evaluation: { id: 1, name: 'Support' }, run: { id: 7 } }); });
+  try {
+    await click(fixButtons(node)[0]);
+    await click(await waitFor(() => button(node, 'Cancel session')));
+    await waitFor(() => node.textContent.includes('Claude Code · cancelled'));
+    assert.deepEqual(requests.filter(request => request.method === 'POST').map(request => request.url), ['/api/sandboxes/fixture/code_sessions/12/cancel']);
+  } finally { await views.act(async () => mounted.unmount()); node.remove(); fixes = null; }
 });
 
 test('a sign-in that completes without a Claude subscription stops polling and says why', async () => {
