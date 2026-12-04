@@ -1,59 +1,31 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { dashboardPath, navigateTo } from '../../utils/dashboardPath';
 import { reportExports } from '../../utils/reportExport.mjs';
-import { Button, Chip, Empty, MicroLabel, MonoLink, SegmentedControl, MONO } from './primitives';
+import { Button, Chip, Empty, MicroLabel, MonoLink, MONO } from './primitives';
 import { scenarioRowsForRun } from '../../utils/evaluationHistory.mjs';
 import {
-  DETAILS_KEPT, KEY_COLUMN_MIN_WIDTH, PANEL_GUTTER, RAIL_BREAKPOINT, RAIL_GAP, RAIL_WIDTH, RUNS_SHOWN, STEPS_HEIGHT,
+  DETAILS_KEPT, KEY_COLUMN_MIN_WIDTH, PANEL_GUTTER, STEPS_HEIGHT,
   currentStepKey, groupResultsByKey, groupsOutsideRun, keepDetails, keepSandboxChoice, orderScenarioRows, pollIntervalFor,
-  changesText, readDetailChoice, reconcileResults, rerunFailedKeys, resultChanges, runDelta, runRequestBody, runRequestSelection, runSandboxLabel,
-  runSandboxOptions, runSelectionLabel, runSpend, runnableKeys, scenarioStep, writeDetailChoice,
+  changesText, readDetailChoice, reconcileResults, rerunFailedKeys, resultChanges, runNumber as historyNumber, runRequestBody, runRequestSelection, runSandboxLabel,
+  runSandboxOptions, runSpend, runnableKeys, scenarioStep, writeDetailChoice,
 } from '../../utils/evaluationRuns.mjs';
 import { buildModelOptions, parseModelList } from '../../utils/modelOptions.mjs';
 import { MODEL_PROVIDERS } from '../../utils/providerModels';
 import { useProviderModels } from '../../hooks/useProviderModels';
 import useMeasuredWidth, { useIsoLayoutEffect } from '../../hooks/useMeasuredWidth';
 import MultiModelPicker from './MultiModelPicker';
-import { RunRail, runRows } from './evaluations/RunsList';
-import RunHeader from './evaluations/RunHeader';
 import RunOverview from './evaluations/RunOverview';
-import { readViewChoice, writeViewChoice } from '../../utils/runOverview.mjs';
 import GateTable from './evaluations/GateTable';
 import CriteriaFooter from './evaluations/CriteriaFooter';
 import { scenariosToText } from '../../utils/scenarioSuiteText.mjs';
 import {
-  FixList, ModelsPanel, ScenarioDetail, ScenarioMatrix,
-  escapeKey, fixItemsFor, inProgress, isPassed, isSettled, labelForResult, modelColumns, plural,
+  ModelsPanel, ScenarioDetail, ScenarioMatrix,
+  fixItemsFor, inProgress, isPassed, isSettled, labelForResult, modelColumns, plural,
   runBars, runScenarioCount, runScenarioKeys, runTotalOf, runTotals,
 } from './EvaluationRunPanels';
 
-// The expanded body of a scenario-suite evaluation, read like a build page:
-// the suite's controls, then the shown run's header card (which run, how it
-// moved, what it passed and cost, how far it is while it goes), then the
-// scenarios toolbar above two columns — a rail of the suite's runs beside
-// the Steps box, the scenario × model matrix read as build steps with a
-// per-scenario drill-down — then which model (Models), what to fix (What to
-// fix) and the footer. Below RAIL_BREAKPOINT of content width the rail
-// becomes a strip of the latest runs above the box.
-//
-// A run reads two ways: Overview (RunOverview — the run as a short report: a
-// headline, what was found, a bar per model, each scenario with the reason
-// behind its verdict) and Details (everything below the controls as
-// described above). Overview is the default; the browser remembers the
-// choice, a link to one scenario result opens Details on its row, and
-// `initialView` pins the first view for a caller that needs one.
-//
-// This panel owns the state: the fetched runs and their details, which run
-// is shown, whether the box follows a running run, which groups are folded,
-// the row detail level, the row order, a deep-linked run outside the fetched
-// page, and the loading and error state of a run's results. The pieces it
-// renders are presentational (RunHeader, RunRail, ScenarioMatrix, ModelsPanel,
-// FixList). It also carries the suite's controls: edit the pasted scenarios,
-// run a group / everything / one scenario under chosen models, enable or
-// disable a scenario, delete the suite.
-
 const stripResults = (run) => {
-  const { results, fix_items: fixItems, ...summary } = run;
+  const { results, comparison, fix_items: fixItems, ...summary } = run;
   return summary;
 };
 
@@ -84,7 +56,6 @@ const hidden = () => typeof document !== 'undefined' && document.visibilityState
 // undefined until known and null when the evaluations list did not say.
 export default function ScenarioSuitePanel({
   evaluation, modelProviders, onChanged, onDelete, deleting = false, initialRunId = null, initialResultId = null, onRunSelected,
-  initialView = null,
 }) {
   const evaluationId = evaluation.id;
   const agentName = evaluation.agent?.name || 'Agent';
@@ -134,8 +105,6 @@ export default function ScenarioSuitePanel({
   const [failedOnly, setFailedOnly] = useState(false);
   const [changedOnly, setChangedOnly] = useState(false);
   const [openKey, setOpenKey] = useState(null);
-  // Overview or Details; see the note above the component.
-  const [view, setView] = useState(() => initialView ?? (initialResultId ? 'details' : readViewChoice(storage()) ?? 'overview'));
   // Whether the box keeps the running run's cursor in view; off once the
   // person scrolls, clicks or focuses into the box, on again for a new run.
   const [following, setFollowing] = useState(true);
@@ -157,7 +126,6 @@ export default function ScenarioSuitePanel({
 
   const rootRef = useRef(null);
   const boxRef = useRef(null);
-  const fixRef = useRef(null);
   // One request per run id at a time: a second fetch awaits the first.
   const inflight = useRef(new Map());
   // scenarioRowsForRun's row cache: a row keeps its identity across polls
@@ -172,15 +140,8 @@ export default function ScenarioSuitePanel({
 
   // --- layout -----------------------------------------------------------
 
-  // The panel's content width (its root's clientWidth includes the two 16px
-  // paddings) decides whether the runs sit beside the box or above it. An
-  // unmeasured panel — a static render, the first layout pass — keeps the
-  // rail; the layout effect measures before paint.
-  const content = width - PANEL_GUTTER;
-  const wide = width === 0 || content >= RAIL_BREAKPOINT;
-  const boxWidth = width === 0 ? 0 : content - (wide ? RAIL_WIDTH + RAIL_GAP : 0);
   const detail = detailChoice ?? 'steps';
-  const showKey = boxWidth === 0 || boxWidth >= KEY_COLUMN_MIN_WIDTH;
+  const showKey = width === 0 || width - PANEL_GUTTER >= KEY_COLUMN_MIN_WIDTH;
 
   // --- data -------------------------------------------------------------
 
@@ -259,6 +220,7 @@ export default function ScenarioSuitePanel({
         const previous = detailsRef.current[run.id];
         const { results, changed } = reconcileResults(previous?.results, run.results);
         const same = !!previous && !changed && previous.status === run.status && previous.completed_at === run.completed_at
+          && JSON.stringify(previous.comparison) === JSON.stringify(run.comparison)
           && (previous.fix_items?.length ?? 0) === (run.fix_items?.length ?? 0);
         if (!same) {
           const summary = stripResults(run);
@@ -427,6 +389,7 @@ export default function ScenarioSuitePanel({
       setRunCount((count) => (count == null ? null : count + 1));
       setDetails((prev) => ({ ...prev, [run.id]: { ...run, results: [] } }));
       setSelectedRunId(run.id);
+      onRunSelected?.(run.id);
       setOpenKey(null);
       setFollowing(true);
       setOrder('suite');
@@ -530,7 +493,7 @@ export default function ScenarioSuitePanel({
   // Which results passed or failed differently from the run before, once
   // its results are fetched. A run still going is read against it as its
   // results land.
-  const comparedRun = run && run.status !== 'failed' ? runBefore(run.id) : null;
+  const comparedRun = inProgress(run) ? runBefore(run.id) : null;
   const comparedResults = comparedRun ? details[comparedRun.id]?.results : null;
   useEffect(() => {
     if (comparedRun && !comparedResults) fetchRunDetail(comparedRun.id);
@@ -600,11 +563,8 @@ export default function ScenarioSuitePanel({
     orderable ? order : 'suite',
   ), [matrixScenarios, groupFilter, failedOnly, failedOn, changedOnly, changes, stepOf, orderable, order]);
 
-  const groupCount = new Set(matrixScenarios.filter(inRun).map((s) => s.group).filter(Boolean)).size;
   const settledCount = results.filter(isSettled).length;
-  const settledFailed = results.filter((r) => isSettled(r) && !isPassed(r)).length;
-  const expectedResults = scenarioCount * Math.max(columns.length, 1);
-  const faultScenarios = new Set(results.filter((r) => isSettled(r) && !isPassed(r)).map((r) => r.scenario_key)).size;
+  const expectedResults = Math.max(results.length, scenarioCount * Math.max(columns.length, 1));
   const verdict = run?.scores?._verdict || null;
   const judgedBy = Object.prototype.hasOwnProperty.call(run?.scores || {}, '_judge_label')
     ? (run.scores._judge_label || 'rules')
@@ -615,49 +575,13 @@ export default function ScenarioSuitePanel({
   const rerun = useMemo(() => (detailLoading ? NO_RERUN : rerunFailedKeys(results, scenarios)), [detailLoading, results, scenarios]);
   const criteriaKeys = Object.keys(run?.scores || {}).filter((key) => !key.startsWith('_'));
 
-  // The rows of the runs list: one pass bar per model column of each run.
-  // Bars count from the results that have landed for that run — the shown
-  // run's, or a cached run's: the polled run keeps landing while an older
-  // run is shown, so its rail card fills in as it goes instead of reading
-  // 0/n from a summary it does not have yet. A run with nothing loaded
-  // reads from its summary; a run that recorded nothing for a model draws
-  // a dash there, not a 0/n.
-  const barsFor = useCallback(
-    (candidate) => runBars(
-      candidate,
-      candidate.id === run?.id ? results : (details[candidate.id]?.results || []).filter((r) => r && r.scenario_key),
-      evaluation,
-      scenarios,
-    ),
-    [run, results, details, evaluation, scenarios],
-  );
-
-  // Movement is only read against a run of the same shape — the same
-  // scenarios under the same number of models — so a partial run (one
-  // group, one scenario) is not compared to a full one.
-  const deltaFor = useCallback((candidate, older, olderNumber) => {
-    if (!older || older.status !== 'complete' || candidate.status !== 'complete') return runDelta(candidate, older, { olderNumber });
-    const cols = modelColumns(candidate, candidate.id === run?.id ? results : [], evaluation);
-    const baseCols = modelColumns(older, [], evaluation);
-    const sameShape = runScenarioCount(older, baseCols, scenarios) === runScenarioCount(candidate, cols, scenarios)
-      && baseCols.length === cols.length;
-    return runDelta(candidate, older, { olderNumber, comparable: sameShape });
-  }, [run, results, evaluation, scenarios]);
-
-  // The runs as the rail and the header read them, computed once: number,
-  // movement against the run before (the index payload's `previous_run`
-  // stands in until the runs page lands), bars and spend.
-  const rows = useMemo(() => runRows({
-    runs, runCount, evaluation, agentName, selectedId: run?.id ?? null, previousRun: evaluation.previous_run, barsFor, deltaFor,
-  }), [runs, runCount, evaluation, agentName, run?.id, barsFor, deltaFor]);
-  const headerRow = rows.find((row) => row.run.id === run?.id) || null;
+  const rows = useMemo(() => runs.map((candidate, index) => ({
+    run: candidate, number: historyNumber(candidate, index, runs, runCount),
+  })), [runs, runCount]);
+  const runNumber = rows.find((row) => row.run.id === run?.id)?.number ?? run?.number ?? null;
   const comparedNumber = rows.find((row) => row.run.id === comparedRun?.id)?.number ?? null;
-  // A run outside the page (the linked one) carries its own number from
-  // show_run; its movement is unknown.
-  const runNumber = headerRow?.number ?? (Number.isFinite(run?.number) ? run.number : null);
-  const headerBars = headerRow?.bars ?? (run ? barsFor(run) : []);
+  const headerBars = run ? runBars(run, results, evaluation, scenarios) : [];
   const latestNumber = runTotalOf(runs, runCount);
-  const isLatest = !!run && latestRun?.id === run.id;
   const runningElsewhere = inProgress(latestRun) && latestRun.id !== run?.id ? latestRun : null;
 
   // Until the suite has loaded, the counts the index already knows stand in
@@ -762,60 +686,6 @@ export default function ScenarioSuitePanel({
   }, []);
   const stopFollowing = useCallback(() => setFollowing(false), []);
 
-  // A fix card names the scenarios its fault came from; clicking that scope
-  // opens the first one so the question, the answer and the tools it called
-  // are on screen. Filters are cleared and its group unfolded first — the
-  // row is often one a chip, "failed only" or a fold is currently hiding —
-  // and the page scrolls to the box, where the matrix puts the row under
-  // its header. Focus moves to the row with it: the card that was activated
-  // is a screen below, and from the row Esc, ↑ and ↓ work as they would
-  // had the row been opened in place.
-  const openScenario = useCallback((keys) => {
-    const key = Array.isArray(keys) ? keys[0] : keys;
-    if (!key) return;
-    const group = matrixScenarios.find((s) => s.key === key)?.group || '';
-    setGroupFilter(null);
-    setFailedOnly(false);
-    setChangedOnly(false);
-    setCollapsedGroups((prev) => {
-      if (!prev.has(group)) return prev;
-      const next = new Set(prev);
-      next.delete(group);
-      return next;
-    });
-    setManualGroups((prev) => new Map(prev).set(group, true));
-    setOpenKey(key);
-    setFollowing(false);
-    setView('details');
-    // The box renders the row after the filters clear; the page scroll waits a frame.
-    requestAnimationFrame(() => {
-      const box = boxRef.current;
-      if (!box) return;
-      box.scrollIntoView({ behavior: 'smooth', block: 'start' });
-      box.querySelector(`[data-scenario-key="${escapeKey(key)}"]`)?.focus({ preventScroll: true });
-    });
-  }, [matrixScenarios]);
-
-  // A link to one scenario result opens its row, once per link: when the
-  // linked run is the one shown, its results have landed and the catalog
-  // is loaded (so the row's group is known and unfolded). Declared after
-  // the per-run reset above, so it lands after it in the same commit.
-  const openedLink = useRef(null);
-  useEffect(() => {
-    if (!initialResultId || !loaded || !run || run.id !== initialRunId || !Array.isArray(run.results)) return;
-    const target = `${run.id}:${initialResultId}`;
-    if (openedLink.current === target) return;
-    const linked = run.results.find((result) => result?.id === initialResultId);
-    if (!linked?.scenario_key) return;
-    openedLink.current = target;
-    openScenario(linked.scenario_key);
-  }, [initialResultId, initialRunId, loaded, run, openScenario]);
-
-  const jumpToFix = () => {
-    fixRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    fixRef.current?.focus({ preventScroll: true });
-  };
-
   const retryDetail = () => {
     if (!run) return;
     setDetailErrors((prev) => {
@@ -824,15 +694,6 @@ export default function ScenarioSuitePanel({
     });
     fetchRunDetail(run.id);
   };
-
-  const showLatest = () => { if (latestRun) openRun(latestRun); };
-
-  const chooseView = (next) => {
-    setView(next);
-    writeViewChoice(storage(), next);
-  };
-  // Without a run there is nothing to summarise: the catalog shows as Details.
-  const overview = !!run && view === 'overview';
 
   // --- render -----------------------------------------------------------
 
@@ -897,39 +758,14 @@ export default function ScenarioSuitePanel({
     />
   );
 
-  const railProps = {
-    rows,
-    runs,
-    runCount,
-    evaluation,
-    agentName,
-    selectedId: run?.id ?? null,
-    onOpen: openRun,
-    noteFor: (candidate) => runSelectionLabel(candidate, scenarios),
-    linkedRun,
-    linkedBars: linkedRun && barsFor(linkedRun),
-  };
-
   return (
     <div
       ref={rootRef}
       style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 16 }}
       data-testid="scenario-suite-panel"
-      data-layout={wide ? 'rail' : 'strip'}
     >
-      {/* Controls row */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+      {!initialResultId && <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <span style={{ fontSize: 13, color: 'var(--color-text-secondary)' }}>{summary}</span>
-        {run && (
-          <SegmentedControl
-            value={overview ? 'overview' : 'details'}
-            onChange={chooseView}
-            options={[
-              { value: 'overview', label: 'Overview', title: 'The run as a short report: what passed, what was found and why' },
-              { value: 'details', label: 'Details', title: 'Every step, cost and timing, the run history and the fix tools' },
-            ]}
-          />
-        )}
         <span style={{ marginLeft: 'auto', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <Button size="sm" onClick={() => { setEditText(scenariosToText(scenarios)); setEditError(null); setEditing(!editing); }}>
             {editing ? 'Cancel' : 'Edit scenarios'}
@@ -969,15 +805,17 @@ export default function ScenarioSuitePanel({
             {isRunning ? 'Starting…' : runLabel}
           </Button>
         </span>
-      </div>
+      </div>}
 
+      {!initialResultId && runningElsewhere && <MonoLink onClick={() => openRun(runningElsewhere)}>Watch the run in progress</MonoLink>}
+      {run && detailError && !run.results && <div role="alert">Could not load the results ({detailError}). <MonoLink onClick={retryDetail}>Retry</MonoLink></div>}
       {(loadError || runError) && (
         <div style={{ fontSize: 13, color: 'var(--color-error-text)', background: 'var(--color-error-soft)', borderRadius: 8, padding: '8px 12px' }}>
           {loadError || runError}
         </div>
       )}
 
-      {editing && (
+      {!initialResultId && editing && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <textarea
             value={editText}
@@ -997,11 +835,22 @@ export default function ScenarioSuitePanel({
 
       {/* The shown run: which, how it moved, what it passed and cost, how
           far it is while it goes. */}
-      {overview && (
+      {run && !running && visibleGroups.length > 0 && !initialResultId && (
+        <label style={{ fontSize: 13 }}>Scenario group{' '}
+          <select value={groupFilter || ''} onChange={(event) => setGroupFilter(event.target.value || null)}>
+            <option value="">All groups</option>
+            {visibleGroups.map((name) => <option key={name}>{name}</option>)}
+          </select>
+        </label>
+      )}
+      {run && (
         <RunOverview
+          key={run.id}
+          evaluation={evaluation}
           run={run}
           runNumber={runNumber}
           runs={rows}
+          runCount={runCount}
           agentName={agentName}
           columns={columns}
           bars={headerBars}
@@ -1011,11 +860,11 @@ export default function ScenarioSuitePanel({
           running={running}
           loading={detailLoading}
           scenarios={matrixScenarios.filter(inRun)}
+          group={groupFilter}
           resultsByKey={resultsByKey}
           results={results}
           fixItems={fixItems}
           judgedBy={judgedBy}
-          delta={headerRow?.delta ?? null}
           spend={runSpend(run)}
           sandboxLabel={runSandboxLabel(run)}
           reportPath={reportPath}
@@ -1026,58 +875,19 @@ export default function ScenarioSuitePanel({
           onOpenRun={openRun}
           onRerunFailed={() => startRun({ keys: rerun.keys })}
           onRunAgain={() => startRun(runRequestSelection(run, scenarios))}
-          onShowDetails={(key) => (key ? openScenario(key) : chooseView('details'))}
+          linkedResultId={run.id === initialRunId ? initialResultId : null}
+          onRerunKeys={(keys) => startRun({ keys })}
+          onToggleEnabled={toggleScenario}
+          runnableFor={(keys) => runnableKeys(keys, scenarios)}
+          onSelectResult={(resultId) => navigateTo(`/evaluations/${evaluationId}/runs/${run.id}/results/${resultId}`)}
+          onBackToRun={() => navigateTo(`/evaluations/${evaluationId}/runs/${run.id}`)}
         />
       )}
-
-      {!overview && run && (
-        <RunHeader
-          run={run}
-          runNumber={runNumber}
-          latestNumber={latestNumber}
-          isLatest={isLatest}
-          runningElsewhere={runningElsewhere}
-          agentName={agentName}
-          scenarioCount={scenarioCount}
-          groupCount={groupCount}
-          columns={columns}
-          judgedBy={judgedBy}
-          bars={headerBars}
-          delta={headerRow?.delta ?? null}
-          version={headerRow?.version ?? null}
-          totals={totals}
-          settledCount={settledCount}
-          settledFailed={settledFailed}
-          expectedResults={expectedResults}
-          running={running}
-          loading={detailLoading}
-          spend={runSpend(run)}
-          fixSummary={{ items: fixItems.length, faults: Math.max(totals.total - totals.passed, 0), scenarios: faultScenarios }}
-          selectionLabel={runSelectionLabel(run, scenarios)}
-          sandboxLabel={runSandboxLabel(run)}
-          reportPath={reportPath}
-          rerun={rerun}
-          evaluationId={evaluationId}
-          onSelectLatest={showLatest}
-          onWatchLatest={showLatest}
-          onJumpToFix={jumpToFix}
-          onRerunFailed={() => startRun({ keys: rerun.keys })}
-          onRunAgain={() => startRun(runRequestSelection(run, scenarios))}
-        />
-      )}
-
-      {/* The pass gates the shown run was held to, when its suite or
-          catalog set declared any. */}
-      {!overview && run && !running && <GateTable run={run} />}
-
-      {/* Runs, read narrow: the latest few as cards above the box, the rest
-          a line away. */}
-      {!overview && !wide && <RunRail layout="strip" limit={RUNS_SHOWN} {...railProps} />}
 
       {/* Scenarios — the shown run's results, step by step, in a box that
           scrolls on its own and follows a run that is still going, beside
           the suite's runs. */}
-      {!overview && (
+      {(!run || (running && !initialResultId)) && (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
           <MicroLabel style={{ marginRight: 4 }}>Scenarios</MicroLabel>
@@ -1160,70 +970,30 @@ export default function ScenarioSuitePanel({
           </span>
         </div>
 
-        {wide ? (
-          <div style={{ display: 'grid', gridTemplateColumns: `${RAIL_WIDTH}px minmax(0, 1fr)`, gap: RAIL_GAP, alignItems: 'start' }}>
-            <RunRail layout="rail" maxHeight={STEPS_HEIGHT} {...railProps} />
-            {box}
-          </div>
-        ) : box}
+        {box}
       </div>
       )}
 
-      {/* Models — not for a run that failed before it replayed anything. */}
-      {!overview && run && run.status !== 'failed' && (
-        <ModelsPanel run={run} columns={columns} results={results} scenarioCount={scenarioCount} judgedBy={judgedBy} verdict={verdict} evaluation={evaluation} onJudgeChanged={onChanged} markdownUrl={markdownUrl} />
-      )}
-
-      {/* What to fix. The heading takes focus from the header's TO FIX tile. */}
-      {!overview && run && run.status !== 'failed' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-          <div ref={fixRef} tabIndex={-1} style={{ display: 'flex', alignItems: 'baseline', gap: 10, outline: 'none' }} data-testid="suite-fix-heading">
-            <MicroLabel>What to fix</MicroLabel>
-            <span style={{ fontFamily: MONO, fontSize: 11, color: 'var(--color-text-muted)' }}>
-              {detailLoading
-                ? 'loading…'
-                : `${plural(fixItems.length, 'item')} · ${plural(Math.max(totals.total - totals.passed, 0), 'fault')} across ${plural(faultScenarios, 'scenario')}`}
-            </span>
-          </div>
-          {detailLoading ? (
-            <Empty style={{ ...boxEmptyStyle, padding: '14px 12px' }}>[ ] loading…</Empty>
-          ) : fixItems.length > 0 ? (
-            <FixList
-              items={fixItems}
-              columns={columns}
-              agentName={agentName}
-              onNavigate={navigateTo}
-              onOpenScenario={openScenario}
-              run={run}
-              results={results}
-              evaluation={evaluation}
-              runNumber={runNumber}
-              scenarios={scenarios}
-              onRerun={(item) => startRun({ keys: runnableKeys(item.scenario_keys || [], scenarios).keys })}
-              runnableFor={(item) => runnableKeys(item.scenario_keys || [], scenarios)}
-              markdownUrl={markdownUrl}
-            />
-          ) : (
-            <Empty style={{ ...boxEmptyStyle, padding: '14px 12px' }}>
-              {running ? '[ ] scoring…' : '[+] nothing to fix'}
-            </Empty>
-          )}
-        </div>
+      {run?.status === 'complete' && !initialResultId && (
+        <details>
+          <summary style={{ cursor: 'pointer' }}>Model and judge diagnostics</summary>
+          <GateTable run={run} />
+          <ModelsPanel run={run} columns={columns} results={results} scenarioCount={scenarioCount} judgedBy={judgedBy} verdict={verdict} evaluation={evaluation} onJudgeChanged={onChanged} markdownUrl={markdownUrl} />
+        </details>
       )}
 
       {/* Footer. The run's total closes its spend line: the suite has no
           SpendStrip to carry it. */}
-      <CriteriaFooter
+      {!initialResultId && <CriteriaFooter
         evaluation={evaluation}
         run={run}
         keys={criteriaKeys.length ? criteriaKeys : null}
         spend={runSpend(run)}
         spendTotal
-        reportPath={reportPath}
         onDelete={onDelete}
         deleting={deleting}
         deleteLabel="Delete suite"
-      />
+      />}
     </div>
   );
 }

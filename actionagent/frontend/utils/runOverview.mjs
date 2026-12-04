@@ -5,34 +5,6 @@ import { PASS_THRESHOLD, plural } from './evaluationRuns.mjs';
 // the HTML and Markdown reports lead with. Both are held to one fixture,
 // test/fixtures/run-overview-words.json, so a wording changed here needs
 // the same change there, and the fixture.
-//
-// The words of a scenario run's Overview: the run read as a short report —
-// a headline, what was found, each model's result, and each scenario's
-// verdict with the reason behind it — rather than as the build console the
-// Details view is. Everything here is pure: the view renders what these
-// return, and the same results feed both views.
-
-export const VIEW_STORAGE_KEY = 'aa.evaluations.view';
-export const VIEWS = ['overview', 'details'];
-
-// The remembered view, or null for no (valid) entry: a storage that is
-// missing, refuses, or answers something else reads as unset.
-export const readViewChoice = (storage) => {
-  try {
-    const value = storage?.getItem(VIEW_STORAGE_KEY);
-    return VIEWS.includes(value) ? value : null;
-  } catch {
-    return null;
-  }
-};
-
-export const writeViewChoice = (storage, value) => {
-  try {
-    storage?.setItem(VIEW_STORAGE_KEY, value);
-  } catch {
-    // The toggle still works for this page; it is only not remembered.
-  }
-};
 
 // A fault as a finding's headline: what happened, in a sentence a person
 // who has never seen the fault taxonomy can read.
@@ -120,39 +92,6 @@ export const verdictPill = (result, { running = false } = {}) => {
   return { tone: fault === 'run_error' || fault === 'judge_unavailable' ? 'warning' : 'error', text: `${label}${scored ? score : ''}`, title: faultTitle(fault) };
 };
 
-// Why one result ended as it did: { happened, fix, suggestion } — what the
-// diagnosis saw, what it recommends, and the judge's own suggestion when it
-// made one. All null for a pass.
-export const explainResult = (result) => {
-  if (!result || result.status === 'passed' || result.status === 'pending') return { happened: null, fix: null, suggestion: null };
-  const diagnosis = result.diagnosis || {};
-  const judge = diagnosis.judge || {};
-  const fault = result.fault || (result.status === 'errored' ? 'run_error' : null);
-  return {
-    happened: diagnosis.summary || result.error_message || `${faultTitle(fault)}.`,
-    fix: diagnosis.recommendation || result.recommendation || null,
-    suggestion: judge.instruction_change || null,
-  };
-};
-
-// The tools a replay called, by name in first-call order: [{ name, count,
-// errored }].
-export const calledTools = (result) => {
-  const order = [];
-  const byName = {};
-  (Array.isArray(result?.tool_calls) ? result.tool_calls : []).forEach((call) => {
-    const name = typeof call === 'string' ? call : String(call?.name || '');
-    if (!name) return;
-    if (!byName[name]) {
-      byName[name] = { name, count: 0, errored: false };
-      order.push(name);
-    }
-    byName[name].count += 1;
-    if (call && typeof call === 'object' && call.error) byName[name].errored = true;
-  });
-  return order.map((name) => byName[name]);
-};
-
 const modelsPhrase = (models = [], columns = []) => {
   const unique = [...new Set(models)];
   if (columns.length <= 1 || unique.length === 0) return null;
@@ -175,6 +114,7 @@ export const findings = (fixItems = [], results = [], columns = [], labelFor = (
       const scope = [plural(keys.length, 'scenario'), modelsPhrase(models, columns)].filter(Boolean).join(' · ');
       return {
         id: `${item.fault}-${index}`,
+        item,
         tone: instruction ? 'info' : 'error',
         title: instruction ? 'The judge suggests changing the instructions' : faultTitle(item.fault),
         happened: instruction ? (item.quote ? `“${item.quote}”` : null) : (sample?.diagnosis?.summary || null),
@@ -187,23 +127,16 @@ export const findings = (fixItems = [], results = [], columns = [], labelFor = (
     .sort((a, b) => (b.count || 0) - (a.count || 0))
 );
 
-// The run in one line. `bars` are runBars' [{ label, short, passed, total }].
-export const overviewHeadline = ({ run, bars = [], totals = { passed: 0, total: 0 }, settled = 0, expected = 0 } = {}) => {
+// Count every scored replay, including repeated trials and all models.
+export const overviewHeadline = ({ run, bars = [], totals = null, settled = 0, expected = 0 } = {}) => {
   if (!run) return 'No runs yet';
   if (run.status === 'failed') return 'This run stopped before it finished';
   if (run.status !== 'complete') return expected ? `Running — ${settled} of ${expected} replays in` : 'Running…';
-  const counted = bars.filter((bar) => bar.passed != null && bar.total != null);
-  if (counted.length <= 1) {
-    const { passed, total } = counted[0] || totals;
-    if (!total) return 'Nothing was scored';
-    return passed === total ? `All ${plural(total, 'scenario')} passed` : `${passed} of ${plural(total, 'scenario')} passed`;
-  }
-  const best = Math.max(...counted.map((bar) => bar.passed));
-  const leaders = counted.filter((bar) => bar.passed === best);
-  const total = leaders[0].total;
-  const tally = best === total ? `all ${plural(total, 'scenario')}` : `${best} of ${plural(total, 'scenario')}`;
-  if (leaders.length === counted.length) return `${counted.length === 2 ? 'Both models' : `All ${counted.length} models`} passed ${tally}`;
-  return `${joinWords(leaders.map((bar) => bar.short), 'and')} passed ${tally}`;
+  const { passed, total } = totals || bars.reduce((sum, bar) => ({
+    passed: sum.passed + (bar.passed || 0), total: sum.total + (bar.total || 0),
+  }), { passed: 0, total: 0 });
+  if (!total) return 'Nothing was scored';
+  return `${passed} of ${plural(total, 'replay')} passed (${Math.round(passed * 100 / total)}%)`;
 };
 
 // The paragraph under the headline: what ran, how long it took, what it

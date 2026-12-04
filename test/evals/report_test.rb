@@ -235,7 +235,7 @@ class EvalsReportTest < ActiveSupport::TestCase
     assert_includes html, %(<span>served by</span><b>Order Desk</b><span class="badge warning xs">available · not enabled for Assistant</span>)
     assert_includes html, "s_queue is the exception"
     assert_includes html, %(<a class="btn" target="_top" href="/activeagents/mcp/order_desk">Enable Order Desk for Assistant</a><span class="hint">MCP Services -&gt;</span>),
-                    "the action leaves the dashboard's report iframe rather than nesting the dashboard in it"
+                    "the action opens the dashboard at the top level"
     assert_includes html, "“Use lookup_order for order questions.”"
     assert_not_includes html, "expected_tool_not_called"
   end
@@ -249,10 +249,10 @@ class EvalsReportTest < ActiveSupport::TestCase
 
   def test_html_reads_models_then_the_scenario_results_then_what_to_fix
     html = report(tool_resolver: resolver, links: LINKS).to_html
-    heads = [ "Models", "Scenarios", "Details", "What to fix" ].map { |name| html.index(%(<span class="micro">#{name}</span>)) }
+    heads = [ "Models", "Scenarios", "What to fix" ].map { |name| html.index(%(<span class="micro">#{name}</span>)) }
 
     assert_not_includes heads, nil, "every section renders"
-    assert_equal heads.sort, heads, "What to fix follows the scenario matrix and the per-scenario details"
+    assert_equal heads.sort, heads, "What to fix follows the scenario matrix"
   end
 
   def test_html_copies_each_piece_as_the_markdown_the_report_writes
@@ -273,18 +273,18 @@ class EvalsReportTest < ActiveSupport::TestCase
     assert_not_includes html, "<img src=x", "the embedded Markdown is escaped too"
   end
 
-  def test_markdown_reads_models_then_the_scenario_results_then_what_to_fix
+  def test_markdown_places_fixes_before_detailed_results
     markdown = report.to_markdown
-    heads = [ "| Model |", "**Best model", "| Scenario |", "## Answers", "## What to fix" ].map { |head| markdown.index(head) }
+    heads = [ "| Model |", "**Best model", "## What to fix", "| Scenario |", "## Answers" ].map { |head| markdown.index(head) }
 
     assert_not_includes heads, nil, "every section renders"
-    assert_equal heads.sort, heads, "what to fix follows the scenario matrix and the answers, as on the HTML page"
+    assert_equal heads.sort, heads, "suggested actions precede the detailed matrix and answers"
   end
 
   def test_markdown_sets_what_to_fix_off_by_one_blank_line_and_ends_with_a_newline
     markdown = report.to_markdown
 
-    assert_includes markdown, "</details>\n\n## What to fix\n", "a blank line precedes what to fix"
+    assert_match(/[^\n]\n\n## What to fix\n/, markdown, "a blank line precedes what to fix")
     assert_not_includes markdown, "\n\n\n## What to fix", "only one blank line precedes what to fix"
     assert markdown.end_with?("\n"), "the report ends with a newline"
     assert_not_includes markdown, "\n\n\n", "no section leaves a double blank line"
@@ -351,13 +351,13 @@ class EvalsReportTest < ActiveSupport::TestCase
     assert_includes html, %(<span class="call-err">index_status ✗ ×2</span>)
     assert_includes html, "no tools called"
     assert_includes html, %(<a href="#scenario-s_history">s_history</a>)
-    assert_includes html, %(<div id="scenario-s_history">)
-    assert_includes html, "<details>"
+    assert_includes html, %(<details class="ov-row" id="scenario-s_history">)
+    assert_equal 1, visible(html).scan("Alice changed it on Monday.").size, "one visible answer per replay"
     assert_includes html, %(<span class="badge success">passed · 100%</span>)
     assert_includes html, %(<span class="badge error">failed · 50%</span>)
     assert_includes html, "2.5s · 89 tokens · $0.0012", "a reported cost carries no estimate mark"
     assert_includes html, "<b>[!] tool error</b> — Tool index_status returned an error while answering."
-    assert_includes html, "expects <b>lookup_order</b>"
+    assert_includes html, "A call to <code>lookup_order</code>"
     assert_includes html, "<footer>"
     assert_includes html, "judge rules"
     assert_includes html, "criteria response present"
@@ -396,6 +396,7 @@ class EvalsReportTest < ActiveSupport::TestCase
     assert_not_includes html, "Verdict"
     assert_includes html, "<title>Evaluation — 1 scenario × 1 model</title>"
     assert_includes html, %(<span class="badge error">errored</span>)
+    assert_includes html, %(<p class="ov-method">1 execution error</p>)
     assert_includes html, "Error: RuntimeError: provider down"
     assert_includes html, "answer not retained for this run"
     assert_includes html, %(<span class="scope">1 scenario</span>), "one model column is no comparison to scope a fix to"
@@ -676,6 +677,7 @@ class EvalsReportTest < ActiveSupport::TestCase
     assert_equal [ 250, 200, 400 ], report.summary_by_model[gpt.label].values_at("avg_duration_ms", "p50_duration_ms", "p95_duration_ms")
     assert_equal [ nil, nil ], report.summary_by_model[llama.label].values_at("p50_duration_ms", "p95_duration_ms")
     assert_includes report.to_markdown, "| 250 ms | 200 / 400 ms |"
+    assert_includes report.to_markdown, "0 execution errors · P95 replay latency 400ms (4 timed)"
     html = report.to_html
     assert_includes html, %(<td class="num">200ms / 400ms</td>)
     assert_includes html, "<span>p50 / p95 <b>200ms / 400ms</b></span>"
@@ -1063,8 +1065,8 @@ class EvalsReportTest < ActiveSupport::TestCase
   def test_the_matrix_cell_runs_the_trials_marks_together_with_their_mean_score_and_commonest_fault
     rows = flaky_report.to_markdown.lines
 
-    assert_includes rows.find { |line| line.include?("`s_inbox`") }, "| ✅✅❌ 83% expected tool not called |"
-    assert_includes rows.find { |line| line.include?("`s_queue`") }, "| ✅❌❌ 67% tool error | ✅✅ 100% |", "a tie between faults goes to the first trial's"
+    assert_includes rows.find { |line| line.start_with?("| `s_inbox`") }, "| ✅✅❌ 83% expected tool not called |"
+    assert_includes rows.find { |line| line.start_with?("| `s_queue`") }, "| ✅❌❌ 67% tool error | ✅✅ 100% |", "a tie between faults goes to the first trial's"
     assert_includes report.to_markdown, "| `s_inbox` Is the support inbox receiving email? | ✅ 100% | ✅ 100% | ~$0.0012 |"
   end
 
@@ -1142,7 +1144,7 @@ class EvalsReportTest < ActiveSupport::TestCase
     html = report.to_html
     headline = report.overview_headline
 
-    assert_match(/\A\S+ passed \d of 5 scenarios\z|\ABoth models passed/, headline)
+    assert_equal "4 of 10 replays passed (40%)", headline
     assert_includes html, "<h1>#{CGI.escapeHTML(headline)}</h1>"
     assert_includes html, %(<p class="ov-lede">#{CGI.escapeHTML(report.overview_lede)}</p>)
     assert_operator html.index("<h2>What we found</h2>"), :<, html.index("<h2>Results</h2>")
@@ -1170,12 +1172,13 @@ class EvalsReportTest < ActiveSupport::TestCase
     assert_equal %w[models trials criteria recommendations verdict comparison metadata results], hash.keys
     assert_equal [ 1, 1, 2, 3 ], hash["results"].select { |entry| entry["scenario_key"] == "s_inbox" }.map { |entry| entry["trial"] }
     assert_includes trial_report.to_markdown,
-                    "No judge; scored on rules and expectations alone.\n\nEach scenario was replayed 3 times; a model's pass rate counts every replay.\n\n| Model | Passed |"
+                    "No judge; scored on rules and expectations alone.\n\nModel pass rates count every recorded trial.\n\n| Model | Passed |"
   end
 
   def test_html_renders_a_trials_cell_per_replayed_model_and_names_the_trials_beside_the_scenario_count
     html = visible(flaky_report.to_html)
 
+    assert_includes html, "<h1>5 of 10 replays passed (50%)</h1>"
     assert_includes html, "<title>Evaluation — 2 scenarios × 2 models · 3 trials per scenario</title>"
     assert_includes html, %(<div class="micro">Scenario runs</div><div class="value">10</div><div class="sub">2 scenarios × 2 models · 3 trials per scenario</div>)
     assert_includes html, %(<span class="meta">2 scenarios in 1 group · 3 trials per scenario</span>)

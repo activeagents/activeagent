@@ -13,29 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   raised `NotImplementedError`, though OpenRouter serves an
   OpenAI-compatible `/embeddings` endpoint. The provider now sends
   embedding requests there, as the Requesty provider does.
-- **A scenario run opens on a readable Overview** (`actionagent`). A
-  suite's run used to open on its build console: stat tiles, a step
-  matrix, the run rail and the fix cards, with the report behind a small
-  `run report ->` link. It now opens on an Overview that reads as a short
-  report — the result in one sentence, what was found with the fix for
-  each, a pass bar per model, and every scenario as what the user asks,
-  what a pass needs and each model's verdict, with the reason, the tools
-  called and the answer one click away. **Open full report**, Copy as
-  Markdown and Copy link sit under the headline. The console is unchanged
-  and one click away as **Details**; the browser remembers the choice, and
-  a link to one scenario result still opens its row in Details.
-- **A run's report opens on the same Overview** (`activeagent`).
-  `Report#to_html` — the page the dashboard frames as a run's report and
-  the file it downloads — led with stat tiles and the scenario matrix. It
-  now opens on the Overview the dashboard's run page shows: the headline
-  and paragraph, What we found with a fix per finding, a pass bar per
-  model, and each scenario with what a pass needs, each model's verdict
-  and, behind the row, the reason, the tools called and the answer. The
-  earlier content is unchanged under **Full details**, and the page stacks
-  to one column on a phone. `Report#to_markdown` opens on the headline and
-  paragraph. The words are `ActiveAgent::Evals::Overview`'s, held to the
-  dashboard's by a fixture both suites test, and `overview_headline`,
-  `overview_lede` and `overview_findings` are public on a report.
+- Scenario evaluation reports show the overall pass rate, newly passing and
+  newly failing replays, timing, and actionable findings. Scenario pages link
+  each replay to its previous comparable result and support training and
+  judging annotations on a transcript turn or the whole replay. Install
+  ActionAgent migration 036 to store annotations.
+- Suggested fixes share one checkout sandbox for user testing, agent handoff
+  and reevaluation. Agent cards report evaluation coverage alongside 30-day
+  runtime errors and latency. HTML and Markdown exports use the same report
+  summary and scenario comparisons as the dashboard.
 
 ### Fixed
 

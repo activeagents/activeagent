@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
-  calledTools, explainResult, findings, overviewHeadline, overviewLede, passNeedsText, readViewChoice, verdictPill, writeViewChoice,
+  findings, overviewHeadline, overviewLede, passNeedsText, verdictPill,
 } from '../utils/runOverview.mjs';
 
 // The words of a scenario run's Overview: the headline, the paragraph under
@@ -13,12 +13,13 @@ const bar = (short, passed, total = 8) => ({ label: short, short, passed, total 
 
 test('the headline names the result in one sentence', () => {
   assert.equal(overviewHeadline({}), 'No runs yet');
-  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 6)] }), '6 of 8 scenarios passed');
-  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 8)] }), 'All 8 scenarios passed');
-  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 5), bar('b', 6)] }), 'b passed 6 of 8 scenarios');
-  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 6), bar('b', 6)] }), 'Both models passed 6 of 8 scenarios');
-  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 6), bar('b', 6), bar('c', 2)] }), 'a and b passed 6 of 8 scenarios');
-  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 1, 1), bar('b', 1, 1), bar('c', 1, 1)] }), 'All 3 models passed all 1 scenario');
+  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 6)] }), '6 of 8 replays passed (75%)');
+  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 8)] }), '8 of 8 replays passed (100%)');
+  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 5), bar('b', 6)] }), '11 of 16 replays passed (69%)');
+  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 6), bar('b', 6)] }), '12 of 16 replays passed (75%)');
+  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 6), bar('b', 6), bar('c', 2)] }), '14 of 24 replays passed (58%)');
+  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 1, 1), bar('b', 1, 1), bar('c', 1, 1)] }), '3 of 3 replays passed (100%)');
+  assert.equal(overviewHeadline({ run: complete, bars: [bar('a', 2, 3), bar('b', 1, 1)] }), '3 of 4 replays passed (75%)');
   assert.equal(overviewHeadline({ run: complete, bars: [], totals: { passed: 0, total: 0 } }), 'Nothing was scored');
   assert.equal(overviewHeadline({ run: { status: 'running' }, settled: 3, expected: 16 }), 'Running — 3 of 16 replays in');
   assert.equal(overviewHeadline({ run: { status: 'failed' } }), 'This run stopped before it finished');
@@ -62,24 +63,6 @@ test('a verdict is a pass with its score, or the fault in two or three words', (
   assert.equal(verdictPill({ status: 'pending' }, { running: true }).text, 'waiting');
 });
 
-test('a failure explains what happened and the fix; a pass explains nothing', () => {
-  assert.deepEqual(explainResult({ status: 'passed' }), { happened: null, fix: null, suggestion: null });
-  assert.deepEqual(
-    explainResult({ status: 'failed', fault: 'tool_error', diagnosis: { summary: 'Tool x failed.', recommendation: 'Fix x.', judge: { instruction_change: 'Ask first.' } } }),
-    { happened: 'Tool x failed.', fix: 'Fix x.', suggestion: 'Ask first.' },
-  );
-  assert.equal(explainResult({ status: 'failed', fault: 'low_quality', recommendation: 'Say more.' }).happened, 'The answer was not good enough.');
-  assert.equal(explainResult({ status: 'errored', error_message: 'timeout' }).happened, 'timeout');
-});
-
-test('called tools collapse by name and keep an error', () => {
-  assert.deepEqual(
-    calledTools({ tool_calls: ['a', { name: 'b', error: true }, { name: 'a' }] }),
-    [{ name: 'a', count: 2, errored: false }, { name: 'b', count: 1, errored: true }],
-  );
-  assert.deepEqual(calledTools(null), []);
-});
-
 test('findings put the most frequent fault first, with what happened, the fix and where', () => {
   const results = [
     { scenario_key: 's1', model: 'a', fault: 'tool_error', diagnosis: { summary: 'Tool x failed.' } },
@@ -95,24 +78,15 @@ test('findings put the most frequent fault first, with what happened, the fix an
   assert.deepEqual(found.map((f) => f.title), [
     'The agent has no way to do what was asked', 'A tool returned an error', 'The judge suggests changing the instructions',
   ]);
-  assert.deepEqual(found[0], {
+  assert.equal(found[0].item.fault, 'missing_capability');
+  const { item, ...display } = found[0];
+  assert.deepEqual(display, {
     id: 'missing_capability-1', tone: 'error', title: 'The agent has no way to do what was asked', happened: 'Declined.', fix: 'Add a tool.',
     count: 2, scope: '1 scenario · both models', scenarioKeys: ['s2'],
   });
   assert.equal(found[1].scope, '1 scenario · a');
   assert.equal(found[2].happened, '“Ask first.”');
   assert.deepEqual(findings(null), []);
-});
-
-test('the view choice is remembered, and anything else in storage reads as unset', () => {
-  const store = new Map();
-  const storage = { getItem: (key) => store.get(key) ?? null, setItem: (key, value) => store.set(key, value) };
-  assert.equal(readViewChoice(storage), null);
-  writeViewChoice(storage, 'details');
-  assert.equal(readViewChoice(storage), 'details');
-  assert.equal(readViewChoice({ getItem: () => 'light' }), null);
-  assert.equal(readViewChoice({ getItem: () => { throw new Error('denied'); } }), null);
-  assert.equal(readViewChoice(null), null);
 });
 
 // The same cases hold lib/active_agent/evals/overview.rb, the copy the HTML

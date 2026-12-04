@@ -6,8 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
 
 // The "copy link" affordances on evaluation views, rendered to static
-// markup: a suite run's header, a sampling run's page, and each scenario
-// result card, which also marks the result a shared link named.
+// markup. A shared result opens its scenario page on the named trial.
 
 const root = fileURLToPath(new URL('..', import.meta.url));
 const bundlePath = fileURLToPath(new URL(`../node_modules/.cache/evaluation-link-views-${process.pid}.mjs`, import.meta.url));
@@ -30,11 +29,11 @@ before(async () => {
         import React from 'react';
         import { renderToStaticMarkup } from 'react-dom/server';
         import { ThemeProvider } from './contexts/ThemeContext.jsx';
-        import RunHeader from './components/dashboard/evaluations/RunHeader.jsx';
+        import RunOverview from './components/dashboard/evaluations/RunOverview.jsx';
         import CopyLinkButton from './components/dashboard/evaluations/CopyLinkButton.jsx';
         import { ScenarioDetail } from './components/dashboard/EvaluationRunPanels.jsx';
 
-        const views = { RunHeader, CopyLinkButton, ScenarioDetail };
+        const views = { RunOverview, CopyLinkButton, ScenarioDetail };
         export const render = (name, props) =>
           renderToStaticMarkup(React.createElement(ThemeProvider, null, React.createElement(views[name], props)));
       `,
@@ -45,7 +44,7 @@ before(async () => {
     write: false,
     format: 'esm',
     platform: 'node',
-    external: ['react', 'react-dom', 'react-dom/server', '@rails/actioncable'],
+    packages: 'external',
     logLevel: 'error',
   });
   mkdirSync(dirname(bundlePath), { recursive: true });
@@ -57,12 +56,12 @@ after(() => rmSync(bundlePath, { force: true }));
 
 const run = { id: 12, status: 'complete', created_at: '2026-10-21T09:00:00Z', completed_at: '2026-10-21T09:01:00Z', scores: {} };
 
-test('a suite run header copies a link to the run', () => {
-  const html = render('RunHeader', { run, evaluationId: 3 });
-  assert.match(html, /data-testid="suite-run-copy-link"/);
-  assert.match(html, />copy link</);
+test('a suite run report copies a link to the run', () => {
+  const html = render('RunOverview', { run, evaluationId: 3 });
+  assert.match(html, /data-testid="overview-copy-link"/);
+  assert.match(html, />Copy link</);
 
-  assert.doesNotMatch(render('RunHeader', { run }), /suite-run-copy-link/, 'no link without the evaluation it belongs to');
+  assert.doesNotMatch(render('RunOverview', { run }), /overview-copy-link/, 'no link without the evaluation it belongs to');
 });
 
 test('the copy button renders only for a complete link', () => {
@@ -92,4 +91,24 @@ test('a result card without its evaluation offers no link', () => {
     scenario, run, columns: ['model-a'], resultsByKey: { s1: { 'model-a': result(40, 'model-a') } }, running: false,
   });
   assert.doesNotMatch(html, /scenario-result-copy-link/);
+});
+
+test('a result link opens the scenario and retains each trial of the same model', () => {
+  const first = { ...result(40, 'model-a'), trial: 1, output: 'First replay.' };
+  const second = { ...result(41, 'model-a'), trial: 2, output: 'Second replay.' };
+  const comparison = { results: { 41: { kind: 'regressed', current_status: 'failed', baseline_run_id: 8, baseline_number: 2, baseline_result_id: 36 } } };
+  const props = { run: { ...run, comparison, results: [first, second] }, evaluationId: 3, runNumber: 4, columns: ['model-a'],
+    results: [first, second], resultsByKey: { s1: { 'model-a': second } }, scenarios: [scenario], linkedResultId: 41 };
+  const html = render('RunOverview', props);
+  assert.match(html, /data-testid="scenario-report"/);
+  assert.match(html, /Where is order 1234/);
+  assert.match(html, /Trial 1/);
+  assert.match(html, /Trial 2/);
+  assert.match(html, /data-result-id="41" data-linked="true"/);
+  assert.match(html, /newly failing/i);
+  assert.match(html, /href="\/activeagents\/evaluations\/3\/runs\/8\/results\/36"/);
+  assert.doesNotMatch(html, /overview-findings/);
+
+  assert.match(render('RunOverview', { ...props, linkedResultId: 99 }), /result is unavailable/);
+  assert.match(render('RunOverview', { ...props, linkedResultId: 99, loading: true }), /Loading scenario/);
 });

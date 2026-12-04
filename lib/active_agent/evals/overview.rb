@@ -119,31 +119,19 @@ module ActiveAgent
         }
       end
 
-      # The run in one line. +bars+ are `{ "short", "passed", "total" }`
-      # per model; a bar with no counts is a model the run never reached.
+      # Count every scored replay, including repeated trials and all models.
       def headline(status:, bars: [], totals: {}, settled: 0, expected: 0)
         return "This run stopped before it finished" if status == "failed"
         return expected.to_i.positive? ? "Running — #{settled} of #{expected} replays in" : "Running…" unless status == "complete"
 
-        counted = bars.reject { |bar| bar["passed"].nil? || bar["total"].nil? }
-        if counted.size <= 1
-          tally = counted.first || totals.to_h.transform_keys(&:to_s)
-          passed = tally["passed"].to_i
-          total = tally["total"].to_i
-          return "Nothing was scored" if total.zero?
-
-          return passed == total ? "All #{plural(total, 'scenario')} passed" : "#{passed} of #{plural(total, 'scenario')} passed"
+        passed, total = if totals.present?
+          totals.to_h.stringify_keys.values_at("passed", "total")
+        else
+          [ bars.sum { |bar| bar["passed"].to_i }, bars.sum { |bar| bar["total"].to_i } ]
         end
+        return "Nothing was scored" if total.to_i.zero?
 
-        best = counted.map { |bar| bar["passed"] }.max
-        leaders = counted.select { |bar| bar["passed"] == best }
-        total = leaders.first["total"]
-        tally = best == total ? "all #{plural(total, 'scenario')}" : "#{best} of #{plural(total, 'scenario')}"
-        if leaders.size == counted.size
-          return "#{counted.size == 2 ? 'Both models' : "All #{counted.size} models"} passed #{tally}"
-        end
-
-        "#{join_words(leaders.map { |bar| bar['short'] }, 'and')} passed #{tally}"
+        "#{passed} of #{plural(total, 'replay')} passed (#{(100.0 * passed / total).round}%)"
       end
 
       # The paragraph under the headline: what ran, how long it took, what

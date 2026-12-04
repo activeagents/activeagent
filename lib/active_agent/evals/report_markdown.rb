@@ -33,11 +33,11 @@ module ActiveAgent
         lines.concat(total_lines)
         lines.concat(gates_markdown).push("") if pass_thresholds && gates.any?
         lines.concat(verdict_lines)
+        lines << fix_items_markdown(heading: "##") << ""
         lines.concat(comparison_lines)
         lines.concat(matrix_table)
         lines.concat([ "", "## Answers", "" ])
         scenario_keys.each { |key| lines << scenario_markdown(key, details: true, answer_limit: MARKDOWN_ANSWER_LIMIT) << "" }
-        lines << fix_items_markdown(heading: "##")
         "#{lines.join("\n").rstrip}\n"
       end
 
@@ -171,6 +171,8 @@ module ActiveAgent
         cohort.each do |result|
           body << "**#{name.call(result)}** — #{status_text(result)}"
           body << ""
+          history = history_for(result)
+          body << history << "" if history
           body << "Fault: #{result.fault.tr('_', ' ')} — #{[ result.summary, result.recommendation ].compact.join(' ')}" << "" if result.fault
           body << "Error: #{result.replay.error}" << "" if result.replay.error
           answer = result.replay.answer.to_s
@@ -208,7 +210,7 @@ module ActiveAgent
       end
 
       def trials_line
-        "Each scenario was replayed #{trials} times; a model's pass rate counts every replay."
+        "Model pass rates count every recorded trial."
       end
 
       # "**Best model: gpt-5-mini**" with the verdict's rationale under it

@@ -170,6 +170,7 @@ module ActionAgent
         selection = selection_params
         if (sandbox = evaluation_run_sandbox(evaluation, requested_sandbox_id))
           selection[:sandbox_id] = sandbox.session_id
+          selection[:browser] = true if sandbox.browser_running? && ActiveModel::Type::Boolean.new.cast(params[:browser])
         end
         run = start_evaluation_run(evaluation, selection)
         evaluation.reload
@@ -200,7 +201,7 @@ module ActionAgent
           evaluation: serialize(evaluation),
           run: serialize_run(run, number: run_number(evaluation, run))
             .merge(results: results.map { |result| result.as_json_summary(costs: breakdown.result(result)) },
-                   fix_items: safe_fix_items(run), costs: breakdown.costs)
+                   comparison: EvaluationScenarioHistory.new(run, results).to_h, fix_items: safe_fix_items(run), costs: breakdown.costs)
         }
       end
 

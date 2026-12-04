@@ -11,6 +11,7 @@ module ActionAgent
     belongs_to :evaluation_run
     belongs_to :scenario, class_name: "EvaluationScenario", foreign_key: :evaluation_scenario_id, inverse_of: :results
     belongs_to :agent_run, optional: true
+    has_many :annotations, class_name: "EvaluationAnnotation", dependent: :delete_all
 
     enum :status, { pending: 0, passed: 1, failed: 2, errored: 3 }
 
@@ -76,6 +77,7 @@ module ActionAgent
       {
         id: id,
         scenario_id: evaluation_scenario_id,
+        trial: trial,
         scenario_key: evaluated_scenario["key"],
         group: evaluated_scenario["group"],
         prompt: evaluated_scenario["prompt"],

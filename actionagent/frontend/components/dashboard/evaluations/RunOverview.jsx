@@ -1,25 +1,21 @@
 import React, { useState } from 'react';
 import { Button, Chip, MONO, TONE, toneFor } from '../primitives';
-import { dashboardPath, navigateTo } from '../../../utils/dashboardPath';
-import { timeAgo } from '../../../utils/format';
+import { dashboardPath } from '../../../utils/dashboardPath';
+import { markdownPartUrl, reportExports } from '../../../utils/reportExport.mjs';
+import { evaluationLinkPath } from '../../../utils/evaluationLinks.mjs';
+import { fixPromptMarkdown } from '../../../utils/fixPrompt.mjs';
+import CopyFixPromptButton, { dashboardUrl } from './CopyFixPromptButton';
+import { ScenarioDetail } from '../EvaluationRunPanels';
+import ImplementFixButton from './ImplementFixButton';
+import RunTimeline from './RunTimeline';
+import { fmtMs } from '../../../utils/format';
 import { fmtScore, fmtSpend } from '../../../utils/evalFormat.mjs';
 import { PASS_THRESHOLD, fmtDuration, plural, runElapsedMs } from '../../../utils/evaluationRuns.mjs';
 import {
-  calledTools, explainResult, findings as findingsFor, overviewHeadline, overviewLede, passNeeds, verdictPill,
+  findings as findingsFor, overviewHeadline, overviewLede, passNeeds, verdictPill,
 } from '../../../utils/runOverview.mjs';
 import CopyMarkdownButton from './CopyMarkdownButton';
 import CopyLinkButton from './CopyLinkButton';
-
-// A scenario run read as a short report rather than as a build console:
-// one sentence for the result, a paragraph for what ran, what was found
-// (each with its fix), a bar per model, then every scenario as what was
-// asked, what a pass needs and how each model did — with the reason and the
-// answer one click away. The run's shareable report and its exports sit in
-// the header as ordinary buttons.
-//
-// Everything is a prop the suite panel already derives for its Details
-// view; nothing here fetches. `onShowDetails(key)` switches to Details,
-// opening that scenario's row when a key is given.
 
 const TEXT = 'var(--font-text, inherit)';
 const MUTED = 'var(--color-text-muted)';
@@ -27,7 +23,7 @@ const SECONDARY = 'var(--color-text-secondary)';
 const PRIMARY = 'var(--color-text-primary)';
 const BODY = 'var(--color-text-cell)';
 
-const hrefFor = (path) => (typeof window === 'undefined' ? '#' : dashboardPath(path));
+const hrefFor = (path) => (typeof window === 'undefined' ? path : dashboardPath(path));
 
 const h2 = { margin: 0, fontSize: 17, fontWeight: 650, letterSpacing: '-0.01em', color: PRIMARY };
 const prose = { margin: 0, fontSize: 14, lineHeight: '22px', color: BODY, textWrap: 'pretty' };
@@ -71,53 +67,17 @@ function Needs({ scenario }) {
   );
 }
 
-// One model's result for the open scenario: the verdict, why, what it
-// called and what it answered.
-function Explanation({ label, short, result, running }) {
-  const pill = verdictPill(result, { running });
-  const { happened, fix, suggestion } = explainResult(result);
-  const tools = calledTools(result);
-  const settled = result && result.status !== 'pending';
-  return (
-    <div data-testid="overview-explanation" style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-        <span style={{ fontFamily: MONO, fontSize: 13, fontWeight: 600, color: PRIMARY }} title={label}>{short}</span>
-        <Pill pill={pill} />
-      </div>
-      {happened && <p style={{ ...prose, fontSize: 13, lineHeight: '20px' }}>{happened}</p>}
-      {fix && <p style={{ ...prose, fontSize: 13, lineHeight: '20px' }}><strong style={{ color: PRIMARY }}>Fix: </strong>{fix}</p>}
-      {suggestion && <p style={{ ...prose, fontSize: 13, lineHeight: '20px', fontStyle: 'italic' }}>{`Suggested instruction: “${suggestion}”`}</p>}
-      {settled && (
-        <div style={small}>
-          {tools.length ? 'Called ' : 'Called no tools.'}
-          {tools.map((tool, index) => (
-            <React.Fragment key={tool.name}>
-              {index > 0 && ', '}
-              <code style={{ ...code, color: tool.errored ? 'var(--color-error-text)' : PRIMARY }}>{tool.name}</code>
-              {tool.count > 1 && ` ×${tool.count}`}
-              {tool.errored && ' (returned an error)'}
-            </React.Fragment>
-          ))}
-        </div>
-      )}
-      {settled && result.output && (
-        <blockquote style={{ margin: 0, padding: '8px 12px', borderLeft: '3px solid var(--color-border-strong)', background: 'var(--color-card)', borderRadius: '0 8px 8px 0', fontSize: 13, lineHeight: '20px', color: BODY, whiteSpace: 'pre-wrap', maxHeight: 220, overflow: 'auto' }}>
-          {result.output}
-        </blockquote>
-      )}
-    </div>
-  );
-}
-
 export default function RunOverview({
-  run, runNumber = null, runs = [], agentName = 'agent', columns = [], bars = [], totals = { passed: 0, total: 0 },
+  run, evaluation, runNumber = null, runCount = null, runs = [], agentName = 'agent', columns = [], bars = [], totals = { passed: 0, total: 0 },
   settledCount = 0, expectedResults = 0, running = false, loading = false, scenarios = [], resultsByKey = {}, results = [],
-  fixItems = [], judgedBy = 'rules', delta = null, spend = null, sandboxLabel = null, reportPath = null, markdownUrl = null,
+  fixItems = [], judgedBy = 'rules', spend = null, sandboxLabel = null, reportPath = null, markdownUrl = null,
   rerun = { keys: [], dropped: [] }, evaluationId = null, labelFor = (result) => result?.model,
-  onOpenRun, onRerunFailed, onRunAgain, onShowDetails,
+  onOpenRun, onRerunFailed, onRunAgain, group = null, linkedResultId = null,
+  onSelectResult, onBackToRun, onRerunKeys, onToggleEnabled, runnableFor,
 }) {
   const [openKey, setOpenKey] = useState(null);
-  const [failedOnly, setFailedOnly] = useState(false);
+  const [filter, setFilter] = useState('all');
+  const [allFindings, setAllFindings] = useState(false);
   if (!run) return null;
 
   const complete = run.status === 'complete';
@@ -127,74 +87,84 @@ export default function RunOverview({
     run, runNumber, agentName, scenarioCount: scenarios.length, modelCount: columns.length, judgedBy,
     duration: elapsed ? fmtDuration(elapsed) : null,
     cost: spend?.total != null ? fmtSpend(spend.total, { estimated: spend.totalEstimated }) : null,
-    delta, sandbox: sandboxLabel,
+    sandbox: sandboxLabel,
   });
   const found = loading ? [] : findingsFor(fixItems, results, columns, labelFor);
-  const cell = (scenario, label) => resultsByKey[scenario.key]?.[label] || null;
-  const failedOn = (scenario) => columns.some((label) => {
-    const result = cell(scenario, label);
-    return result && result.status !== 'pending' && result.status !== 'passed';
-  });
-  const failedCount = scenarios.filter(failedOn).length;
-  const rows = failedOnly ? scenarios.filter(failedOn) : scenarios;
+  const byScenario = new Map();
+  for (const result of results) {
+    if (!byScenario.has(result.scenario_key)) byScenario.set(result.scenario_key, []);
+    byScenario.get(result.scenario_key).push(result);
+  }
+  const replaysFor = (scenario) => byScenario.get(scenario.key) || [];
+  const changed = (result) => run.comparison?.results?.[result.id]?.kind;
+  const filters = {
+    all: () => true,
+    failed: (s) => replaysFor(s).some((r) => ['failed', 'errored'].includes(r.status)),
+    regressed: (s) => replaysFor(s).some((r) => changed(r) === 'regressed'),
+    improved: (s) => replaysFor(s).some((r) => changed(r) === 'improved'),
+  };
+  const scope = scenarios.filter((s) => !group || s.group === group);
+  const rows = scope.filter(filters[filter]);
+  const select = (scenario) => {
+    const id = replaysFor(scenario)[0]?.id;
+    if (id && onSelectResult) onSelectResult(id);
+    else setOpenKey(openKey === scenario.key ? null : scenario.key);
+  };
+  const renderScenario = (scenario) => (
+    <ScenarioDetail scenario={scenario} run={run} columns={columns} running={running}
+      resultsByKey={resultsByKey} onRerun={(s) => onRerunKeys?.([s.key])} onToggleEnabled={onToggleEnabled}
+      canMutate={!!scenario.id && !scenario.orphan} markdownUrl={markdownUrl} evaluationId={evaluationId} linkedResultId={linkedResultId} />
+  );
+  if (linkedResultId) {
+    const target = results.find((r) => r.id === linkedResultId);
+    const scenario = target && scenarios.find((s) => s.key === target.scenario_key);
+    return (
+      <article data-testid="scenario-report" style={{ display: 'grid', gap: 12, fontFamily: TEXT }}>
+        <div><Button size="sm" onClick={onBackToRun}>← Run #{runNumber} report</Button></div>
+        {scenario ? <>
+          <span style={small}>{[scenario.group, scenario.key].filter(Boolean).join(' · ')}</span>
+          <h1 style={{ ...h2, fontSize: 24 }}>{scenario.prompt || scenario.key}</h1>
+          <p style={prose}><strong>To pass</strong> <Needs scenario={scenario} /></p>
+          {renderScenario(scenario)}
+        </> : <p role="status">{loading ? 'Loading scenario…' : 'This result is unavailable.'}</p>}
+      </article>
+    );
+  }
+  const downloads = reportExports(reportPath);
+  const durations = results.filter((r) => r.status !== 'pending' && Number.isFinite(r.duration_ms))
+    .map((r) => r.duration_ms).sort((a, b) => a - b);
+  const p95 = durations[Math.ceil(durations.length * 0.95) - 1];
+  const errors = results.filter((r) => r.status === 'errored').length;
   const shortOf = (label) => bars.find((bar) => bar.label === label)?.short || String(label).split('/').pop();
   // Best first; models level on passes keep the run's own order.
   const ranked = bars.map((bar, at) => ({ bar, at })).sort((a, b) => ((b.bar.passed ?? -1) - (a.bar.passed ?? -1)) || (a.at - b.at)).map((entry) => entry.bar);
-  const when = running ? `started ${timeAgo(run.created_at)}` : timeAgo(run.completed_at || run.created_at);
-  const jumpTo = (keys) => {
-    const key = (keys || [])[0];
-    if (!key) return;
-    setFailedOnly(false);
-    setOpenKey(key);
-    if (typeof document !== 'undefined') {
-      requestAnimationFrame(() => document.getElementById(`overview-scenario-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
-    }
-  };
 
   return (
     <article data-testid="run-overview" style={{ display: 'flex', flexDirection: 'column', gap: 32, maxWidth: 940, fontFamily: TEXT, padding: '8px 4px 4px' }}>
       {/* The run in one sentence, then a paragraph. */}
       <header style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 13, fontWeight: 600, color: SECONDARY }}>{`Run #${runNumber ?? '?'} · ${when}`}</span>
-          {runs.length > 1 && (
-            <span style={{ display: 'inline-flex', gap: 4, alignItems: 'center', flexWrap: 'wrap', marginLeft: 4 }} data-testid="overview-run-switcher">
-              {runs.map((row) => (
-                <Chip
-                  key={row.run.id}
-                  square
-                  mono
-                  selected={row.run.id === run.id}
-                  onClick={() => onOpenRun?.(row.run)}
-                  title={`${row.run.status} · ${timeAgo(row.run.completed_at || row.run.created_at)}`}
-                >
-                  {`#${row.number}`}
-                </Chip>
-              ))}
-            </span>
-          )}
-        </div>
         <h1 data-testid="overview-headline" style={{ margin: 0, fontSize: 28, lineHeight: '34px', fontWeight: 700, letterSpacing: '-0.02em', color: PRIMARY, textWrap: 'balance' }}>
           {overviewHeadline({ run, bars, totals, settled: settledCount, expected: expectedResults })}
         </h1>
         <p data-testid="overview-lede" style={{ ...prose, fontSize: 15, lineHeight: '24px', maxWidth: 720 }}>{lede}</p>
+        {!loading && results.length > 0 && <p style={{ ...small, margin: 0 }}>
+          {plural(errors, 'execution error')}{p95 != null && ` · P95 replay latency ${fmtMs(p95)} (${durations.length} timed)`}
+        </p>}
+        <RunTimeline run={run} number={runNumber} rows={runs} onOpen={onOpenRun} latest={runNumber != null && runNumber === runCount} />
         {failed && (
           <p data-testid="overview-error" style={{ ...prose, color: 'var(--color-error-text)', background: 'var(--color-error-soft)', borderRadius: 8, padding: '8px 12px' }}>
             {run.error_message || 'The run did not record why it failed.'}
           </p>
         )}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 4 }}>
-          {reportPath && (
-            <a
-              href={hrefFor(reportPath)}
-              onClick={(event) => { event.preventDefault(); navigateTo(reportPath); }}
-              data-testid="overview-report"
-              title="The full report for this run: one page you can share, download or print"
-              style={{ padding: '6px 12px', borderRadius: 8, fontSize: 13, fontWeight: 500, textDecoration: 'none', background: 'var(--color-card)', border: '1px solid var(--color-border-strong)', color: PRIMARY }}
-            >
-              Open full report
-            </a>
-          )}
+          {downloads && <details style={{ position: 'relative' }}>
+            <summary style={{ cursor: 'pointer', fontSize: 13, padding: '6px 9px' }}>Download report</summary>
+            <div style={{ display: 'flex', gap: 12, padding: 8 }}>
+              {[['html', 'HTML'], ['md', 'Markdown'], ['json', 'JSON']].map(([key, label]) => (
+                <a key={key} href={hrefFor(downloads[key])} download data-testid={`overview-export-${key}`}>{label}</a>
+              ))}
+            </div>
+          </details>}
           {complete && !loading && rerun.keys.length > 0 && (
             <Button size="sm" onClick={() => onRerunFailed?.()} testId="overview-rerun-failed" title="Replay every scenario that failed on any model">
               {`Re-run ${plural(rerun.keys.length, 'failed scenario')}`}
@@ -210,42 +180,47 @@ export default function RunOverview({
       {complete && !loading && (
         <Section
           title="What we found"
-          aside={found.length ? null : 'Nothing to fix — every replay passed.'}
+          aside={found.length ? null : totals.total > 0 && totals.total === totals.passed ? 'Every replay passed.' : 'No suggested fixes recorded.'}
           testId="overview-findings"
         >
           {found.length > 0 && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(280px, 100%), 1fr))', gap: 12 }}>
-              {found.map((finding) => (
+              {(allFindings ? found : found.slice(0, 2)).map((finding) => (
                 <div key={finding.id} data-testid="overview-finding" style={{ border: '1px solid var(--color-border)', borderRadius: 12, padding: '14px 16px', display: 'flex', flexDirection: 'column', gap: 8, background: 'var(--color-card)', minWidth: 0 }}>
                   <h3 style={{ margin: 0, fontSize: 15, lineHeight: '21px', fontWeight: 650, color: PRIMARY, textWrap: 'balance' }}>{finding.title}</h3>
                   {finding.happened && <p style={{ ...prose, fontSize: 13, lineHeight: '20px' }}>{finding.happened}</p>}
-                  {finding.fix && <p style={{ ...prose, fontSize: 13, lineHeight: '20px' }}><strong style={{ color: PRIMARY }}>Fix: </strong>{finding.fix}</p>}
+                  {evaluation ? <ImplementFixButton key={`${run.id}-${finding.id}`} overview item={finding.item} evaluation={evaluation} run={run} />
+                    : finding.fix && <p style={prose}>{finding.fix}</p>}
                   <button
                     type="button"
-                    onClick={() => jumpTo(finding.scenarioKeys)}
+                    onClick={() => { const scenario = scenarios.find((s) => finding.scenarioKeys.includes(s.key)); if (scenario) select(scenario); }}
                     title={`Show ${finding.scenarioKeys.join(', ')}`}
                     style={{ ...small, marginTop: 'auto', background: 'none', border: 0, padding: '4px 0 0', textAlign: 'left', cursor: 'pointer', color: 'var(--color-info)' }}
                   >
                     {`${finding.scope} →`}
                   </button>
+                  <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                    <CopyFixPromptButton build={() => fixPromptMarkdown({ item: finding.item, evaluation, run, runNumber, results, scenarios, agentName, labelFor, dashboardUrl: dashboardUrl() })} />
+                    <CopyMarkdownButton text={finding.item.markdown} testId="copy-fix-markdown" />
+                    {runnableFor?.(finding.scenarioKeys).keys.length > 0 && (
+                      <Button size="sm" onClick={() => onRerunKeys(runnableFor(finding.scenarioKeys).keys)}>Re-run affected scenarios</Button>
+                    )}
+                    {finding.item.action?.path && <a href={hrefFor(finding.item.action.path)}>{finding.item.action.label || 'View tool'}</a>}
+                  </div>
                 </div>
               ))}
             </div>
           )}
-          {found.length > 0 && (
-            <div style={small}>
-              <button type="button" onClick={() => onShowDetails?.()} style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', font: 'inherit', color: 'var(--color-info)' }} data-testid="overview-open-fixes">
-                Open Details
-              </button>
-              {' to copy a fix prompt, open the tools involved or re-run one fix’s scenarios.'}
-            </div>
-          )}
+          {found.length > 2 && <div><Button size="sm" onClick={() => setAllFindings(!allFindings)}>
+            {allFindings ? 'Show top two findings' : `Show all ${found.length} findings`}
+          </Button></div>}
+          {found.length > 0 && <CopyMarkdownButton url={markdownPartUrl(markdownUrl, { part: 'fix_items' })} label="Copy findings as Markdown" testId="copy-fixes-markdown" />}
         </Section>
       )}
 
       {/* How each model did. */}
       {!failed && bars.length > 0 && (
-        <Section title="Results" aside={`Scenarios passed, out of ${scenarios.length}`} testId="overview-results">
+        <Section title="Results" aside="Replays passed per model" testId="overview-results">
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 720 }}>
             {ranked.map((bar) => {
               const counted = bar.passed != null && bar.total;
@@ -266,18 +241,19 @@ export default function RunOverview({
       )}
 
       {/* Every scenario: what was asked, what a pass needs, how each model did. */}
-      {!failed && scenarios.length > 0 && (
+      {!running && (!failed || results.length > 0) && (scenarios.length > 0 || loading) && (
         <Section
           title="Scenario by scenario"
-          aside="Select a scenario to read why it passed or failed."
+          aside="Open a scenario to review its verdict and transcript."
           testId="overview-scenarios"
         >
-          {failedCount > 0 && failedCount < scenarios.length && (
-            <div style={{ display: 'flex', gap: 6 }}>
-              <Chip selected={!failedOnly} onClick={() => setFailedOnly(false)}>{`All ${scenarios.length}`}</Chip>
-              <Chip selected={failedOnly} onClick={() => setFailedOnly(true)} testId="overview-failed-only">{`Failed ${failedCount}`}</Chip>
-            </div>
-          )}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            {Object.entries({ all: 'All', failed: 'Failed', regressed: 'Newly failing', improved: 'Newly passing' }).map(([value, label]) => {
+              const count = scope.filter(filters[value]).length;
+              if (!count && value !== 'all' && value !== filter) return null;
+              return <Chip key={value} selected={filter === value} onClick={() => setFilter(value)}>{label} {count}</Chip>;
+            })}
+          </div>
           <div style={{ border: '1px solid var(--color-border)', borderRadius: 12, overflowX: 'auto', background: 'var(--color-card)' }}>
             <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
               <thead>
@@ -290,7 +266,9 @@ export default function RunOverview({
               <tbody>
                 {rows.map((scenario, index) => {
                   const open = openKey === scenario.key;
-                  const toggle = () => setOpenKey(open ? null : scenario.key);
+                  const toggle = () => select(scenario);
+                  const id = replaysFor(scenario)[0]?.id;
+                  const path = id && evaluationLinkPath({ evaluationId, runId: run.id, resultId: id });
                   return (
                     <React.Fragment key={scenario.key}>
                       <tr
@@ -301,43 +279,35 @@ export default function RunOverview({
                         style={{ borderTop: index ? '1px solid var(--color-border-light)' : undefined, cursor: 'pointer', background: open ? 'var(--color-background)' : undefined }}
                       >
                         <td style={td}>
-                          <button
-                            type="button"
-                            aria-expanded={open}
-                            onClick={(event) => { event.stopPropagation(); toggle(); }}
-                            style={{ display: 'block', width: '100%', background: 'none', border: 0, padding: 0, textAlign: 'left', cursor: 'pointer', font: 'inherit', fontSize: 14, lineHeight: '21px', color: PRIMARY, textWrap: 'pretty' }}
-                          >
-                            {scenario.prompt || scenario.key}
-                          </button>
+                          {path ? <a href={hrefFor(path)} onClick={(event) => {
+                            event.stopPropagation();
+                            if (!onSelectResult || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                            event.preventDefault();
+                            onSelectResult(id);
+                          }}
+                            style={{ color: PRIMARY, fontSize: 14, lineHeight: '21px', fontWeight: 550 }}>{scenario.prompt || scenario.key}</a>
+                            : <button type="button" aria-expanded={open} onClick={(event) => { event.stopPropagation(); toggle(); }}>{scenario.prompt || scenario.key}</button>}
                           <div style={{ fontFamily: MONO, fontSize: 11, color: MUTED, marginTop: 3 }}>
                             {scenario.key}{scenario.group ? ` · ${scenario.group}` : ''}
                           </div>
                         </td>
                         <td style={{ ...td, fontSize: 13, lineHeight: '20px', color: BODY }}><Needs scenario={scenario} /></td>
-                        {columns.map((label) => (
-                          <td key={label} style={td}><Pill pill={verdictPill(cell(scenario, label), { running: running || loading })} testId="overview-verdict" /></td>
-                        ))}
+                        {columns.map((label) => {
+                          const matches = replaysFor(scenario).filter((r) => labelFor(r) === label);
+                          const single = matches[0] || resultsByKey[scenario.key]?.[label];
+                          const movements = new Set(matches.map(changed));
+                          return <td key={label} style={td}>
+                            {matches.length > 1 ? <span>{matches.filter((r) => r.status === 'passed').length}/{matches.length} passed</span>
+                              : <Pill pill={verdictPill(single, { running: loading })} testId="overview-verdict" />}
+                            {movements.has('regressed') && <div style={{ ...small, color: TONE.error.text }}>↓ Newly failing</div>}
+                            {movements.has('improved') && <div style={{ ...small, color: TONE.success.text }}>↑ Newly passing</div>}
+                          </td>;
+                        })}
                       </tr>
                       {open && (
                         <tr data-testid="overview-scenario-detail" style={{ background: 'var(--color-background)' }}>
                           <td colSpan={2 + columns.length} style={{ padding: '4px 12px 16px' }}>
-                            {scenario.notes && <p style={{ ...small, fontStyle: 'italic', margin: '0 0 12px' }}>{scenario.notes}</p>}
-                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: 20 }}>
-                              {columns.map((label) => (
-                                <Explanation key={label} label={label} short={shortOf(label)} result={cell(scenario, label)} running={running} />
-                              ))}
-                            </div>
-                            <div style={{ ...small, marginTop: 12 }}>
-                              <button
-                                type="button"
-                                onClick={() => onShowDetails?.(scenario.key)}
-                                data-testid="overview-open-scenario"
-                                style={{ background: 'none', border: 0, padding: 0, cursor: 'pointer', font: 'inherit', color: 'var(--color-info)' }}
-                              >
-                                Open in Details
-                              </button>
-                              {' for timing, tokens, cost and the recorded replay.'}
-                            </div>
+                            {renderScenario(scenario)}
                           </td>
                         </tr>
                       )}
@@ -358,7 +328,7 @@ export default function RunOverview({
         <p data-testid="overview-method" style={{ ...small, maxWidth: 720, margin: 0 }}>
           <strong style={{ color: BODY }}>Method. </strong>
           {`Each scenario is one user message replayed through @${agentName} in a fresh conversation`}
-          {columns.length > 1 ? `, once per model (${plural(scenarios.length * columns.length, 'replay')})` : ''}
+          {columns.length > 1 ? ' for each selected model' : ''}
           {`. A replay passes when its own checks hold and it scores ${fmtScore(PASS_THRESHOLD)} or more; `}
           {judgedBy === 'rules' ? 'scores come from rules, with no judge model.' : `scores come from ${judgedBy}.`}
           {spend?.totalEstimated ? ' Costs marked ~ are estimated from tokens × model rates.' : ''}

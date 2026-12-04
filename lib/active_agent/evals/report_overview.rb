@@ -15,13 +15,12 @@ module ActiveAgent
     # report page and in a downloaded file. The figures the dashboard keeps
     # under Details follow it on the HTML page, folded under "Full details".
     module ReportOverview
-      # The headline: "claude-sonnet-5 passed 6 of 8 scenarios".
+      # Count the recorded replays on every model.
       def overview_headline
-        Overview.headline(status: "complete", bars: overview_bars, totals: { "passed" => 0, "total" => 0 })
+        Overview.headline(status: "complete", totals: { "passed" => @results.count(&:passed?), "total" => @results.size })
       end
 
-      # The paragraph under it. A report has no run number, no wall clock
-      # and no earlier run to move against; it names what it knows.
+      # The paragraph identifies the suite, models, judge and recorded cost.
       def overview_lede
         costs = run_costs
         lede = Overview.lede(
@@ -29,7 +28,7 @@ module ActiveAgent
           scenario_count: scenario_cohorts.size, model_count: @models.size, judged_by: judge_name,
           cost: costs["total"] && Format.money(costs["total"], estimated: costs["estimated"])
         )
-        trials > 1 ? "#{lede} Each scenario was replayed #{trials} times and passes only when every replay does." : lede
+        trials > 1 ? "#{lede} Scenarios had up to #{trials} trials per model." : lede
       end
 
       # One `{ "label", "short", "passed", "total" }` per model, counted in
@@ -54,10 +53,58 @@ module ActiveAgent
       # The Markdown report's opening lines: the headline in bold, then the
       # paragraph.
       def overview_markdown_lines
-        [ "**#{overview_headline}.** #{overview_lede}", "" ]
+        [ "**#{overview_headline}.** #{overview_lede}", history_summary, overview_performance ].compact.flat_map { |paragraph| [ paragraph, "" ] }
       end
 
       private
+
+      def overview_performance
+        settled = @results.select { |result| %w[passed failed errored].include?(result.status.to_s) }
+        return if settled.empty?
+
+        errors = Overview.plural(settled.count(&:errored?), "execution error")
+        durations = settled.filter_map { |result| result.replay.duration_ms }
+        p95 = Statistics.percentile(durations, 95)
+        p95 ? "#{errors} · P95 replay latency #{fmt_ms(p95)} (#{durations.size} timed)" : errors
+      end
+
+      def scenario_history
+        @scenario_history ||= @scenario_history_lookup&.call
+      end
+
+      def history_summary
+        summary = scenario_history&.fetch(:summary)
+        return unless summary && summary[:total].positive?
+        return "No comparable earlier replays." if summary[:matched].zero?
+
+        previous = (100.0 * summary[:previous_passed] / summary[:matched]).round
+        current = (100.0 * summary[:current_passed] / summary[:matched]).round
+        coverage = "#{summary[:matched]} of #{Overview.plural(summary[:total], 'replay')}"
+        "#{previous}% → #{current}% passed on #{coverage} matched to their scenario’s previous run. " \
+          "#{summary[:improved]} improved and #{summary[:regressed]} regressed."
+      end
+
+      def history_for(result)
+        history = scenario_history&.dig(:results, result)
+        return unless history
+
+        baseline = "run ##{history[:baseline_number]}"
+        case history[:kind]
+        when "first_seen" then "First recorded run for this scenario."
+        when "no_matching_replay" then "No matching model and trial in #{baseline}."
+        when "ambiguous_replay" then "Multiple results match this replay in the two runs."
+        when "checks_changed" then "The scenario or scoring rules changed since #{baseline}."
+        when "unscored" then "One or both runs have no pass or fail verdict."
+        when "improved", "regressed", "unchanged"
+          previous = history[:previous_status]
+          current = history[:current_status]
+          label = previous == current ? "Still #{current}" : "#{previous.capitalize} → #{current}"
+          score = if history[:previous_score] && result.score && history[:previous_score] != result.score
+            " · score #{Format.score(history[:previous_score])} → #{Format.score(result.score)}"
+          end
+          "#{label} since #{baseline}#{score}."
+        end
+      end
 
       def overview_result_hash(result)
         { "status" => result.status.to_s, "fault" => result.fault, "score" => result.score }
@@ -88,11 +135,18 @@ module ActiveAgent
       end
 
       def html_overview_header(title)
+        summary = scenario_history&.fetch(:summary)
+        trend_text = history_summary
+        performance = overview_performance
+        change = summary && (summary[:current_passed] <=> summary[:previous_passed])
+        trend = { 1 => "text-success", -1 => "text-error" }[change]
         <<~HEADER
           <header class="ov-head">
           <div class="title-row"><span class="ov-eyebrow">#{h(title)}</span>#{copy_button('md-report', label: 'Copy as Markdown', title: 'Copy the whole report as GitHub-flavored Markdown')}</div>
           <h1>#{h(overview_headline)}</h1>
           <p class="ov-lede">#{h(overview_lede)}</p>
+          #{%(<p class="ov-trend #{trend}">#{h(trend_text)}</p>) if trend_text}
+          #{%(<p class="ov-method">#{h(performance)}</p>) if performance}
           </header>
         HEADER
       end
@@ -161,42 +215,25 @@ module ActiveAgent
           part["code"] ? %(<code>#{h(part['code'])}</code>) : h(part["text"])
         end.join
         key = [ scenario.key, group_name(scenario).presence ].compact.join(" · ")
-        explanations = @models.zip(cells).flat_map do |spec, cell|
-          cell.map { |result| html_overview_explanation(spec, result, numbered: cell.size > 1) }
+        cards = cells.flat_map do |cell|
+          cell.map { |result| html_result_card(result, numbered: cell.size > 1) }
         end
+        md_id = "md-#{anchor(scenario)}"
         notes = scenario.notes.present? ? %(<p class="ov-notes">#{h(scenario.notes)}</p>) : ""
 
         <<~ROW
-          <details class="ov-row" id="ov-#{h(anchor(scenario))}">
-          <summary class="ov-grid"><span class="ov-ask">#{h(scenario.prompt)}<span class="ov-key">#{h(key)}</span></span><span class="ov-needs">#{needs}</span>#{@models.zip(cells).map { |spec, cell| %(<span data-model="#{h(short_name(spec))}">#{html_pill(overview_cell_pill(cell))}</span>) }.join}</summary>
-          <div class="ov-why">#{notes}<div class="ov-explanations">#{explanations.join}</div></div>
+          <details class="ov-row" id="#{h(anchor(scenario))}">
+          <summary class="ov-grid" id="ov-#{h(anchor(scenario))}"><span class="ov-ask">#{h(scenario.prompt)}<span class="ov-key">#{h(key)}</span></span><span class="ov-needs">#{needs}</span>#{@models.zip(cells).map { |spec, cell| %(<span data-model="#{h(short_name(spec))}">#{html_pill(overview_cell_pill(cell))}</span>) }.join}</summary>
+          <div class="ov-why">#{notes}<div class="ov-explanations">#{cards.join}</div>
+          <div class="drill-copy">#{copy_button(md_id, title: "Copy #{scenario.key} as Markdown")}#{markdown_store(md_id, scenario_markdown(scenario.key, answer_limit: ReportHtml::ANSWER_LIMIT))}</div></div>
           </details>
         ROW
-      end
-
-      # One replay, explained: the verdict, what happened, the fix, the
-      # tools it called and what it answered.
-      def html_overview_explanation(spec, result, numbered: false)
-        happened = result.passed? ? nil : (result.summary.presence || result.replay.error.to_s.truncate(ReportHtml::ERROR_LIMIT).presence)
-        fix = result.passed? ? nil : result.recommendation.presence
-        calls = tool_call_labels(result).map { |label, kind| %(<code#{' class="err"' if kind == 'call-err'}>#{h(label)}</code>) }
-        answer = result.replay.answer.present? ? %(<blockquote>#{h(result.replay.answer.to_s.truncate(ReportHtml::ANSWER_LIMIT))}</blockquote>) : ""
-
-        <<~EXPLANATION
-          <div class="ov-explanation">
-          <div class="ov-who"><span class="ov-name" title="#{h(spec.label)}">#{h(short_name(spec))}</span>#{%(<span class="ov-aside">trial #{result.trial}</span>) if numbered}#{html_pill(Overview.verdict_pill(overview_result_hash(result)))}</div>
-          #{%(<p>#{h(happened)}</p>) if happened}
-          #{%(<p><strong>Fix: </strong>#{h(fix)}</p>) if fix}
-          <p class="ov-called">#{calls.any? ? "Called #{calls.join(', ')}" : 'Called no tools.'}</p>
-          #{answer}
-          </div>
-        EXPLANATION
       end
 
       def html_overview_method
         return "" if @results.empty?
 
-        replays = @models.size > 1 ? ", once per model (#{Overview.plural(@results.size, 'replay')})" : ""
+        replays = @models.size > 1 || trials > 1 ? " (#{Overview.plural(@results.size, 'replay')} in total)" : ""
         scores = judge_name == "rules" ? "scores come from rules, with no judge model." : "scores come from #{judge_name}."
         legend = run_costs["estimated"] && run_costs["total"] ? " Costs marked ~ are estimated from tokens × model rates." : ""
         subject = @agent_name == "the agent" ? "the agent" : "@#{@agent_name}"
@@ -211,18 +248,19 @@ module ActiveAgent
         .ov-head h1 { font-size: 28px; line-height: 34px; letter-spacing: -0.02em; text-wrap: balance; }
         .ov-eyebrow { font-size: 13px; font-weight: 600; color: var(--color-text-secondary); }
         .ov-lede { margin: 0; max-width: 720px; font-size: 15px; line-height: 24px; color: var(--color-text-cell); text-wrap: pretty; }
+        .ov-trend { margin: 0; font-size: 14px; font-weight: 600; }
         .ov-section { display: flex; flex-direction: column; gap: 12px; }
         .ov-h { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
         .ov h2 { margin: 0; font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
-        .ov-aside, .ov-method, .ov-called, .ov-notes { font-size: 13px; line-height: 19px; color: var(--color-text-secondary); text-wrap: pretty; }
+        .ov-aside, .ov-method, .ov-notes { font-size: 13px; line-height: 19px; color: var(--color-text-secondary); text-wrap: pretty; }
         .ov-method { margin: 0; max-width: 720px; }
         .ov-method strong { color: var(--color-text-cell); }
         .ov-notes { margin: 0 0 12px; font-style: italic; }
         .ov-findings { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 12px; }
         .ov-finding { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 14px 16px; border: 1px solid var(--color-border); border-radius: 12px; background: var(--color-card); }
         .ov-finding h3 { margin: 0; font-size: 15px; line-height: 21px; font-weight: 650; text-wrap: balance; }
-        .ov-finding p, .ov-explanation p { margin: 0; font-size: 13px; line-height: 20px; color: var(--color-text-cell); text-wrap: pretty; }
-        .ov-finding strong, .ov-explanation strong { color: var(--color-text-primary); }
+        .ov-finding p { margin: 0; font-size: 13px; line-height: 20px; color: var(--color-text-cell); text-wrap: pretty; }
+        .ov-finding strong { color: var(--color-text-primary); }
         .ov-scope { margin-top: auto; padding-top: 4px; font-size: 13px; }
         .ov-bars { display: flex; flex-direction: column; gap: 10px; max-width: 720px; }
         .ov-bar { display: grid; grid-template-columns: minmax(110px, 200px) minmax(80px, 1fr) 56px; align-items: center; gap: 12px; }
@@ -246,18 +284,12 @@ module ActiveAgent
         .ov-key { display: block; margin-top: 3px; font-family: var(--font-mono); font-size: 11px; color: var(--color-text-muted); }
         .ov-needs { font-size: 13px; line-height: 20px; color: var(--color-text-cell); }
         .ov code { font-family: var(--font-mono); font-size: 0.88em; padding: 1px 5px; border-radius: 4px; background: var(--color-muted); color: var(--color-text-primary); overflow-wrap: anywhere; }
-        .ov code.err { color: var(--color-error-text); }
         .ov-pill { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--color-muted); color: var(--color-text-secondary); }
         .ov-pill.success { background: var(--color-success-soft); color: var(--color-success-text); }
         .ov-pill.warning { background: var(--color-warning-soft); color: var(--color-warning-text); }
         .ov-pill.error { background: var(--color-error-soft); color: var(--color-error-text); }
         .ov-why { padding: 4px 12px 16px; }
         .ov-explanations { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 20px; }
-        .ov-explanation { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
-        .ov-who { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-        .ov-who .ov-name { font-weight: 600; }
-        .ov-called { margin: 0; }
-        .ov blockquote { margin: 0; padding: 8px 12px; border-left: 3px solid var(--color-border-strong); border-radius: 0 8px 8px 0; background: var(--color-card); font-size: 13px; line-height: 20px; color: var(--color-text-cell); white-space: pre-wrap; max-height: 220px; overflow: auto; }
         .full { border: 0; border-top: 1px solid var(--color-border); border-radius: 0; overflow: visible; }
         .full > summary { padding: 14px 0; font-size: 15px; font-weight: 650; }
         .full > summary::before { content: "+"; font-family: var(--font-mono); color: var(--color-text-muted); }

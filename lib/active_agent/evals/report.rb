@@ -75,9 +75,13 @@ module ActiveAgent
       #   declared: its threshold applies when none is given here, #gates
       #   and #passed? read them, and `to_h` carries them with the per-group
       #   summary and the gates.
+      # @param scenario_history [Proc, nil] optional lookup used only when
+      #   rendering reports with previous runs. Returns a summary and a
+      #   comparison keyed by the corresponding Result for each replay.
       def initialize(results:, models:, judge: nil, instructions: nil, threshold: nil, metadata: {},
                      tool_resolver: nil, agent_name: nil, links: {}, verdict: nil, judge_label: nil,
-                     judge_usage: nil, release: nil, comparison: nil, pass_thresholds: nil)
+                     judge_usage: nil, release: nil, comparison: nil, pass_thresholds: nil, scenario_history: nil)
+        @scenario_history_lookup = scenario_history
         @results = results
         @models = models
         @judge = judge

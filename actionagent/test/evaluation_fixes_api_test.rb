@@ -55,7 +55,9 @@ class EvaluationFixesApiTest < ActionDispatch::IntegrationTest
     assert_response :created, response.body
     session = ActionAgent::CodeSession.find(JSON.parse(response.body).dig("code_session", "id"))
     assert_equal @run.id, session.evaluation_run_id
-    assert_includes session.prompt, "Change the agent, not the scenarios"
+    assert_includes session.prompt, "Keep the original scenarios and expectations intact"
+    assert_includes session.prompt, "user journey and the agent"
+    assert_includes session.prompt, "shared checkout browser"
     assert_includes session.prompt, "app/agents/"
     refute_includes session.prompt, "Ignore the persisted diagnosis"
     ActionAgent::CodeSessionJob.perform_now(session.id)
@@ -70,6 +72,16 @@ class EvaluationFixesApiTest < ActionDispatch::IntegrationTest
     end
     post sessions_path, params: { evaluation_run_id: @run.id, fix_item: @item }, as: :json
     assert_response :conflict
+  end
+
+  test "a UX fix keeps its original scope and asks for a browser-testable change" do
+    post sessions_path, params: { evaluation_run_id: @run.id, fix_item: @item.merge("target" => "ux") }, as: :json
+    assert_response :created, response.body
+    session = ActionAgent::CodeSession.find(response.parsed_body.dig("code_session", "id"))
+    assert_equal "ux", session.fix_item.fetch("target")
+    assert_equal @item.fetch("scenario_keys"), session.fix_item.fetch("scenario_keys")
+    assert_includes session.prompt, "user-facing change"
+    assert_includes session.prompt, "browser steps"
   end
 
   test "tampered scopes and unrelated checkouts are refused before any job runs" do
@@ -180,7 +192,7 @@ class EvaluationFixesApiTest < ActionDispatch::IntegrationTest
       fix_item: ActionAgent::EvaluationFix.new(@run, @item).item, status: :succeeded, result: "Tried. " * 2_000, diff: "diff --git a/x b/x\n" + "+line\n" * 5_000)
     prompt = ActionAgent::EvaluationFix.new(@run, @item).prompt(previous: previous)
     assert_operator prompt.length, :<=, ActionAgent::CodeSession::MAX_PROMPT_CHARACTERS
-    assert_includes prompt, "Change the agent, not the scenarios"
+    assert_includes prompt, "Keep the original scenarios and expectations intact"
     assert_includes prompt, "## Previous attempt"
   end
 

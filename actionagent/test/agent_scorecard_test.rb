@@ -43,7 +43,7 @@ class ActionAgentAgentScorecardTest < ActiveSupport::TestCase
     current.evaluation_runs.create!(status: :pending)
 
     unrecorded = evaluation(agent, "Published")
-    complete_run(unrecorded, passed: 3, total: 4, external_tenant: "", external_run_id: "r1", external_report_digest: "d")
+    latest = complete_run(unrecorded, passed: 3, total: 4, external_tenant: "", external_run_id: "r1", external_report_digest: "d")
 
     archived = evaluation(agent, "Retired")
     complete_run(archived, passed: 4, total: 4)
@@ -53,8 +53,31 @@ class ActionAgentAgentScorecardTest < ActiveSupport::TestCase
     assert_equal 8, stats[:eval_samples_passed]
     assert_equal 10, stats[:eval_samples_evaluated]
     assert_in_delta 0.8, stats[:eval_score], 1e-9, "the pooled pass rate, not a mean criterion score"
+    assert_equal latest.completed_at.iso8601, stats[:eval_last_run_at]
     assert_equal 2, stats[:eval_runs]
     assert_equal 2, stats[:eval_not_counted]
+  end
+
+  test "runtime error and latency denominators count the finished and the measured runs respectively" do
+    agent = ActionAgent::Agent.create!(name: "Library hours", provider: "mock", model: "mock")
+    agent.agent_runs.create!(status: :complete, duration_ms: 80)
+    agent.agent_runs.create!(status: :failed)
+    agent.agent_runs.create!(status: :running)
+    agent.agent_runs.create!(status: :cancelled)
+    agent.agent_runs.create!(status: :failed, created_at: 31.days.ago, duration_ms: 5000)
+    ActionAgent::TelemetryTrace.create!(agent_id: agent.id, trace_id: "library-error", timestamp: Time.current,
+      status: "ERROR", total_duration_ms: 120)
+
+    stats = ActionAgent::AgentScorecard.for_agents([ agent ]).fetch(agent.id)
+    assert_equal 5, stats[:runs]
+    assert_equal 3, stats[:settled_runs]
+    assert_equal 2, stats[:run_errors]
+    assert_equal 100, stats[:avg_duration_ms]
+    local_only = ActionAgent::AgentScorecard.for_agents([ agent ], traces: ActionAgent::TelemetryTrace.none).fetch(agent.id)
+    assert_equal 4, local_only[:runs]
+    assert_equal 1, local_only[:run_errors]
+    assert_equal 80, local_only[:avg_duration_ms]
+    assert_nil stats[:eval_last_run_at]
   end
 
   test "an agent with nothing to count has no evaluation score" do

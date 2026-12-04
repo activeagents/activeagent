@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
 import AgentAvatar from '../AgentAvatar';
-import AgentStatCard, { rateTone } from './AgentStatCard';
+import AgentStatCard from './AgentStatCard';
 import AgentsEmptyState from './AgentsEmptyState';
 import { Badge, statusTone } from './primitives';
-import { fmtPasses, fmtPercent } from '../../utils/evalFormat.mjs';
+import { fmtPercent } from '../../utils/evalFormat.mjs';
 import { currentTelemetryEndpoint } from '../../utils/telemetrySetup.mjs';
 
 // Mirrors Api::AgentsController::LIST_SORTS. Ordering is applied server-side
@@ -194,39 +194,44 @@ export default function AgentList({
               ? `Counted from ${sources.map((s) => (s === 'platform' ? 'dashboard runs' : 'reported telemetry')).join(' + ')}`
               : undefined;
 
+            const samples = stats.eval_samples_evaluated || 0;
+            const latestEval = stats.eval_last_run_at && new Date(stats.eval_last_run_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+            const errors = stats.run_errors ?? 0;
+            const settled = stats.settled_runs || 0;
+            const errorRate = settled > 0 ? errors / settled : null;
+
             return (
               <AgentStatCard
                 key={agent.id}
                 name={agent.name}
-                subtitle={agent.description || 'No description'}
+                subtitle={agent.description}
                 badge={<Badge tone={statusTone(agent.status)}>{agent.status}</Badge>}
                 onClick={() => onSelect(agent)}
+                summary={
+                  <div style={{ display: 'grid', gap: 2, paddingTop: 8, borderTop: '1px solid var(--color-border)' }}>
+                    <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>Latest evaluations</span>
+                    {samples > 0 ? (
+                      <>
+                        <div style={{ color: 'var(--color-text-primary)' }}>
+                          <strong style={{ fontSize: 20 }}>{fmtPercent(stats.eval_score)}</strong>
+                          {' '}<span style={{ fontSize: 13 }}>{stats.eval_samples_passed.toLocaleString()} of {samples.toLocaleString()} checks passed</span>
+                        </div>
+                        <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>
+                          {stats.eval_runs} {stats.eval_runs === 1 ? 'suite' : 'suites'}{latestEval && ` · Last evaluated ${latestEval}`}
+                        </span>
+                      </>
+                    ) : <span style={{ fontSize: 13 }}>{stats.eval_not_counted ? 'No current evaluation results' : 'No scored evaluations yet'}</span>}
+                  </div>
+                }
+                statsHeading={`Runtime · last ${stats.window_days || 30} days`}
                 stats={[
-                  { label: `Runs ${stats.window_days || 30}d`, value: stats.runs ?? 0, title: runsTitle },
-                  {
-                    label: 'Success',
-                    value: stats.success_rate != null ? `${Math.round(stats.success_rate)}%` : '—',
-                    tone: rateTone(stats.success_rate != null ? stats.success_rate / 100 : null),
-                  },
-                  { label: 'Avg time', value: formatDuration(stats.avg_duration_ms) },
-                  // The pass rate pooled over the headline runs of the agent's
-                  // current evaluations; the fraction rides in the title.
-                  {
-                    label: 'Eval',
-                    title: stats.eval_samples_evaluated
-                      ? `${fmtPasses(stats.eval_samples_passed, stats.eval_samples_evaluated)} passed over ${stats.eval_runs ?? 'the'} current evaluation${stats.eval_runs === 1 ? '' : 's'}${stats.eval_not_counted ? ` · ${stats.eval_not_counted} stale or archived not counted` : ''}`
-                      : stats.eval_not_counted ? `${stats.eval_not_counted} evaluation${stats.eval_not_counted === 1 ? '' : 's'} stale or archived, none counted` : 'No evaluation counted yet',
-                    value: fmtPercent(stats.eval_score),
-                    tone: rateTone(stats.eval_score),
-                  },
-                  { label: 'Tokens', value: formatTokens(stats.tokens) },
-                  {
-                    label: 'Cost',
-                    value: formatCost(stats.cost),
-                    title: 'Estimated from token counts at each model\'s published rates',
-                    tone: stats.cost == null ? 'muted' : undefined,
-                  },
+                  { label: 'Runs', value: stats.runs ?? 0, title: runsTitle },
+                  { label: 'Error rate', value: errorRate == null ? '—' : errorRate > 0 && errorRate < 0.001 ? '<0.1%' : errorRate.toLocaleString(undefined, { style: 'percent', maximumFractionDigits: 1 }),
+                    tone: settled ? (errors ? 'bad' : 'good') : 'muted',
+                    title: settled ? `${errors} of ${settled} finished runs failed` : 'No finished runs' },
+                  { label: 'Avg latency', value: formatDuration(stats.avg_duration_ms) },
                 ]}
+                statsFootnote={stats.runs > 0 && `${formatTokens(stats.tokens)} tokens · ${stats.cost == null ? 'Cost unavailable' : `${formatCost(stats.cost)} estimated`}`}
                 footer={
                   <>
                     <span style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>

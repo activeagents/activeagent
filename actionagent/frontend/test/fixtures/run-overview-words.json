@@ -10,7 +10,7 @@
           "total": 8
         }
       ],
-      "text": "6 of 8 scenarios passed"
+      "text": "6 of 8 replays passed (75%)"
     },
     {
       "status": "complete",
@@ -21,7 +21,7 @@
           "total": 8
         }
       ],
-      "text": "All 8 scenarios passed"
+      "text": "8 of 8 replays passed (100%)"
     },
     {
       "status": "complete",
@@ -32,7 +32,7 @@
           "total": 1
         }
       ],
-      "text": "All 1 scenario passed"
+      "text": "1 of 1 replay passed (100%)"
     },
     {
       "status": "complete",
@@ -48,7 +48,7 @@
           "total": 8
         }
       ],
-      "text": "b passed 6 of 8 scenarios"
+      "text": "11 of 16 replays passed (69%)"
     },
     {
       "status": "complete",
@@ -64,7 +64,7 @@
           "total": 8
         }
       ],
-      "text": "Both models passed 6 of 8 scenarios"
+      "text": "12 of 16 replays passed (75%)"
     },
     {
       "status": "complete",
@@ -85,7 +85,7 @@
           "total": 8
         }
       ],
-      "text": "a and b passed 6 of 8 scenarios"
+      "text": "14 of 24 replays passed (58%)"
     },
     {
       "status": "complete",
@@ -106,7 +106,7 @@
           "total": 8
         }
       ],
-      "text": "All 3 models passed all 8 scenarios"
+      "text": "24 of 24 replays passed (100%)"
     },
     {
       "status": "complete",
@@ -122,7 +122,7 @@
           "total": null
         }
       ],
-      "text": "3 of 8 scenarios passed"
+      "text": "3 of 8 replays passed (38%)"
     },
     {
       "status": "complete",
@@ -131,7 +131,7 @@
         "passed": 2,
         "total": 4
       },
-      "text": "2 of 4 scenarios passed"
+      "text": "2 of 4 replays passed (50%)"
     },
     {
       "status": "complete",

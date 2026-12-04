@@ -51,14 +51,13 @@ module ActiveAgent
           #{html_overview_header(title)}
           #{html_overview}
           <details class="full">
-          <summary>Full details<span>costs and timing, the model comparison, every answer and each fix with its actions</span></summary>
+          <summary>Full details<span>costs and timing, model comparison, scenario costs and suggested actions</span></summary>
           <div class="full-body">
           #{html_header}
           #{html_stat_tiles}
           <section class="card">
           #{html_models_panel}
           #{html_matrix}
-          #{html_details}
           #{html_fixes}
           #{html_footer}
           </section>
@@ -680,37 +679,6 @@ module ActiveAgent
 
       # --- per-scenario details --------------------------------------------
 
-      def html_details
-        return "" if scenario_cohorts.empty?
-
-        <<~DETAILS
-          <section class="section">
-          <div class="section-head"><span class="micro">Details</span><span class="meta">answers and tool calls per scenario</span></div>
-          <div class="details">#{scenario_cohorts.map { |cohort| html_scenario_details(cohort) }.join}</div>
-          </section>
-        DETAILS
-      end
-
-      def html_scenario_details(cohort)
-        scenario = cohort.first.scenario
-        expects = scenario.expected_tools.any? ? %(<span class="exp">expects <b>#{h(scenario.expected_tools.join(' or '))}</b></span>) : ""
-        labels = @models.map(&:label)
-        # A model that replayed the scenario more than once numbers its cards.
-        repeated = cohort.map(&:label).tally.select { |_label, count| count > 1 }
-        cards = cohort.sort_by { |result| [ labels.index(result.label) || labels.size, result.trial ] }
-                      .map { |result| html_result_card(result, numbered: repeated.key?(result.label)) }
-        md_id = "md-#{anchor(scenario)}"
-
-        <<~BLOCK
-          <div id="#{h(anchor(scenario))}">
-          <details>
-          <summary><span class="chev">&gt;</span><span class="key">#{h(scenario.key)}</span><span class="prompt">#{h(scenario.prompt)}</span>#{expects}</summary>
-          <div class="drill">#{cards.join}<div class="drill-copy">#{copy_button(md_id, title: "Copy #{scenario.key} as Markdown")}#{markdown_store(md_id, scenario_markdown(scenario.key, answer_limit: ANSWER_LIMIT))}</div></div>
-          </details>
-          </div>
-        BLOCK
-      end
-
       # +numbered+ names the card's trial, for a model with several cards on
       # one scenario.
       def html_result_card(result, numbered: false)
@@ -730,10 +698,11 @@ module ActiveAgent
             %(<div class="no-answer">answer not retained for this run</div>)
           end
 
+        history = history_for(result)
         <<~CARD
           <div class="result">
           <div class="head"><span class="name">#{h(short)}</span>#{trial}#{status}<span class="meta">#{h(result_meta(result))}</span></div>
-          <div class="body"><div class="tools-line"><span class="micro sm">Tools</span>#{html_calls(result, empty: 'none called')}</div>#{fault}#{error}#{answer}</div>
+          <div class="body">#{%(<span class="meta">#{h(history)}</span>) if history}<div class="tools-line"><span class="micro sm">Tools</span>#{html_calls(result, empty: 'none called')}</div>#{fault}#{error}#{answer}</div>
           </div>
         CARD
       end
@@ -838,10 +807,7 @@ module ActiveAgent
         %(<div class="served"><span>served by</span><b>#{h(server['name'].presence || server['key'])}</b>#{badge}</div>)
       end
 
-      # With a route the action is a button; without one, the page can only
-      # say where in the dashboard the fix lives. The link targets the top
-      # window: served in the dashboard's report iframe it would otherwise
-      # open the whole dashboard inside the frame.
+      # A report built with a dashboard URL can link directly to the action.
       def html_fix_action(action)
         button = action["path"].present? ? %(<a class="btn" target="_top" href="#{h(action['path'])}">#{h(action['label'])}</a>) : ""
         %(<div class="action">#{button}<span class="hint">#{h(action['hint'])}</span></div>)
@@ -915,7 +881,16 @@ module ActiveAgent
       # page may use it, else a selected textarea and the copy command, which
       # still works on an http:// host and in the dashboard's frame.
       COPY_SCRIPT = <<~JS.gsub(/\n\s*/, "").freeze
+        function openScenario(hash) {
+          var target = document.getElementById(hash.slice(1));
+          var row = target && target.closest("details.ov-row");
+          if (row) row.open = true;
+        }
+        openScenario(location.hash);
+        window.addEventListener("hashchange", function () { openScenario(location.hash); });
         document.addEventListener("click", function (event) {
+          var link = event.target.closest && event.target.closest('a[href^="#"]');
+          if (link) openScenario(link.hash);
           var button = event.target.closest && event.target.closest("button.copy-md");
           if (!button) return;
           event.preventDefault();
@@ -1068,7 +1043,7 @@ module ActiveAgent
         .section-head .copy-md, .panel-head .copy-md { margin-left: auto; }
         .panel-head .right + .copy-md { margin-left: 0; }
         .drill-copy, .fix-copy { display: flex; justify-content: flex-end; }
-        .drill-copy { grid-column: 1 / -1; }
+        .drill-copy { margin-top: 12px; }
         @media print { .copy-md { display: none; } }
         .hint { font-family: var(--font-mono); font-size: 11px; color: var(--color-text-muted); white-space: nowrap; }
         .matrix { border: 1px solid var(--color-border-light); border-radius: 10px; overflow-x: auto; }
@@ -1099,17 +1074,10 @@ module ActiveAgent
         .call-hit { color: var(--color-success-text); font-weight: 600; }
         .call-err { color: var(--color-error); font-weight: 600; }
         .cost-line { font-family: var(--font-mono); font-size: 11px; color: var(--color-text-secondary); white-space: nowrap; }
-        .details { display: flex; flex-direction: column; gap: 8px; }
         details { border: 1px solid var(--color-border-light); border-radius: 10px; overflow: hidden; }
         summary { display: flex; align-items: center; gap: 10px; padding: 10px 12px; cursor: pointer; list-style: none; flex-wrap: wrap; }
         summary::-webkit-details-marker { display: none; }
         summary:hover { background: var(--color-hover); }
-        summary .chev { font-family: var(--font-mono); font-size: 12px; color: var(--color-text-muted); display: inline-block; transition: transform 0.15s ease; }
-        details[open] > summary .chev { transform: rotate(90deg); }
-        summary .key { margin: 0; }
-        summary .exp { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--color-text-muted); }
-        summary .exp b { font-weight: 600; color: var(--color-text-primary); }
-        .drill { border-top: 1px solid var(--color-border-light); background: var(--color-background); padding: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
         .result { background: var(--color-card); border: 1px solid var(--color-border-light); border-radius: 10px; overflow: hidden; min-width: 0; }
         .result .head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--color-border-light); flex-wrap: wrap; }
         .result .head .name { font-family: var(--font-mono); font-size: 12px; font-weight: 600; }

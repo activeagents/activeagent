@@ -402,7 +402,7 @@ module ActionAgent
           status: agent.status,
           tools: agent.tools,
           instructions: agent.instructions,
-          stats: AgentScorecard.for_agents([ agent ])[agent.id],
+          stats: AgentScorecard.for_agents([ agent ], traces: owned_traces)[agent.id],
           memory: agent.memory.summary_list.last(20)
         }
       end
