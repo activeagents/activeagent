@@ -444,16 +444,16 @@ module ActionAgent
       when "response_present"
         generation.content.present? ? 1.0 : 0.0
       when "min_length"
-        min = config.fetch("chars", 40).to_i
+        min = [ config.fetch("chars", 40).to_i, 1 ].max
         length = generation.content.to_s.length
         [ length.to_f / min, 1.0 ].min
       when "max_latency_ms"
-        budget = config.fetch("ms", 5_000).to_f
+        budget = [ config.fetch("ms", 5_000).to_f, 0.0 ].max
         duration_ms = generation.duration_seconds.to_f * 1000
         return 1.0 if duration_ms.zero? # duration not recorded
         duration_ms <= budget ? 1.0 : [ budget / duration_ms, 1.0 ].min
       when "token_budget"
-        budget = config.fetch("output_tokens", 1_000).to_f
+        budget = [ config.fetch("output_tokens", 1_000).to_f, 0.0 ].max
         tokens = generation.output_tokens.to_f
         tokens <= budget ? 1.0 : [ budget / tokens, 1.0 ].min
       when "contains"
@@ -466,12 +466,7 @@ module ActionAgent
     end
 
     def matches_pattern?(content, config)
-      pattern = config["pattern"].to_s
-      return false if pattern.blank?
-
-      content.to_s.match?(Regexp.new(pattern, Regexp::IGNORECASE))
-    rescue RegexpError
-      content.to_s.downcase.include?(pattern.downcase)
+      ActiveAgent::Evals::Scorer.matches_pattern?(content, config["pattern"])
     end
 
     # --- Judge-defined KPIs --------------------------------------------------
