@@ -174,6 +174,7 @@ module ActiveAgent
           body << ""
           history = history_for(result)
           body << history << "" if history
+          notes_for(result).each { |note| body << "> **#{note['heading']}** — #{note['body'].gsub(/\s*\n\s*/, ' ')}" << "" }
           body << "Fault: #{result.fault.tr('_', ' ')} — #{[ result.summary, result.recommendation ].compact.join(' ')}" << "" if result.fault
           body << "Error: #{result.replay.error}" << "" if result.replay.error
           answer = result.replay.answer.to_s

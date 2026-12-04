@@ -38,9 +38,10 @@ before(async () => {
         import ScenarioSuitePanel from './components/dashboard/ScenarioSuitePanel.jsx';
         import EvaluationRunDetail from './components/dashboard/evaluations/EvaluationRunDetail.jsx';
         import RunTimeline from './components/dashboard/evaluations/RunTimeline.jsx';
+        import AgentList from './components/dashboard/AgentList.jsx';
         import { runBars } from './components/dashboard/EvaluationRunPanels.jsx';
 
-        const views = { ScenarioSuitePanel, EvaluationRunDetail, RunTimeline };
+        const views = { ScenarioSuitePanel, EvaluationRunDetail, RunTimeline, AgentList };
         export const render = (name, props) =>
           renderToStaticMarkup(React.createElement(ThemeProvider, null, React.createElement(views[name], props)));
         export { runBars };
@@ -132,6 +133,57 @@ test('timeline shows run dates and releases and computes change only among match
   assert.match(decrease, /Regressed 20 percentage points/);
   const none = render('RunTimeline', { ...props, run: { ...current, comparison: { summary: { total: 20, matched: 0 } } } });
   assert.match(none, /No comparable earlier results/);
+});
+
+test('timeline shows the run a change was measured against, and no single run when baselines differ', () => {
+  const run = (id, passed, total, summary) => ({ id, status: 'complete', created_at: at, samples_passed: passed, samples_evaluated: total, comparison: summary && { summary } });
+  const full = run(2, 12, 14);
+  const partial = run(3, 2, 2);
+  const failedRun = { ...run(4, 0, 0), status: 'failed' };
+  const summary = { total: 14, matched: 13, current_passed: 12, previous_passed: 13, improved: 0, regressed: 1 };
+  const rows = (current, number) => [{ run: current, number }, { run: failedRun, number: 4 }, { run: partial, number: 3 }, { run: full, number: 2 }];
+
+  // A full run after a two-scenario rerun: twelve replays are measured
+  // against run #2, so run #3's 2/2 is not shown as what it regressed from.
+  const mixed = run(5, 13, 14, { ...summary, baselines: [{ run_id: 3, number: 3, replays: 2 }, { run_id: 2, number: 2, replays: 11 }] });
+  const html = render('RunTimeline', { run: mixed, number: 5, latest: true, rows: rows(mixed, 5) });
+  assert.doesNotMatch(html, /Open previous run/);
+  assert.doesNotMatch(html, /2\/2 passed/);
+  assert.match(html, /100% → 92% passed among matched replays/);
+  assert.match(html, /13 of 14 replays matched[^<]*each scenario’s last completed run: #3 \(2 replays\), #2 \(11 replays\)/);
+
+  // One baseline that is not the run before: the failed run #4 is skipped.
+  const single = run(5, 13, 14, { ...summary, baselines: [{ run_id: 2, number: 2, replays: 13 }] });
+  const one = render('RunTimeline', { run: single, number: 5, latest: true, rows: rows(single, 5) });
+  assert.match(one, /Compared with/);
+  assert.match(one, /Open previous run #2/);
+  assert.match(one, /12\/14 passed/);
+  assert.match(one, /matched[^<]*in run #2\./);
+});
+
+test('a finding says how many of its scenarios are newly failing', () => {
+  const run = {
+    id: 7, status: 'complete', created_at: at, samples_evaluated: 2, samples_passed: 0, selection: { models: [spec] }, scores: {},
+    results: [
+      result('a', 'failed', { fault: 'expected_tool_not_called', score: 0.4 }),
+      result('b', 'failed', { fault: 'expected_tool_not_called', score: 0.4 }),
+    ],
+    fix_items: [{ kind: 'fault', fault: 'expected_tool_not_called', count: 2, scenario_keys: ['a', 'b'], models: ['gpt-5-mini'], recommendation: 'Call lookup_order.' }],
+    comparison: { summary: { total: 2, matched: 2, current_passed: 0, previous_passed: 1, improved: 0, regressed: 1 },
+      results: { ['a'.charCodeAt(0)]: { kind: 'regressed' }, ['b'.charCodeAt(0)]: { kind: 'unchanged', current_status: 'failed' } } },
+  };
+  assert.match(render('ScenarioSuitePanel', suite(run)), /2 scenarios · 1 newly failing →/);
+});
+
+test('an agent card says when its only evaluation results are stale, and how many suites it left out', () => {
+  const agent = (stats) => ({ id: 1, name: 'Support', status: 'active', provider: 'openai', model: 'gpt-5-mini', updated_at: at, stats });
+  const props = (stats) => ({ agents: [agent(stats)], meta: {}, onSelect() {}, onNew() {}, onBrowseTemplates() {}, onDuplicate() {}, onDelete() {} });
+  const stale = render('AgentList', props({ eval_not_counted: 2, eval_not_counted_last_run_at: at }));
+  assert.match(stale, /No results for the current version/);
+  assert.match(stale, /2 suites not counted \(stale or archived\) · Last evaluated [A-Z][a-z]{2} \d+, 2026/);
+  const mixed = render('AgentList', props({ eval_score: 0.5, eval_samples_passed: 1, eval_samples_evaluated: 2, eval_runs: 1, eval_last_run_at: at, eval_not_counted: 1 }));
+  assert.match(mixed, /1 suite · Last evaluated [^<]* · 1 suite not counted \(stale or archived\)/);
+  assert.match(render('AgentList', props({})), /No scored evaluations yet/);
 });
 
 test('a sampling run reads its scorecards, then the criteria, then what to fix', () => {

@@ -77,6 +77,9 @@ module LibraryAvailabilityDemo
         end
         add_run(suite, scenarios, 1, %w[missing_button two_editions copy_count change_policy school_visit short_status])
         add_run(suite, scenarios, 2, %w[two_editions short_title])
+        # The second release is the one deployed, so its run is the agent's
+        # current standing rather than a stale result of an earlier version.
+        suite.agent.update_columns(release_digest: "catalog-demo-2")
       end
     end
   end

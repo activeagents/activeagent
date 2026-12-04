@@ -76,6 +76,35 @@ class EvaluationAnnotationsApiTest < ActionDispatch::IntegrationTest
     assert_equal "scenario", response.parsed_body["source"]
   end
 
+  test "a note is exported with its replay, is kept once per request key, and can be deleted" do
+    note = { purpose: "training", body: "Name the weekday\nin the answer.", message_key: "answer", request_key: "fixture-2" }
+    post "#{result_path}/annotations", params: { annotation: note }, as: :json
+    assert_response :created
+    id = response.parsed_body.dig("annotation", "id")
+
+    markdown = @run.reload.to_report.to_markdown
+    assert_includes markdown, "> **Training note · Turn 3 · assistant** — Name the weekday in the answer."
+    assert_includes @run.to_report.to_html, "<strong>Training note · Turn 3 · assistant</strong>"
+
+    # A repeat of the request is answered by the unique index, with the
+    # first one's note, whatever else it carries.
+    assert_no_difference -> { @result.annotations.count } do
+      post "#{result_path}/annotations", params: { annotation: note.merge(body: "A second submit.") }, as: :json
+      assert_response :created
+      assert_equal [ id, note[:body] ], response.parsed_body.fetch("annotation").values_at("id", "body")
+    end
+
+    ActionAgent.stub(:agents_for, ActionAgent::Agent.none) do
+      delete "#{result_path}/annotations/#{id}"
+      assert_response :not_found
+    end
+    assert_difference -> { @result.annotations.count }, -1 do
+      delete "#{result_path}/annotations/#{id}"
+      assert_response :no_content
+    end
+    refute_includes @run.reload.to_report.to_markdown, "Training note"
+  end
+
   test "a missing turn or invalid use is rejected and inaccessible results stay private" do
     note = { purpose: "training", body: "Cite the schedule.", request_key: "fixture" }
     [ { message_key: "missing" }, { body: " " }, { purpose: "other" } ].each do |change|

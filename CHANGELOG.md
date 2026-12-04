@@ -13,7 +13,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   newly failing replays, timing, and actionable findings. Scenario pages link
   each replay to its previous comparable result and support training and
   judging annotations on a transcript turn or the whole replay. Install
-  ActionAgent migration 037 to store annotations.
+  ActionAgent migration 037 to store annotations. Annotations appear with
+  their replay in the HTML and Markdown exports and can be deleted.
+- A run compared against more than one earlier run, as a full run after a
+  targeted rerun is, names each of those runs instead of showing the run
+  before it as the baseline. A changed list of criteria, or a replay stored
+  without its scenario definition, measures no change. Finding cards count
+  their newly failing scenarios.
+- A suggested fix publishes one pull request per finding: a second attempt
+  at the same finding, in the same or another checkout, is answered with the
+  existing pull request.
+- Agent cards whose evaluation results are stale or archived say how many
+  suites were left out and when they last ran.
 - Suggested fixes share one checkout sandbox for user testing, agent handoff
   and reevaluation. Agent cards report evaluation coverage alongside 30-day
   runtime errors and latency. HTML and Markdown exports use the same report

@@ -358,7 +358,15 @@ module ActionAgent
           history = EvaluationScenarioHistory.new(self, rows).to_h
           per_replay = {}.compare_by_identity
           rows.each_with_index { |row, i| per_replay[results[i]] = history[:results].fetch(row.id) }
-          { summary: history[:summary], results: per_replay }
+          # A reviewer's annotations travel with the replay they were
+          # written on, so a stakeholder reading the export sees them too.
+          noted = EvaluationAnnotation.where(evaluation_scenario_result_id: rows.map(&:id)).order(:id)
+            .group_by(&:evaluation_scenario_result_id)
+          notes = {}.compare_by_identity
+          rows.each_with_index do |row, i|
+            notes[results[i]] = noted.fetch(row.id, []).map { |note| { purpose: note.purpose, label: note.message_label, body: note.body } }
+          end
+          { summary: history[:summary], results: per_replay, notes: notes }
         end
       end
       self.class.report_class.new(**kwargs)

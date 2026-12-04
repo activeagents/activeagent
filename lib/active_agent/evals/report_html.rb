@@ -689,10 +689,13 @@ module ActiveAgent
           end
 
         history = history_for(result)
+        notes = notes_for(result).map do |note|
+          %(<div class="meta"><strong>#{h(note['heading'])}</strong> — #{h(note['body'])}</div>)
+        end.join
         <<~CARD
           <div class="result">
           <div class="head"><span class="name">#{h(short)}</span>#{trial}#{status}<span class="meta">#{h(result_meta(result))}</span></div>
-          <div class="body">#{%(<span class="meta">#{h(history)}</span>) if history}<div class="tools-line"><span class="micro sm">Tools</span>#{html_calls(result, empty: 'none called')}</div>#{fault}#{error}#{answer}</div>
+          <div class="body">#{%(<span class="meta">#{h(history)}</span>) if history}<div class="tools-line"><span class="micro sm">Tools</span>#{html_calls(result, empty: 'none called')}</div>#{fault}#{error}#{answer}#{notes}</div>
           </div>
         CARD
       end

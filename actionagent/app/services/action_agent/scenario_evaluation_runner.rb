@@ -966,6 +966,9 @@ module ActionAgent
       comparison = report.comparison if report.respond_to?(:comparison)
       scores["_comparison"] = comparison if comparison
       scores["_selection"] = run.selection
+      # What this run scored with, so a later run under different criteria
+      # is not read as the agent getting better or worse (EvaluationScenarioHistory).
+      scores["_criteria"] = sample_criteria.as_json
       record_gates(scores, report, run.pass_thresholds)
       scores["_metadata"] = report.metadata
       scores["_judge_label"] = report.judge_label || report.judge&.label

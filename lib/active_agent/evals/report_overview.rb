@@ -116,8 +116,18 @@ module ActiveAgent
         previous = (100.0 * summary[:previous_passed] / summary[:matched]).round
         current = (100.0 * summary[:current_passed] / summary[:matched]).round
         coverage = "#{summary[:matched]} of #{Overview.plural(summary[:total], 'replay')}"
-        "#{previous}% → #{current}% passed on #{coverage} matched to their scenario’s previous run. " \
+        "#{previous}% → #{current}% passed on #{coverage} matched to #{history_baselines(summary)}. " \
           "#{summary[:improved]} improved and #{summary[:regressed]} regressed."
+      end
+
+      # "run #2", or "their scenario’s last completed run (runs #3 and #2)"
+      # when a targeted rerun left scenarios with different baselines.
+      def history_baselines(summary)
+        numbers = Array(summary[:baselines]).filter_map { |baseline| baseline[:number] }
+        return "their scenario’s previous run" if numbers.empty?
+        return "run ##{numbers.first}" if numbers.one?
+
+        "their scenario’s last completed run (runs #{Overview.join_words(numbers.map { |number| "##{number}" }, 'and')})"
       end
 
       def history_for(result)
@@ -130,6 +140,7 @@ module ActiveAgent
         when "no_matching_replay" then "No matching model and trial in #{baseline}."
         when "ambiguous_replay" then "Multiple results match this replay in the two runs."
         when "checks_changed" then "The scenario or scoring rules changed since #{baseline}."
+        when "checks_unrecorded" then "The scenario definition was not recorded for this replay or for #{baseline}, so no change is measured."
         when "unscored" then "One or both runs have no pass or fail verdict."
         when "improved", "regressed", "unchanged"
           previous = history[:previous_status]
@@ -139,6 +150,16 @@ module ActiveAgent
             " · score #{Format.score(history[:previous_score])} → #{Format.score(result.score)}"
           end
           "#{label} since #{baseline}#{score}."
+        end
+      end
+
+      # A reviewer's notes on one replay, each `{ purpose:, label:, body: }`:
+      # what the note is for (judging or training), the turn it is attached
+      # to, and its text. The dashboard supplies them with the history.
+      def notes_for(result)
+        Array(scenario_history&.dig(:notes, result)).map do |note|
+          kind = note[:purpose].to_s == "training" ? "Training note" : "Judging note"
+          { "heading" => "#{kind} · #{note[:label].presence || 'Entire replay'}", "body" => note[:body].to_s }
         end
       end
 

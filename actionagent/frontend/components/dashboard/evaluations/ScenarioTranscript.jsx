@@ -52,7 +52,7 @@ function AnnotationForm({ url, messages, onSave, onCancel }) {
   return (
     <form onSubmit={submit} style={{ display: 'grid', gap: 8 }}>
       <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-        <label>Use for{' '}
+        <label>Note about{' '}
           <select style={control} value={purpose} onChange={e => setPurpose(e.target.value)} disabled={saving}>
             <option value="judging">Judging</option><option value="training">Training</option>
           </select>
@@ -70,6 +70,7 @@ function AnnotationForm({ url, messages, onSave, onCancel }) {
         <textarea style={{ ...control, width: '100%', boxSizing: 'border-box', display: 'block', resize: 'vertical' }}
           rows={3} maxLength={5000} required value={body} onChange={e => setBody(e.target.value)} disabled={saving} />
       </label>
+      <span style={muted}>Notes stay with this replay and appear in the run’s downloaded report. They are for reviewers: the judge does not read them, and no training set is built from them.</span>
       {error && <span role="alert">{error}</span>}
       <div style={{ display: 'flex', gap: 6 }}>
         <Button size="sm" type="submit" disabled={saving || !body.trim()}>{saving ? 'Saving…' : 'Save annotation'}</Button>
@@ -85,6 +86,20 @@ function TranscriptContent({ url }) {
   const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState('');
   const [editing, setEditing] = useState(false);
+  const [removing, setRemoving] = useState(null);
+  async function remove(note) {
+    if (removing) return;
+    setRemoving(note.id);
+    try {
+      const response = await fetch(`${url}/annotations/${note.id}`, { method: 'DELETE' });
+      if (!response.ok && response.status !== 404) throw new Error('Could not delete the annotation.');
+      setData(current => ({ ...current, annotations: current.annotations.filter(item => item.id !== note.id) }));
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setRemoving(null);
+    }
+  }
 
   useEffect(() => {
     const controller = new AbortController();
@@ -103,7 +118,7 @@ function TranscriptContent({ url }) {
     return () => controller.abort();
   }, [url, attempt]);
 
-  if (error) return <p role="alert">{error} <Button size="sm" onClick={() => setAttempt(n => n + 1)}>Retry</Button></p>;
+  if (error) return <p role="alert">{error} <Button size="sm" onClick={() => { setError(''); setAttempt(n => n + 1); }}>Retry</Button></p>;
   if (!data) return <p role="status">Loading transcript…</p>;
   return (
     <div style={{ display: 'grid', gap: 10, marginTop: 10 }}>
@@ -113,7 +128,13 @@ function TranscriptContent({ url }) {
         : <div style={muted}>No messages were captured for this replay.</div>}
       {data.annotations.map(note => (
         <div key={note.id} style={{ borderLeft: '2px solid var(--color-border-strong)', paddingLeft: 10 }}>
-          <div style={muted}>{note.purpose === 'training' ? 'Training' : 'Judging'} · {note.message_label || 'Entire replay'}</div>
+          <div style={{ ...muted, display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap' }}>
+            <span>{note.purpose === 'training' ? 'Training note' : 'Judging note'} · {note.message_label || 'Entire replay'}</span>
+            <button type="button" onClick={() => remove(note)} disabled={removing === note.id} aria-label={`Delete this ${note.purpose} note`}
+              style={{ background: 'none', border: 0, padding: 0, color: 'var(--color-info)', fontSize: 12, cursor: 'pointer' }}>
+              {removing === note.id ? 'Deleting…' : 'Delete'}
+            </button>
+          </div>
           <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{note.body}</div>
         </div>
       ))}

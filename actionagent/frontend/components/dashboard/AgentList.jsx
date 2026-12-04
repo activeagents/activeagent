@@ -196,6 +196,12 @@ export default function AgentList({
 
             const samples = stats.eval_samples_evaluated || 0;
             const latestEval = stats.eval_last_run_at && new Date(stats.eval_last_run_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+            const day = (value) => value && new Date(value).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+            const notCounted = stats.eval_not_counted || 0;
+            // Suites last run against an earlier version, or archived, are
+            // left out of the pass rate. Say so, with how many and when.
+            const notCountedText = notCounted > 0 && `${notCounted} ${notCounted === 1 ? 'suite' : 'suites'} not counted (stale or archived)`;
+            const staleEval = day(stats.eval_not_counted_last_run_at);
             const errors = stats.run_errors ?? 0;
             const settled = stats.settled_runs || 0;
             const errorRate = settled > 0 ? errors / settled : null;
@@ -217,10 +223,17 @@ export default function AgentList({
                           {' '}<span style={{ fontSize: 13 }}>{stats.eval_samples_passed.toLocaleString()} of {samples.toLocaleString()} checks passed</span>
                         </div>
                         <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>
-                          {stats.eval_runs} {stats.eval_runs === 1 ? 'suite' : 'suites'}{latestEval && ` · Last evaluated ${latestEval}`}
+                          {stats.eval_runs} {stats.eval_runs === 1 ? 'suite' : 'suites'}{latestEval && ` · Last evaluated ${latestEval}`}{notCountedText && ` · ${notCountedText}`}
                         </span>
                       </>
-                    ) : <span style={{ fontSize: 13 }}>{stats.eval_not_counted ? 'No current evaluation results' : 'No scored evaluations yet'}</span>}
+                    ) : (notCounted ? (
+                      <>
+                        <span style={{ fontSize: 13 }}>No results for the current version</span>
+                        <span style={{ color: 'var(--color-text-secondary)', fontSize: 12 }}>
+                          {notCountedText}{staleEval && ` · Last evaluated ${staleEval}`}
+                        </span>
+                      </>
+                    ) : <span style={{ fontSize: 13 }}>No scored evaluations yet</span>)}
                   </div>
                 }
                 statsHeading={`Runtime · last ${stats.window_days || 30} days`}

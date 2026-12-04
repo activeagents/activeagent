@@ -26,7 +26,13 @@ module ActionAgent
           improved: matched.count { |row| row[:kind] == "improved" },
           regressed: matched.count { |row| row[:kind] == "regressed" },
           previous_passed: matched.count { |row| row[:previous_status] == "passed" },
-          current_passed: matched.count { |row| row[:current_status] == "passed" }
+          current_passed: matched.count { |row| row[:current_status] == "passed" },
+          # Which runs the matched replays were measured against. A targeted
+          # rerun leaves the scenarios it skipped with an older baseline, so
+          # the run before this one is not always the run it is compared with.
+          baselines: matched.group_by { |row| row[:baseline_run_id] }
+            .map { |id, rows| { run_id: id, number: rows.first[:baseline_number], replays: rows.size } }
+            .sort_by { |baseline| -baseline[:number] }
         }
       }
     end
@@ -65,7 +71,10 @@ module ActionAgent
 
       prior = matches.first
       info[:baseline_result_id] = prior.id
-      return info.merge(kind: "checks_changed") if checks(prior, prior_run) != checks(result, @run)
+      # A replay stored without its scenario definition cannot be shown to
+      # have been asked and scored the same way, so it measures no change.
+      return info.merge(kind: "checks_unrecorded") unless [ prior, result ].all? { |row| snapshot(row) }
+      return info.merge(kind: "checks_changed") if checks(prior, prior_run) != checks(result, @run) || criteria_changed?(prior_run)
       return info.merge(kind: "unscored") unless [ prior, result ].all? { |row| row.passed? || row.failed? }
 
       kind = if prior.status == result.status
@@ -79,10 +88,22 @@ module ActionAgent
       info.merge(kind: kind, current_status: result.status, previous_status: prior.status, previous_score: prior.score, score_change: change)
     end
 
+    def snapshot(result)
+      recorded = result.diagnosis.to_h["_scenario_snapshot"]
+      recorded if recorded.is_a?(Hash)
+    end
+
+    # Runs record the criteria they scored with (scores["_criteria"]). A run
+    # from before that, or an imported one, recorded none: nothing is known
+    # to have changed, so only two recorded lists are compared.
+    def criteria_changed?(prior_run)
+      before, after = [ prior_run, @run ].map { |run| run.scores["_criteria"] if run.scores.is_a?(Hash) }
+      !before.nil? && !after.nil? && before != after
+    end
+
     def checks(result, run)
       scores = run.scores.is_a?(Hash) ? run.scores : {}
-      snapshot = result.diagnosis.to_h["_scenario_snapshot"]
-      fields = snapshot.values_at("prompt", "expectations", "notes") if snapshot.is_a?(Hash)
+      fields = snapshot(result)&.values_at("prompt", "expectations", "notes")
       judge = scores["_judge"].is_a?(Hash) ? scores["_judge"] : {}
       models = judge["answered"].keys.sort if judge["answered"].is_a?(Hash)
       threshold = scores["_pass_thresholds"]["threshold"] if scores["_pass_thresholds"].is_a?(Hash)

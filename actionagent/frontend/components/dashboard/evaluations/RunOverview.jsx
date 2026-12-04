@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Button, Chip, MONO, TONE, toneFor } from '../primitives';
 import { dashboardPath } from '../../../utils/dashboardPath';
 import { markdownPartUrl, reportExports } from '../../../utils/reportExport.mjs';
@@ -72,8 +72,21 @@ export default function RunOverview({
   fixItems = [], judgedBy = 'rules', spend = null, sandboxLabel = null, reportPath = null, markdownUrl = null,
   rerun = { keys: [], dropped: [] }, evaluationId = null, labelFor = (result) => result?.model,
   onOpenRun, onRerunFailed, onRunAgain, group = null, onGroupChange, linkedResultId = null,
-  onSelectResult, onBackToRun, onRerunKeys, onToggleEnabled, runnableFor,
+  onSelectResult, onBackToRun, onRerunKeys, onToggleEnabled, runnableFor, linked = false,
 }) {
+  // A link to one run, opened on a phone, lands on that run's report: the
+  // page's totals, the list of suites and the run controls sit above it and
+  // would otherwise fill the first two screens.
+  const headline = useRef(null);
+  useEffect(() => {
+    if (!linked || loading || typeof window === 'undefined' || !window.matchMedia?.('(max-width: 640px)').matches) return undefined;
+    // Once the results are in, and again after the totals above have
+    // settled: they load on their own and would push the report down.
+    const land = () => headline.current?.scrollIntoView({ block: 'start' });
+    land();
+    const settled = setTimeout(land, 600);
+    return () => clearTimeout(settled);
+  }, [linked, loading]);
   const [openKey, setOpenKey] = useState(null);
   const scenarioFilters = useRef(null);
   const [filter, setFilter] = useState('all');
@@ -117,6 +130,11 @@ export default function RunOverview({
     scenarioFilters.current?.focus({ preventScroll: true });
   };
   const changed = (result) => run.comparison?.results?.[result.id]?.kind;
+  // How many of a finding's scenarios passed in their last completed run:
+  // a regression to act on, apart from a failure that was already there.
+  const newlyFailing = (finding) => new Set(results
+    .filter((r) => r && finding.scenarioKeys.includes(r.scenario_key) && (finding.item.kind === 'instruction' || r.fault === finding.item.fault) && changed(r) === 'regressed')
+    .map((r) => r.scenario_key)).size;
   const filters = {
     all: () => true,
     failed: (s) => replaysFor(s).some((r) => ['failed', 'errored'].includes(r.status)),
@@ -163,7 +181,7 @@ export default function RunOverview({
     <article className="aa-run-report" data-testid="run-overview" style={{ display: 'flex', flexDirection: 'column', gap: 32, maxWidth: 940, fontFamily: TEXT, padding: '8px 4px 4px' }}>
       {/* The run in one sentence, then a paragraph. */}
       <header style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        <h1 data-testid="overview-headline" style={{ margin: 0, fontSize: 28, lineHeight: '34px', fontWeight: 700, letterSpacing: '-0.02em', color: PRIMARY, textWrap: 'balance' }}>
+        <h1 ref={headline} data-testid="overview-headline" style={{ scrollMarginTop: 12, margin: 0, fontSize: 28, lineHeight: '34px', fontWeight: 700, letterSpacing: '-0.02em', color: PRIMARY, textWrap: 'balance' }}>
           {overviewHeadline({ run, bars, totals, settled: settledCount, expected: expectedResults })}
         </h1>
         <p data-testid="overview-lede" style={{ ...prose, fontSize: 15, lineHeight: '24px', maxWidth: 720 }}>{lede}</p>
@@ -235,7 +253,7 @@ export default function RunOverview({
                     title={`Show ${finding.scenarioKeys.join(', ')}`}
                     style={{ ...small, marginTop: 'auto', background: 'none', border: 0, padding: '4px 0 0', textAlign: 'left', cursor: 'pointer', color: 'var(--color-info)' }}
                   >
-                    {`${finding.scope} →`}
+                    {`${finding.scope}${newlyFailing(finding) ? ` · ${newlyFailing(finding)} newly failing` : ''} →`}
                   </button>
                   <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
                     <CopyFixPromptButton build={() => fixPromptMarkdown({ item: finding.item, evaluation, run, runNumber, results, scenarios, agentName, labelFor, dashboardUrl: dashboardUrl() })} />

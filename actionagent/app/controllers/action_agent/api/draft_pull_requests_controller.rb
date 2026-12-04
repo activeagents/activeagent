@@ -99,9 +99,12 @@ module ActionAgent
       # install it is found within the caller's current account, as
       # CodeSessionsController finds it.
       def set_sandbox
+        @sandbox = sandbox_scope.find_by!(session_id: params[:sandbox_id])
+      end
+
+      def sandbox_scope
         scope = owned(SandboxSession)
-        scope = scope.where(account_id: current_account.id) if current_account
-        @sandbox = scope.find_by!(session_id: params[:sandbox_id])
+        current_account ? scope.where(account_id: current_account.id) : scope
       end
 
       def set_fix
@@ -113,6 +116,27 @@ module ActionAgent
       def pull_requests
         scope = @sandbox.draft_pull_requests
         @fix ? scope.where(code_session_id: @fix_root.id) : scope
+      end
+
+      # Every pull request record of this finding: the same fix card of the
+      # same run, whichever attempt implemented it and in whichever of the
+      # caller's checkouts. A finding is published once. A second attempt
+      # started without naming the first, or in another checkout, is still
+      # the same finding, so it does not open a second pull request.
+      def finding_pull_requests
+        finding = @fix.fix_item.to_h.except("target")
+        attempts = CodeSession.where(evaluation_run_id: @fix.evaluation_run_id, sandbox_session_id: sandbox_scope.select(:id))
+          .select { |attempt| attempt.fix_item.to_h.except("target") == finding }
+        DraftPullRequest.where(code_session_id: attempts.map { |attempt| attempt.fix_root.id }.uniq)
+      end
+
+      # Attempts of one finding can publish from different checkouts, so a
+      # new pull request for a fix is decided under the run's lock as well
+      # as the sandbox's.
+      def with_publish_lock(record, &block)
+        return @sandbox.with_lock(&block) unless @fix && record.new_record?
+
+        @fix.evaluation_run.with_lock { @sandbox.with_lock(&block) }
       end
 
       def publisher
@@ -183,16 +207,19 @@ module ActionAgent
         return render json: { error: record.errors.full_messages.to_sentence }, status: :unprocessable_entity unless record.valid?
 
         busy = linked = nil
-        @sandbox.with_lock do
+        with_publish_lock(record) do
           @sandbox.draft_pull_requests.fail_stalled!
           busy = @sandbox.draft_pull_requests.where(status: %w[queued publishing]).first
           if @fix && record.new_record?
-            linked = pull_requests.recent.where.not(head_commit: nil).first
+            finding = finding_pull_requests
+            finding.fail_stalled!
+            linked = finding.recent.where.not(head_commit: nil).first
+            busy ||= finding.where(status: %w[queued publishing]).first
           end
           record.save! unless busy || linked
         end
         if linked
-          return render json: { error: "This fix already has a published branch", code: "already_published", pull_request: linked.summary }, status: :conflict
+          return render json: { error: "This fix already has a published branch: #{linked.branch}", code: "already_published", pull_request: linked.summary }, status: :conflict
         end
         if busy
           return render json: { error: "A publish from this sandbox is already #{busy.status}", pull_request: busy.summary },

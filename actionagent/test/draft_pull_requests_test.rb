@@ -145,6 +145,36 @@ class DraftPullRequestsTest < ActionDispatch::IntegrationTest
     post path, params: { code_session_id: other.id, update: true }, as: :json
     assert_response :unprocessable_entity
 
+    # Another attempt at the same finding, started without naming the first,
+    # is still that finding: it does not open a second pull request, from
+    # this checkout or from another one of the project.
+    elsewhere = app_sandbox!
+    moved = ActionAgent::CodeSession.create!(attrs.merge(sandbox_session: elsewhere))
+    [ [ sandbox, other ], [ elsewhere, moved ] ].each do |checkout, attempt|
+      stage!(checkout) unless checkout == sandbox
+      attempt_path = "#{BASE_PATH}/#{checkout.session_id}/pull_request"
+      post "#{attempt_path}/preview", params: { code_session_id: attempt.id }, as: :json
+      again = response.parsed_body.fetch("preview")
+      assert_no_difference -> { ActionAgent::DraftPullRequest.count } do
+        post attempt_path, params: { code_session_id: attempt.id, title: "Fix the lookup again", branch: again.fetch("suggested_branch"),
+          files: selection(again, "README.md") }, as: :json
+      end
+      assert_response :conflict, response.body
+      assert_equal [ "already_published", record.id ], [ response.parsed_body["code"], response.parsed_body.dig("pull_request", "id") ]
+    end
+    # A corrupt chain of retries ends instead of spinning the request.
+    looped = ActionAgent::CodeSession.create!(attrs.merge(fix_item: { "fault" => "looped" }))
+    looped.update_columns(previous_code_session_id: looped.id)
+    assert_equal looped, looped.fix_root
+    # A different finding of the same run publishes on its own.
+    unrelated = ActionAgent::CodeSession.create!(attrs.merge(fix_item: { "fault" => "missing_refund" }))
+    post "#{path}/preview", params: { code_session_id: unrelated.id }, as: :json
+    separate = response.parsed_body.fetch("preview")
+    stub_github!(branch: separate.fetch("suggested_branch"))
+    post path, params: { code_session_id: unrelated.id, title: "Fix refunds", branch: separate.fetch("suggested_branch"), files: selection(separate, "README.md") }, as: :json
+    assert_response :accepted, response.body
+    ActionAgent::DraftPullRequest.find(response.parsed_body.dig("pull_request", "id")).update!(status: "failed")
+
     retry_session = ActionAgent::CodeSession.create!(attrs.merge(previous_code_session: fix))
     record.update!(last_checked_at: nil)
     stub_mint(token: STATUS_TOKEN)

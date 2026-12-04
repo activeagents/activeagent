@@ -871,6 +871,7 @@ export default function ScenarioSuitePanel({
       {run && (
         <RunOverview
           key={run.id}
+          linked={run.id === initialRunId && !initialResultId}
           evaluation={evaluation}
           run={run}
           runNumber={runNumber}

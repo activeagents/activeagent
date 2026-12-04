@@ -178,7 +178,11 @@ module ActionAgent
     # a different runner implements the next attempt in the checkout.
     def fix_root
       attempt = self
-      attempt = attempt.previous_code_session while attempt.previous_code_session_id
+      seen = { id => true }
+      while attempt.previous_code_session_id && !seen[attempt.previous_code_session_id]
+        seen[attempt.previous_code_session_id] = true
+        attempt = attempt.previous_code_session || break
+      end
       attempt
     end
 

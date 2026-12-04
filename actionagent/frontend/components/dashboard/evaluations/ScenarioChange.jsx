@@ -6,6 +6,17 @@ import { TONE } from '../primitives';
 const trendTone = (delta) => delta > 0 ? TONE.success : delta < 0 ? TONE.error : TONE.muted;
 const points = (value) => Math.abs(value) < 0.1 && value !== 0 ? '<0.1' : String(Number(Math.abs(value).toFixed(1)));
 
+const percent = (passed, total) => `${Math.round(100 * passed / total)}%`;
+
+// The runs the matched replays are measured against. A targeted rerun
+// leaves the scenarios it skipped with an older baseline, so a full run
+// after it compares against more than one run, and says which.
+export function baselineText(baselines) {
+  if (!baselines?.length) return 'its previous run';
+  if (baselines.length === 1) return `run #${baselines[0].number}`;
+  return `each scenario’s last completed run: ${baselines.map(({ number, replays }) => `#${number} (${replays} ${replays === 1 ? 'replay' : 'replays'})`).join(', ')}`;
+}
+
 export function RunChangeSummary({ summary }) {
   if (!summary) return <span>Loading the run comparison…</span>;
   if (!summary.total) return <span>No scenario replays to compare.</span>;
@@ -18,8 +29,8 @@ export function RunChangeSummary({ summary }) {
       <strong style={{ justifySelf: 'start', color: tone.text, background: tone.soft, padding: '3px 8px', borderRadius: 5 }}>
         {delta === 0 ? 'Pass rate unchanged' : `${delta > 0 ? '↑ Improved' : '↓ Regressed'} ${points(delta)} percentage points`}
       </strong>
-      <span>{improved} newly passing · {regressed} newly failing</span>
-      <span>{matched} of {total} replays matched to the same scenario, model and trial in its previous run.</span>
+      <span>{percent(previous_passed, matched)} → {percent(current_passed, matched)} passed among matched replays · {improved} newly passing · {regressed} newly failing</span>
+      <span>{matched} of {total} replays matched to the same scenario, model and trial in {baselineText(summary.baselines)}.</span>
     </div>
   );
 }
@@ -29,6 +40,7 @@ const explanations = {
   no_matching_replay: 'Model or trial absent from the previous run',
   ambiguous_replay: 'Multiple replays share this trial number',
   checks_changed: 'Scenario or judging criteria changed',
+  checks_unrecorded: 'Scenario definition not recorded, so no change is measured',
   unscored: 'One or both replays had no pass/fail result',
   improved: 'Newly passing',
   regressed: 'Newly failing',

@@ -72,6 +72,7 @@ module ActionAgent
           eval_runs: eval_tile[:runs],
           eval_not_counted: eval_tile[:not_counted],
           eval_last_run_at: eval_tile[:latest_at]&.iso8601,
+          eval_not_counted_last_run_at: eval_tile[:not_counted_latest_at]&.iso8601,
           last_run_at: [ last_runs[id], trace_last[id] ].compact.max&.iso8601
         }
       end
@@ -178,7 +179,8 @@ module ActionAgent
     # — so the tile is the pass rate of the agent as it is now, not a mean
     # of criterion scores over whatever ran last.
     #
-    #   { agent_id => { score:, passed:, evaluated:, runs:, not_counted: } }
+    #   { agent_id => { score:, passed:, evaluated:, runs:, not_counted:,
+    #                   latest_at:, not_counted_latest_at: } }
     #
     # `score` is the pooled pass rate 0..1 (nil with nothing to count),
     # `runs` the headline runs pooled and `not_counted` the evaluations
@@ -201,6 +203,9 @@ module ActionAgent
 
           unless evaluation.standing_info.with_headline(run).counted?
             tile[:not_counted] += 1
+            # A result left out of the pass rate still happened: the card
+            # says when, instead of reading as an agent never evaluated.
+            tile[:not_counted_latest_at] = [ tile[:not_counted_latest_at], run.completed_at || run.created_at ].compact.max
             next
           end
 

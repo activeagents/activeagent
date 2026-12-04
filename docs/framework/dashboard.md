@@ -634,9 +634,10 @@ multi-tenant install replays unattributed unless a host adapter
 (`ActionAgent.scenario_evaluation_adapter_resolver`) runs the suite itself.
 
 The run report opens with the pass rate, how many replays passed, elapsed
-time and cost. **Run comparison** shows the previous and selected runs with
-their dates and agent versions. Pick an earlier run from **Run history** to
-read that report or use **Copy link** to share it.
+time and cost. **Run comparison** shows the selected run beside the run its
+change was measured against, with their dates and agent versions. Pick an
+earlier run from **Run history** to read that report or use **Copy link** to
+share it.
 
 A targeted rerun might cover only one scenario from a much larger suite.
 For each scenario the report looks back to the most recent completed run of
@@ -646,9 +647,15 @@ five more of twenty matched replays now pass, the report shows an
 improvement of 25 percentage points. Green and red indicators distinguish
 improvements and regressions, and the counts of newly passing and newly
 failing replays show changes in either direction even when the overall rate
-stays level. The report identifies how many replays it could match. A first
-run, a changed question or judging setup, or a replay without a pass/fail
-outcome has no comparable change.
+stays level. The report identifies how many replays it could match and the
+run they were matched in. After a targeted rerun, a full run compares some
+scenarios with the rerun and the rest with the run before it: the report
+then lists each of those runs with its number of replays instead of showing
+one of them as the previous run. A first run, a changed question, a changed
+judging setup or list of criteria, a replay stored without its scenario
+definition, or a replay without a pass/fail outcome has no comparable
+change. A finding's card counts how many of its scenarios are newly failing,
+apart from the ones that were already failing.
 
 **What we found** groups failures with the suggested fix and the scenarios
 and models it affects. Open a suggested fix in a checkout sandbox to try it
@@ -668,9 +675,11 @@ Expand **Transcript and annotations** on a replay to read its conversation
 or trace. When neither was captured, the panel labels the available evidence
 from the scenario prompt and recorded replay. Choose **Add annotation** to
 attach a note to one message or the whole replay, then choose **Training**
-or **Judging** to record how you intend to use it. The saved note stays with
-that replay. **Copy link** on a replay opens the same scenario and highlights
-that trial.
+or **Judging** to record what the note is about. The saved note stays with
+that replay and appears under it in the run's HTML and Markdown exports;
+**Delete** removes it. Notes are for the people reviewing a run: the judge
+does not read them and no training set is built from them. **Copy link** on
+a replay opens the same scenario and highlights that trial.
 
 While a run is in progress, the live matrix follows the scenario being
 replayed. Expand a row to see the results already recorded, or turn on the
@@ -741,7 +750,9 @@ without one. A newer run still pending or failed shows beside the
 headline run, never in its place. Archive an evaluation nobody maintains
 from its card: it keeps its history but leaves the index and the pooled
 figures until *Show archived*; a new run or a published report brings it
-back. The agent cards' **Eval** tile is the same pooled pass rate.
+back. The agent cards' **Eval** tile is the same pooled pass rate. A card
+whose suites were all left out says so, with how many and the date of the
+latest one, instead of reading as an agent that was never evaluated.
 
 A replay passes when it completes, meets its expectations and reaches the
 configured score threshold (0.7 by default). Anything else carries exactly
@@ -1685,7 +1696,10 @@ finding, **Track fix** shows the coding session, latest verification
 results and linked GitHub PR, including its merged or closed state.
 If the checkout ends before publication, choose **Start in another checkout**
 to select a sandbox for a fresh attempt. The earlier transcript and verification results
-remain available in the attempt selector.
+remain available in the attempt selector. A finding is published once:
+after one attempt has a published branch, publishing another attempt at the
+same finding, from this checkout or another, answers `already_published`
+with the existing pull request.
 
 API additions (under the engine mount):
 

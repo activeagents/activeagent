@@ -135,6 +135,7 @@ ActionAgent::Engine.routes.draw do
     scope "evaluations/:evaluation_id/runs/:run_id/results/:result_id" do
       get :transcript, to: "evaluation_annotations#index"
       post :annotations, to: "evaluation_annotations#create"
+      delete "annotations/:id", to: "evaluation_annotations#destroy"
     end
     get "evaluations/:evaluation_id/runs/:run_id/fixes", to: "evaluation_fixes#index"
 

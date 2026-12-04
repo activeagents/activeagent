@@ -46,7 +46,7 @@ class ActionAgentAgentScorecardTest < ActiveSupport::TestCase
     latest = complete_run(unrecorded, passed: 3, total: 4, external_tenant: "", external_run_id: "r1", external_report_digest: "d")
 
     archived = evaluation(agent, "Retired")
-    complete_run(archived, passed: 4, total: 4)
+    retired = complete_run(archived, passed: 4, total: 4)
     archived.archive!
 
     stats = ActionAgent::AgentScorecard.for_agents([ agent ])[agent.id]
@@ -56,6 +56,8 @@ class ActionAgentAgentScorecardTest < ActiveSupport::TestCase
     assert_equal latest.completed_at.iso8601, stats[:eval_last_run_at]
     assert_equal 2, stats[:eval_runs]
     assert_equal 2, stats[:eval_not_counted]
+    assert_operator Time.iso8601(stats[:eval_not_counted_last_run_at]), :>=, retired.completed_at.change(usec: 0),
+      "a result left out of the pass rate still reports when it was run"
   end
 
   test "runtime error and latency denominators count the finished and the measured runs respectively" do

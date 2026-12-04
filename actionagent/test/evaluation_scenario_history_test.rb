@@ -36,7 +36,8 @@ class EvaluationScenarioHistoryTest < ActionDispatch::IntegrationTest
     trials = payload.fetch("results").to_h { |row| [ row.fetch("id"), row.fetch("trial") ] }
     assert_equal [ 1, 2 ], trials.values_at(improved.id, steady.id)
     comparison = payload.fetch("comparison")
-    assert_equal({ "total" => 5, "matched" => 3, "improved" => 1, "regressed" => 1, "previous_passed" => 2, "current_passed" => 2 }, comparison.fetch("summary"))
+    assert_equal({ "total" => 5, "matched" => 3, "improved" => 1, "regressed" => 1, "previous_passed" => 2, "current_passed" => 2,
+      "baselines" => [ { "run_id" => next_run.id, "number" => 2, "replays" => 1 }, { "run_id" => oldest.id, "number" => 1, "replays" => 2 } ] }, comparison.fetch("summary"))
     rows = comparison.fetch("results")
     assert_equal [ "improved", 1, prior_a.id, 0.75 ], rows.fetch(improved.id.to_s).values_at("kind", "baseline_number", "baseline_result_id", "score_change")
     assert_equal [ "regressed", 2, prior_b.id, -0.5 ], rows.fetch(worse.id.to_s).values_at("kind", "baseline_number", "baseline_result_id", "score_change")
@@ -74,6 +75,44 @@ class EvaluationScenarioHistoryTest < ActionDispatch::IntegrationTest
     assert_equal "checks_changed", judged.call("judge", 0.9)
   end
 
+  test "a change of criteria or an unrecorded scenario definition measures no change" do
+    previous = create_run
+    previous.update!(scores: { "_criteria" => [ { "key" => "answer_present" } ] })
+    replay(previous, @a, :failed)
+    replay(previous, @b, :failed, prompt: false)
+    current = create_run
+    result = replay(current, @a, :passed)
+    unrecorded = replay(current, @b, :passed)
+    kind = ->(row) { ActionAgent::EvaluationScenarioHistory.new(current, [ row ]).to_h[:results][row.id][:kind] }
+
+    # A run that recorded no criteria is not known to have changed them.
+    assert_equal "improved", kind.call(result)
+    current.update!(scores: { "_criteria" => [ { "key" => "answer_present" } ] })
+    assert_equal "improved", kind.call(result)
+    current.update!(scores: { "_criteria" => [ { "key" => "answer_present" }, { "key" => "expected_tools" } ] })
+    assert_equal "checks_changed", kind.call(result)
+    assert_equal "checks_unrecorded", kind.call(unrecorded)
+  end
+
+  test "the summary names each run the matched replays were measured against" do
+    full = create_run
+    replay(full, @a, :passed)
+    replay(full, @b, :failed)
+    @date += 1.minute
+    partial = create_run
+    replay(partial, @b, :passed)
+    @date += 1.minute
+    current = create_run
+    replay(current, @a, :passed)
+    replay(current, @b, :failed)
+
+    summary = ActionAgent::EvaluationScenarioHistory.new(current, current.scenario_results).to_h[:summary]
+    assert_equal [ 2, 2, 1 ], summary.values_at(:matched, :previous_passed, :current_passed)
+    assert_equal [ { run_id: partial.id, number: 2, replays: 1 }, { run_id: full.id, number: 1, replays: 1 } ], summary[:baselines]
+    assert_includes current.to_report.to_markdown,
+      "100% → 50% passed on 2 of 2 replays matched to their scenario’s last completed run (runs #2 and #1)."
+  end
+
   private
 
   def create_run(status = :complete)
@@ -82,7 +121,9 @@ class EvaluationScenarioHistoryTest < ActionDispatch::IntegrationTest
 
   def replay(run, scenario, status, trial: 1, provider: "mock", model: "alpha", score: nil, prompt: nil)
     diagnosis = { "_trial" => trial }
-    diagnosis["_scenario_snapshot"] = { "prompt" => prompt } if prompt
+    # Every writer snapshots the scenario it asked; +prompt+ false leaves it
+    # out, as a replay stored before snapshots existed has none.
+    diagnosis["_scenario_snapshot"] = { "prompt" => prompt || scenario.prompt } unless prompt == false
     run.scenario_results.create!(scenario: scenario, provider: provider, model: model, status: status, diagnosis: diagnosis, score: score)
   end
 end
