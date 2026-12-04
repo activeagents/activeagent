@@ -37,7 +37,8 @@ module ActionAgent
 
       NAMES = %w[
         evaluations_list evaluations_get evaluations_create scenarios_merge explorations_submit evaluations_run
-        evaluation_runs_get evaluation_runs_compare traces_search traces_get traces_export traces_attention
+        evaluation_runs_get evaluation_runs_compare evaluations_calibration evaluations_calibrate
+        traces_search traces_get traces_export traces_attention
         input_requests_list input_requests_answer catalogs_list catalogs_import catalogs_preview catalogs_export catalog_set_run agents_versions
       ].freeze
 
@@ -257,6 +258,40 @@ module ActionAgent
           inputSchema: {
             type: "object",
             properties: { evaluation_id: { type: "integer", description: "The evaluation's id" } }.merge(SELECTION_PROPERTIES),
+            required: [ "evaluation_id" ]
+          }
+        },
+        {
+          name: "evaluations_calibration",
+          description: "The last check of an evaluation's judge against the people who rated its agent's traces: how " \
+                       "often the judge agreed with them, each criterion's own agreement, the traces where they " \
+                       "part (lenient: the judge passed what a person rated bad; strict: the reverse) and a proposed " \
+                       "rewording for each criterion that sided with the judge. Status none before the first check.",
+          inputSchema: {
+            type: "object",
+            properties: { evaluation_id: { type: "integer", description: "The evaluation's id" } },
+            required: [ "evaluation_id" ]
+          }
+        },
+        {
+          name: "evaluations_calibrate",
+          description: "Start a check of an evaluation's judge against rated traces. It runs in the background and " \
+                       "spends the owner's provider credits on judge calls, so poll evaluations_calibration until " \
+                       "its status is complete or failed. Only traces with a reviewer's or an end user's rating and " \
+                       "a captured prompt and answer are judged.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              evaluation_id: { type: "integer", description: "The evaluation's id" },
+              limit: {
+                type: "integer",
+                description: "At most this many rated traces (default #{JudgeCalibration::DEFAULT_LIMIT}, max #{JudgeCalibration::MAX_LIMIT})"
+              },
+              days: {
+                type: "integer",
+                description: "How far back to read (default #{JudgeCalibration::DEFAULT_WINDOW_DAYS}, max #{JudgeCalibration::MAX_WINDOW_DAYS})"
+              }
+            },
             required: [ "evaluation_id" ]
           }
         },
@@ -507,6 +542,8 @@ module ActionAgent
         when "evaluations_run" then evaluations_run_tool
         when "evaluation_runs_get" then evaluation_runs_get_tool
         when "evaluation_runs_compare" then evaluation_runs_compare_tool
+        when "evaluations_calibration" then evaluations_calibration_tool
+        when "evaluations_calibrate" then evaluations_calibrate_tool
         when "traces_search" then traces_search_tool
         when "traces_get" then traces_get_tool
         when "traces_export" then traces_export_tool
@@ -907,6 +944,24 @@ module ActionAgent
           truncated: traces.size > limit,
           window_minutes: window
         }
+      end
+
+      def evaluations_calibration_tool
+        evaluation = find_tool_evaluation!
+        report = JudgeCalibration.report(evaluation, owned_traces)
+        { evaluation: { id: evaluation.id, name: evaluation.name }, calibration: PayloadBounds.bound(report, max_string: MAX_STRING) }
+      end
+
+      def evaluations_calibrate_tool
+        evaluation = find_tool_evaluation!
+        JudgeCalibration.start!(
+          evaluation,
+          limit: integer_argument(:limit, default: JudgeCalibration::DEFAULT_LIMIT, min: 1, max: JudgeCalibration::MAX_LIMIT),
+          days: integer_argument(:days, default: JudgeCalibration::DEFAULT_WINDOW_DAYS, min: 1, max: JudgeCalibration::MAX_WINDOW_DAYS)
+        )
+        { evaluation: { id: evaluation.id, name: evaluation.name }, calibration: JudgeCalibration.report(evaluation.reload, owned_traces) }
+      rescue JudgeCalibration::Refused => e
+        raise ToolError, e.message
       end
 
       def traces_attention_tool

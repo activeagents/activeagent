@@ -3,8 +3,8 @@
 require "test_helper"
 require_relative "evals_test_support"
 
-# A judge serves three calls — scoring an answer, recommending a fix, and
-# writing the run's verdict — and a host routinely needs to tell them apart, to
+# A judge serves several calls — scoring an answer, recommending a fix,
+# writing the run's verdict, revising a criterion — and a host routinely needs to tell them apart, to
 # trace them separately or to grade with a cheaper model than it writes the
 # verdict with. Before `kind:` the only signal was the `instructions` string, so
 # hosts matched on the gem's own constants and a reworded constant mislabelled

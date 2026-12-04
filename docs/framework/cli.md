@@ -87,6 +87,7 @@ prints it, or writes it to `-o FILE` and says so on standard error.
 ```bash
 activeagent evals list [--agent SLUG] [--limit N]
 activeagent evals runs EVALUATION
+activeagent evals calibration EVALUATION [--run] [--wait] [--limit N] [--days N]
 activeagent evals run EVALUATION [--models a,b] [--keys k1,k2] [--group G] [--sandbox ID]
                                  [--wait] [--min-pass-rate 0.8] [--timeout 1800] [--interval 5]
 activeagent evals report RUN [--format json|html|md] [-o FILE]
@@ -99,6 +100,12 @@ an application published keeps its own `run_id`, and a run the dashboard
 executed is `dashboard-run-<id>-<created_at>`.
 
 ### Gating CI on a pass rate
+
+`evals calibration` shows the last check of the evaluation's judge
+[against the people who rated its agent's traces](/framework/feedback#check-the-judge-against-people):
+how often they agreed, where they parted and the rewordings it proposed.
+`--run` starts a new check, which spends provider credits on judge calls, and
+`--wait` follows the check under way to its end.
 
 `evals run --min-pass-rate` starts the run, waits for it (polling every
 `--interval` seconds, up to `--timeout`), prints the failed results with
@@ -254,6 +261,7 @@ activeagent traces get 4f1c9b2a --profile local
 | `status` | `POST <mount>/api/evaluation_reports` (empty envelope) | Ingest key |
 | `evals list` | MCP `evaluations_list` | API key |
 | `evals runs` | MCP `evaluations_get` | API key |
+| `evals calibration` | MCP `evaluations_calibration` / `evaluations_calibrate` | API key |
 | `evals run` | MCP `evaluations_run`, then `evaluation_runs_get` | API key |
 | `evals import` | `POST <mount>/api/evaluation_reports` | Ingest key |
 | `evals report` | `GET <mount>/api/evaluation_reports/:run_id` | Ingest key |

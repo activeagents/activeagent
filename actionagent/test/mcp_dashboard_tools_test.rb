@@ -9,7 +9,8 @@ class McpDashboardToolsTest < ActionDispatch::IntegrationTest
   RUNTIME_TOKEN = "aa_runtime_dashboard_tools_s3cret"
   DASHBOARD_TOOLS = %w[
     evaluations_list evaluations_get evaluations_create scenarios_merge explorations_submit evaluations_run
-    evaluation_runs_get evaluation_runs_compare traces_search traces_get traces_export traces_attention
+    evaluation_runs_get evaluation_runs_compare evaluations_calibration evaluations_calibrate
+    traces_search traces_get traces_export traces_attention
     input_requests_list input_requests_answer catalogs_list catalogs_import catalogs_preview catalogs_export catalog_set_run agents_versions
   ].freeze
 
@@ -388,6 +389,20 @@ class McpDashboardToolsTest < ActionDispatch::IntegrationTest
     assert_equal [ "thumbs down" ], result["traces"].first.dig("attention", "reasons")
     assert_equal [ "user-1" ], result["users"].map { |row| row["user_reference"] }
     assert_equal true, call_tool("traces_attention", { agent: "no-such-agent" }).dig("result", "isError")
+  end
+
+  test "evaluations_calibrate queues a check that evaluations_calibration reads back" do
+    assert_equal "none", structured(call_tool("evaluations_calibration", { evaluation_id: @suite.id })).dig("calibration", "status")
+    assert_equal true, call_tool("evaluations_calibrate", { evaluation_id: @suite.id }).dig("result", "isError"),
+      "a check started with no credentials for the judge"
+
+    ActionAgent::ProviderKey.create!(provider: "openrouter", credential: "sk-or-judge")
+    started = structured(call_tool("evaluations_calibrate", { evaluation_id: @suite.id, limit: 5 }))
+    assert_equal [ "pending", 5 ], started["calibration"].values_at("status", "limit")
+    assert_nil started.dig("calibration", "token")
+    assert_equal "pending", structured(call_tool("evaluations_calibration", { evaluation_id: @suite.id })).dig("calibration", "status")
+  ensure
+    ActionAgent::ProviderKey.delete_all
   end
 
   test "traces_search accepts a dashboard agent's slug" do

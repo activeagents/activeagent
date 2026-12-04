@@ -747,4 +747,33 @@ class ActiveAgentCLITest < Minitest::Test
     assert_equal 0, code, out
     assert_match(/^abcd1234\s+-\s+SupportAgent#reply\s+5\s+thumbs down, failed\s+user-1/, out)
   end
+
+  def test_evals_calibration_starts_a_check_waits_for_it_and_prints_where_the_judge_parts_from_people
+    finished = { evaluation: { id: 7, name: "Orders" }, calibration: {
+      status: "complete", judge: "judge-model", examples: 4, scored: 4, agreement: 0.5, matrix: { lenient: 1, strict: 1 },
+      criteria: [ { key: "resolves_request", agreement: 0.75, scored: 4 } ],
+      disagreements: [ { id: "12", trace_id: "trace-example", kind: "lenient", rating: "negative", score: 0.9, comment: "It never tried." } ],
+      suggestions: [ { key: "resolves_request", prompt: "The answer attempts the request.", rationale: "It accepted a refusal." } ]
+    } }
+    stub_tool("evaluations_calibrate", { evaluation: { id: 7, name: "Orders" }, calibration: { status: "pending" } },
+              arguments: { "evaluation_id" => 7, "limit" => 10 })
+    stub_tool("evaluations_calibration", { evaluation: { id: 7, name: "Orders" }, calibration: { status: "running" } }, finished)
+
+    code, out, = cli("evals", "calibration", "7", "--run", "--wait", "--limit", "10")
+
+    assert_equal 0, code, out
+    assert_includes out, "Judge judge-model agreed with people on 50% of 4 rated traces (lenient 1, strict 1)."
+    assert_match(/^resolves_request\s+75%\s+4/, out)
+    assert_match(/^trace-example\s+lenient\s+negative\s+0.9\s+It never tried\./, out)
+    assert_includes out, "Reword resolves_request:\n  The answer attempts the request.\n  Why: It accepted a refusal."
+  end
+
+  def test_evals_calibration_says_how_to_start_the_first_check
+    stub_tool("evaluations_calibration", { evaluation: { id: 7, name: "Orders" }, calibration: { status: "none" } })
+
+    code, out, = cli("evals", "calibration", "7")
+
+    assert_equal 0, code
+    assert_includes out, "activeagent evals calibration 7 --run"
+  end
 end

@@ -276,6 +276,12 @@ ActionAgent::Engine.routes.draw do
       end
     end
 
+    # An evaluation's judge checked against the people who rated its agent's
+    # traces, and the reworded criteria that check proposes.
+    get "evaluations/:evaluation_id/calibration", to: "evaluation_calibrations#show", as: :evaluation_calibration
+    post "evaluations/:evaluation_id/calibration", to: "evaluation_calibrations#create"
+    post "evaluations/:evaluation_id/calibration/apply", to: "evaluation_calibrations#apply"
+
     # Scenario catalogs: YAML catalogs of scenarios (products, sets), imported
     # from a document, a file or a connected repository, exported as YAML,
     # synced to Active Storage, and run one set at a time as an evaluation.

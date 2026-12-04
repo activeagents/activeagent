@@ -150,5 +150,83 @@ The same ranking is available outside the browser: `GET
 dashboard session, the `traces_attention` MCP tool, and `activeagent traces
 attention`.
 
+## Check the judge against people
+
+An evaluation's judge is only useful while it scores answers the way the
+people reading them would. Once traces carry human ratings, the dashboard can
+measure that. Open an evaluation, expand **Judge vs. people** and choose
+**Check the judge**.
+
+The check reads the agent's traces from the last 30 days that hold a human
+label and a captured prompt and answer, up to 20 of them: half from the newest
+rated bad and half from the newest rated good, then the newest of whichever
+remain. It asks the evaluation's judge to score each against the evaluation's
+`llm_judge` criteria, and compares the judge's verdict with the person's.
+
+| A trace's label | Comes from |
+| --- | --- |
+| The reviewers' majority | Any dashboard user's review of the trace |
+| The end users' majority | End-user votes, when no reviewer marked the trace |
+| None | A tie, or only implicit signals |
+
+Implicit signals are not labels. They say something went wrong in the
+interaction, not that the answer was bad.
+
+The result shows:
+
+- **Agreement**: the share of judged traces where the judge passed what the
+  person rated good, or failed what the person rated bad. The judge passes
+  an answer whose mean criterion score reaches 0.7.
+- **Lenient** and **strict** disagreements: the judge passed an answer a
+  person rated bad, or failed one a person rated good. Each links to its
+  trace, with the person's comment.
+- **Each criterion's own agreement**, which shows the criterion that is out
+  of step when the others are not.
+- **A suggested rewording** for each criterion that sided with the judge in
+  a disagreement, written by the judge from those traces and the people's
+  comments. When the people relied on something the judge is never shown,
+  the suggestion says what. The judge reads only the user's message and the
+  agent's answer.
+
+**Use this wording** writes a suggestion into the evaluation's criteria. The
+criterion keeps what it replaced under `revised`, and runs from then on are
+judged by the new wording, so compare runs across the change with that in
+mind. An evaluation with no `llm_judge` criterion is checked on whether the
+task was done, and its suggestion is a criterion to add.
+
+A check spends the evaluation owner's provider credits: one judge call per
+trace and criterion, and one per suggestion. It needs content capture, since
+a trace reported without its prompt and answer gives the judge nothing to
+score; the result says how many rated traces were left out for that.
+
+The same check is `GET` and `POST <mount>/api/evaluations/:id/calibration`
+(`limit`, at most 50, and `days`, at most 90), `POST
+<mount>/api/evaluations/:id/calibration/apply` (`key`), the
+`evaluations_calibration` and `evaluations_calibrate` MCP tools, and
+`activeagent evals calibration`.
+
+### In your own application
+
+An application that judges its own evaluation runs, or that keeps prompts and
+answers out of its telemetry, can run the same check where the content lives.
+`ActiveAgent::Evals::Calibration` takes the rated answers and the judge:
+
+```ruby
+examples = rated_messages.map do |message|
+  { id: message.id, prompt: message.question, answer: message.answer,
+    rating: message.rating, comment: message.comment }
+end
+
+report = ActiveAgent::Evals::Calibration.new(judge: judge, criteria: suite.criteria, examples: examples).call
+
+report["agreement"]      # => 0.8
+report["disagreements"]  # => [{ "id" => "42", "kind" => "lenient", "score" => 0.9, ... }]
+report["suggestions"]    # => [{ "key" => "resolves_request", "prompt" => "...", "rationale" => "..." }]
+```
+
+`rating` is `"positive"` or `"negative"`. Pass `call(suggest: false)` to
+measure agreement without asking the judge for rewordings. The judge's block
+is told a rewording request is `kind: :revise`.
+
 Feedback currently attaches to ingested telemetry traces; a conversation that
 has not produced an ingested trace cannot receive feedback through this endpoint.

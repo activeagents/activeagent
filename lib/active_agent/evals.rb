@@ -27,6 +27,7 @@ require_relative "evals/comparison"
 require_relative "evals/scorer"
 require_relative "evals/diagnosis"
 require_relative "evals/judge"
+require_relative "evals/calibration"
 require_relative "evals/result"
 require_relative "evals/design_tokens"
 require_relative "evals/report_html"
@@ -51,7 +52,8 @@ require_relative "evals/capture"
 # fell short and what would fix it (Diagnosis, refined by an optional Judge),
 # and rolling everything up per model (Report). Runner ties them together
 # around one callable you supply: given a scenario and a model, run the
-# agent and return a Replay. Correlation is optional plumbing on top: it
+# agent and return a Replay. Calibration checks a Judge against answers
+# people have rated and proposes rewording its criteria. Correlation is optional plumbing on top: it
 # links the traces a run emits back to the result that caused them. Capture
 # runs one ActiveAgent generation into a Replay, and
 # `require "active_agent/evals/test_helper"` adds the Minitest assertions an

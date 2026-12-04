@@ -27,6 +27,21 @@ page need.
   `activeagent traces attention`. Trace listings carry each trace's feedback
   counts. See [User feedback](docs/framework/feedback.md).
 
+- **The judge checked against people** (`activeagent`, `actionagent`).
+  `ActiveAgent::Evals::Calibration` scores answers people have rated good or
+  bad with a `Judge`, and reports how often the two agree, the lenient and
+  strict disagreements, each criterion's own agreement, and a reworded
+  criterion for each one that sided with the judge
+  (`Judge#revise_criterion`, a `kind: :revise` call). In the dashboard, an
+  evaluation's **Judge vs. people** panel runs it over the agent's traces
+  that a reviewer or an end user rated and whose content was captured, and
+  **Use this wording** writes a suggestion into the evaluation's criteria.
+  The same check is `GET`/`POST <mount>/api/evaluations/:id/calibration`,
+  `POST <mount>/api/evaluations/:id/calibration/apply`, the
+  `evaluations_calibration` and `evaluations_calibrate` MCP tools and
+  `activeagent evals calibration`. See
+  [User feedback](docs/framework/feedback.md#check-the-judge-against-people).
+
 ## [1.9.10] - 2026-12-02
 
 The dashboard takes OpenTelemetry: an application in any language can
