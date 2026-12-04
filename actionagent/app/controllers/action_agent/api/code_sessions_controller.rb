@@ -207,7 +207,6 @@ module ActionAgent
       end
 
       def attach_fix!(session)
-        raise EvaluationFix::Invalid, "Evaluation fixes use Claude Code" unless session.runner == "claude_code"
         scope = EvaluationRun.joins(:evaluation).where(evaluation: Evaluation.where(agent: owner_agents))
         run = scope.find(params[:evaluation_run_id])
         project = Project.for_evaluation(run.evaluation)

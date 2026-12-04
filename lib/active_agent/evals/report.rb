@@ -452,6 +452,7 @@ module ActiveAgent
       def estimated_usage?(usage)
         return false unless usage.is_a?(Hash)
 
+        return false if usage["estimate_cost"] == false
         return usage["estimated"] if usage.key?("estimated")
         return usage[:estimated] if usage.key?(:estimated)
 

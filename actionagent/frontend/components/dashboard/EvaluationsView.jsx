@@ -79,6 +79,7 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
   const [judgeProvider, setJudgeProvider] = useState(undefined);
   const [judgeProviderError, setJudgeProviderError] = useState(false);
   const [modelProviders, setModelProviders] = useState(undefined);
+  const [localRunners, setLocalRunners] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   // Accordion state per evaluation; the first suite opens by default.
@@ -138,6 +139,7 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
       setJudgeProvider(data.judge_provider ?? null);
       setJudgeProviderError(data.judge_provider_error === true);
       setModelProviders(Array.isArray(data.model_providers) ? data.model_providers : null);
+      setLocalRunners(data.local_eval_runners || []);
       let list = data.evaluations || [];
       let linkError = null;
       try {
@@ -351,6 +353,7 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
         key={evaluation.id}
         evaluation={evaluation}
         modelProviders={modelProviders}
+        localRunners={localRunners}
         onChanged={fetchEvaluations}
         onDelete={() => handleDelete(evaluation)}
         deleting={deletingId === evaluation.id}
@@ -492,6 +495,8 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
           judgeProvider={judgeProvider}
           judgeProviderError={judgeProviderError}
           modelProviders={modelProviders}
+          localRunners={localRunners}
+          onRefreshRunners={fetchEvaluations}
           onCancel={() => setShowForm(false)}
           onCreated={async (evaluation) => {
             setShowForm(false);

@@ -14,6 +14,8 @@ import { MODEL_PROVIDERS } from '../../utils/providerModels';
 import { useProviderModels } from '../../hooks/useProviderModels';
 import useMeasuredWidth, { useIsoLayoutEffect } from '../../hooks/useMeasuredWidth';
 import MultiModelPicker from './MultiModelPicker';
+import ReplayRunnerPicker, { savedLocalRunner } from './evaluations/ReplayRunnerPicker';
+import SuiteJudgeSettings from './evaluations/SuiteJudgeSettings';
 import RunOverview from './evaluations/RunOverview';
 import GateTable from './evaluations/GateTable';
 import CriteriaFooter from './evaluations/CriteriaFooter';
@@ -55,7 +57,7 @@ const hidden = () => typeof document !== 'undefined' && document.visibilityState
 // models field suggests models from: those runs have credentials for,
 // undefined until known and null when the evaluations list did not say.
 export default function ScenarioSuitePanel({
-  evaluation, modelProviders, onChanged, onDelete, deleting = false, initialRunId = null, initialResultId = null, onRunSelected,
+  evaluation, modelProviders, localRunners = [], onChanged, onDelete, deleting = false, initialRunId = null, initialResultId = null, onRunSelected,
 }) {
   const evaluationId = evaluation.id;
   const agentName = evaluation.agent?.name || 'Agent';
@@ -65,6 +67,9 @@ export default function ScenarioSuitePanel({
   // show payload already carries the catalog (the index payload does not),
   // so a deep link opens on its rows.
   const [loaded, setLoaded] = useState(false);
+  // A host evaluation adapter owns both replay and judging. Only the native
+  // runner can hand either operation to the selected local CLI.
+  const [localRunnerSupported, setLocalRunnerSupported] = useState(evaluation.local_judge_supported === true);
   // Why the last suite fetch failed, when it did. A suite that could not be
   // loaded is not an empty suite: reporting one as the other hides the
   // failure and invites a paste over scenarios that are still there.
@@ -85,7 +90,10 @@ export default function ScenarioSuitePanel({
   // A deep-linked run older than the fetched page: shown pinned at the top
   // of the rail, never spliced into `runs` (whose neighbours give movement).
   const [linkedRun, setLinkedRun] = useState(null);
-  const [modelsInput, setModelsInput] = useState((evaluation.compare_models || []).join(', '));
+  const savedRunnerId = savedLocalRunner(evaluation.compare_models);
+  const [modelsInput, setModelsInput] = useState(savedRunnerId ? '' : (evaluation.compare_models || []).join(', '));
+  const [runnerChoice, setRunnerId] = useState(savedRunnerId);
+  const runnerId = localRunnerSupported ? runnerChoice : '';
   const runProviders = useMemo(
     () => (modelProviders === undefined ? [] : (modelProviders ?? MODEL_PROVIDERS)),
     [modelProviders],
@@ -166,6 +174,7 @@ export default function ScenarioSuitePanel({
       }
       const data = await response.json();
       const suite = data.evaluation || {};
+      setLocalRunnerSupported(suite.local_judge_supported === true);
       setScenarios(suite.scenarios || []);
       setGroups(suite.scenario_groups || []);
       setRuns(suite.runs || []);
@@ -366,9 +375,20 @@ export default function ScenarioSuitePanel({
 
   // --- actions ----------------------------------------------------------
 
-  const selectedModels = parseModelList(modelsInput);
+  const runner = localRunners.find(option => option.id === runnerId);
+  const selectedModels = runnerId ? [runnerId + '/local'] : parseModelList(modelsInput);
+
+  // Leaving models empty would ask the server for the suite default and
+  // silently run its CLI even after the developer chose a provider.
+  const needsProviderModel = savedRunnerId && !runnerId && selectedModels.length === 0;
+  const runnerError = needsProviderModel ? 'Choose a provider model to override the saved CLI.' :
+    (runnerId && !runner?.available ? runner?.reason || 'The selected CLI is unavailable.' : null);
 
   const startRun = async (selection) => {
+    if (runnerError) {
+      setRunError(runnerError);
+      return;
+    }
     setIsRunning(true);
     setRunError(null);
     try {
@@ -770,16 +790,21 @@ export default function ScenarioSuitePanel({
           <Button size="sm" onClick={() => { setEditText(scenariosToText(scenarios)); setEditError(null); setEditing(!editing); }}>
             {editing ? 'Cancel' : 'Edit scenarios'}
           </Button>
-          <MultiModelPicker
-            value={modelsInput}
-            onChange={setModelsInput}
-            models={modelOptions}
-            inputLabel="Models to run"
-            placeholder="models, e.g. gpt-5-mini, ollama/qwen3:8b"
-            title="Blank runs the suite's saved models, or the agent's own model when it has none. Prefix a typed name with its provider (ollama/llama3.2) when the name alone is ambiguous."
-            style={{ ...inputStyle, minWidth: 'min(250px, 100%)', maxWidth: 'min(420px, 100%)' }}
-            testId="suite-models-picker"
-          />
+          <ReplayRunnerPicker runners={localRunnerSupported ? localRunners : []} value={runnerId} onChange={setRunnerId} onRefresh={onChanged}>
+            <MultiModelPicker
+              value={modelsInput}
+              onChange={setModelsInput}
+              models={modelOptions}
+              inputLabel="Models to run"
+              placeholder={needsProviderModel ? 'Choose a provider model' : 'models, e.g. gpt-5-mini, ollama/qwen3:8b'}
+              title={savedRunnerId ? 'Choose a provider model to override the saved CLI.' : "Blank runs the suite's saved models, or the agent's own model when it has none. Prefix a typed name with its provider (ollama/llama3.2) when the name alone is ambiguous."}
+              style={{ ...inputStyle, minWidth: 'min(250px, 100%)', maxWidth: 'min(420px, 100%)' }}
+              testId="suite-models-picker"
+            />
+          </ReplayRunnerPicker>
+          {localRunners.length > 0 && localRunnerSupported && <SuiteJudgeSettings
+            key={evaluation.judge_model || 'default'} evaluation={evaluation} runners={localRunners}
+            models={modelOptions} onChanged={onChanged} />}
           {sandboxOptions.length > 0 && (
             <select
               value={sandboxId}
@@ -798,7 +823,7 @@ export default function ScenarioSuitePanel({
           <Button
             variant="primary"
             size="sm"
-            disabled={isRunning || !loaded || enabledCount === 0}
+            disabled={isRunning || !loaded || enabledCount === 0 || Boolean(runnerError)}
             onClick={() => startRun(groupFilter ? { group: groupFilter } : {})}
             testId="suite-run-button"
           >

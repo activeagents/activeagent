@@ -10,6 +10,23 @@
 @source "./index.jsx";
 
 .aa-fix-dialog::backdrop { background: rgb(0 0 0 / 50%); backdrop-filter: blur(3px); }
+.aa-fix-dialog { overflow-wrap: anywhere; }
+.aa-fix-dialog > div > * { min-width: 0; }
+.aa-fix-launch { display: grid; gap: 4px; width: 100%; padding: 10px 12px; min-height: 44px; text-align: left; font-size: 14px; line-height: 1.45; color: var(--color-text-primary); background: var(--color-background); border: 1px solid var(--color-border); border-radius: 8px; cursor: pointer; }
+.aa-fix-launch strong, .aa-fix-links a { color: var(--color-info); }
+.aa-fix-links { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; }
+.aa-fix-links a { display: inline-flex; align-items: center; min-height: 44px; font-size: 14px; }
+.aa-fix-label { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
+.aa-fix-progress { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 125px), 1fr)); gap: 8px; margin: 0; }
+.aa-fix-progress > div { padding: 8px 10px; border: 1px solid var(--color-border); border-radius: 8px; }
+.aa-fix-progress dt { margin-bottom: 5px; font-size: 13px; font-weight: 600; }
+.aa-fix-progress dd { margin: 0; }
+@media (max-width: 480px) {
+  .aa-fix-progress { grid-template-columns: 1fr; gap: 0; border: 1px solid var(--color-border); border-radius: 8px; }
+  .aa-fix-progress > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 0; border-radius: 0; }
+  .aa-fix-progress > div + div { border-top: 1px solid var(--color-border); }
+  .aa-fix-progress dt { margin: 0; }
+}
 
 /* The theme's tokens as utilities, for views written in Tailwind's grey
    scale: bg-white and text-gray-* stay light under .theme-dark, these follow
@@ -113,3 +130,39 @@
   color: var(--color-info); background: none; border: 0; padding: 4px 0;
   text-align: left; cursor: pointer; font: inherit;
 }
+.aa-replay-runner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+  max-width: 100%;
+  min-width: 0;
+  font-size: 13px;
+}
+.aa-replay-runner select {
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 8px;
+  background: var(--color-card);
+  color: var(--color-text-primary);
+  font: inherit;
+}
+.aa-replay-runner-help {
+  flex-basis: 100%;
+  max-width: 45em;
+  overflow-wrap: anywhere;
+  color: var(--color-text-secondary);
+}
+.aa-replay-runner-help a, .aa-replay-runner-help button {
+  color: var(--color-text-primary);
+  text-decoration: underline;
+}
+.aa-replay-runner-help button { margin-inline-start: 8px; }
+.aa-suite-judge { min-width: 0; max-width: 100%; color: var(--color-text-secondary); font-size: 13px; }
+.aa-suite-judge > summary { cursor: pointer; padding-block: 8px; }
+.aa-suite-judge form { display: grid; justify-items: start; gap: 8px; max-width: 24rem; padding-block: 8px; }
+.aa-suite-judge input { width: 100%; border: 1px solid var(--color-border); border-radius: 8px; padding: 8px; color: var(--color-text-primary); }
+.aa-suite-judge [role="alert"] { margin: 0; color: var(--color-error-text); }

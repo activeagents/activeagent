@@ -37,7 +37,7 @@ module ActionAgent
   # worked out fresh each time. `preload` prices several runs with one
   # query per table.
   class EvaluationRunCost
-    CACHE_VERSION = 3
+    CACHE_VERSION = 4
     CACHE_TTL = 7.days
     # The approximation the context meter applies to text it sizes itself.
     CHARS_PER_TOKEN = 4
@@ -293,9 +293,9 @@ module ActionAgent
         "model" => meter["model"].presence,
         "by_kind" => by_kind,
         "source" => "meter",
-        "estimated" => true,
+        "estimated" => meter["estimate_cost"] != false,
         "run" => { "calls" => run_kinds.values.sum(&:to_i), "cost" => nil, "by_kind" => run_kinds }
-      }
+      }.tap { |usage| usage["estimate_cost"] = false if meter["estimate_cost"] == false }
     end
 
     # A usage the application reported — per result, or for the run —

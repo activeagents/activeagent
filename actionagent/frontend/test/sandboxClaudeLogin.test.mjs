@@ -22,7 +22,9 @@ before(async () => {
     let body;
     if (url === '/api/provider_keys') body = { provider_keys: [] };
     if (url.startsWith('/api/sandboxes?')) body = { sandboxes: [sandbox], claude_code_auth: 'sandbox_login', claude_code_connected: !!login.logged_in };
-    if (url.endsWith('/fixes')) body = fixes || { project: { id: 1 }, sandboxes: [sandbox], code_sessions: [], supported: true, auth_mode: 'sandbox_login' };
+    if (url.endsWith('/fixes')) body = fixes || { project: { id: 1 }, sandboxes: [sandbox], code_sessions: [], supported: true, runners: {
+      claude_code: { mode: 'sandbox_login', supported: true, connected: !!login.logged_in },
+    } };
     if (url.endsWith('/claude_login')) {
       if (method === 'POST') login = { status: 'awaiting_code', logged_in: false, authorize_url: 'https://claude.ai/oauth/authorize?client_id=fixture' };
       if (method === 'DELETE') login = { status: 'disconnected', logged_in: false };
@@ -31,6 +33,22 @@ before(async () => {
     if (method === 'POST' && url === '/api/sandboxes/fixture/code_sessions/12/cancel') {
       fixes.code_sessions[0].status = 'cancelled';
       body = { code_session: fixes.code_sessions[0] };
+    }
+    if (url === '/api/sandboxes/fixture/code_sessions' && method === 'POST') {
+      const { runner, fix_item, evaluation_run_id } = JSON.parse(init.body);
+      fixes.code_sessions = [{ id: 41, runner, fix_item, evaluation_run_id, status: 'queued', sandbox_session_id: sandbox.session_id }];
+      body = { code_session: fixes.code_sessions[0] };
+    }
+    if (url === '/api/sandboxes/fixture/pull_request?code_session_id=41') {
+      body = { pull_request: fixes.code_sessions[0].pull_request, publishing: { available: true, supported: true } };
+    }
+    if (url === '/api/sandboxes/fixture/pull_request/preview' && method === 'POST') {
+      body = { preview: { files: [{ path: 'app/agent.rb', digest: 'abc', status: 'modified', diff: '+lookup' }], suggested_branch: 'fix-lookup' } };
+    }
+    if (url === '/api/sandboxes/fixture/pull_request' && method === 'POST') {
+      const pr = { number: 9, title: item.recommendation, status: 'published', state: 'open', draft: true, url: 'https://github.com/example/support/pull/9', head_commit: 'abc' };
+      fixes.code_sessions[0].pull_request = pr;
+      body = { pull_request: pr };
     }
     if (url.endsWith('/claude_login/code')) { login = afterCode || { status: 'connected', logged_in: true, auth_method: 'claude.ai' }; body = { login }; }
     return { ok: !!body, status: body ? 200 : 404, json: async () => structuredClone(body || {}) };
@@ -52,7 +70,7 @@ before(async () => {
 });
 after(() => { rmSync(bundle, { force: true }); window.close(); });
 const button = (node, label) => [...node.querySelectorAll('button')].find((entry) => entry.textContent.trim() === label);
-const fixButtons = (node) => [...node.querySelectorAll('button')].filter(entry => entry.textContent.endsWith('Open fix in sandbox →'));
+const fixButtons = (node) => [...node.querySelectorAll('[data-testid="fix-draft-pr"]')];
 const click = async (node) => views.act(async () => { assert.ok(node); node.click(); });
 async function waitFor(check) {
   for (let i = 0; i < 180; i += 1) {
@@ -100,11 +118,11 @@ test('finding cards load their checkout on demand and show setup when a fix cann
       assert.equal(fixButtons(node).length, 3);
       assert.equal(requests.length, 0);
       await click(fixButtons(node)[1]);
-      const dialog = await waitFor(() => node.querySelector('dialog[aria-label="Sandbox for suggested fix"]'));
+      const dialog = await waitFor(() => node.querySelector('dialog[aria-label="Draft PR for suggested fix"]'));
       assert.equal(requests.filter(request => request.url.endsWith('/fixes')).length, 1);
       assert.match(dialog.textContent, project ? /cannot refresh the checkout/ : /Link this evaluation to its repository/);
       assert.equal(dialog.querySelector('a').getAttribute('href'), project ? '/projects/1' : '/projects');
-      assert.equal(button(dialog, 'Apply fix and reevaluate'), undefined);
+      assert.equal(button(dialog, 'Start fix with Claude Code'), undefined);
       assert.equal(requests.filter(request => request.method === 'POST').length, 0);
     } finally { await views.act(async () => mounted.unmount()); node.remove(); fixes = null; }
   }
@@ -121,6 +139,52 @@ test('opening an active fix allows cancelling its existing sandbox session', asy
     await click(await waitFor(() => button(node, 'Cancel session')));
     await waitFor(() => node.textContent.includes('Claude Code · cancelled'));
     assert.deepEqual(requests.filter(request => request.method === 'POST').map(request => request.url), ['/api/sandboxes/fixture/code_sessions/12/cancel']);
+  } finally { await views.act(async () => mounted.unmount()); node.remove(); fixes = null; }
+});
+
+test('a fix uses the selected runner, drafts during verification and restores the merged PR on reopen', async () => {
+  requests = [];
+  fixes = { project: { id: 1 }, supported: true, sandboxes: [sandbox], code_sessions: [], runners: {
+    claude_code: { mode: 'api_key', supported: true, connected: true },
+    codex: { mode: 'local_login', supported: true, connected: true, login: { auth_method: 'ChatGPT' } },
+  } };
+  const props = { item, evaluation: { id: 1, name: 'Support' }, run: { id: 7 } };
+  const node = document.body.appendChild(document.createElement('div'));
+  let mounted;
+  const mount = () => views.act(async () => { mounted = views.mount(node, 'fix', props); });
+  try {
+    await mount();
+    assert.match(fixButtons(node)[0].textContent, /Draft PR/);
+    await click(fixButtons(node)[0]);
+    const select = await waitFor(() => [...node.querySelectorAll('label')].find(label => label.textContent.includes('Coding agent'))?.querySelector('select'));
+    await views.act(async () => { select.value = 'claude_code'; select.dispatchEvent(new window.Event('change', { bubbles: true })); });
+    assert.match(node.textContent, /Anthropic API key · Connected/);
+    await views.act(async () => { select.value = 'codex'; select.dispatchEvent(new window.Event('change', { bubbles: true })); });
+    assert.match(node.textContent, /Local CLI login · ChatGPT · Connected/);
+    await click(button(node, 'Start fix with OpenAI Codex'));
+    const start = requests.find(request => request.url.endsWith('/code_sessions') && request.method === 'POST');
+    assert.equal(JSON.parse(start.body).runner, 'codex');
+    assert.equal(JSON.parse(start.body).evaluation_run_id, 7);
+    assert.equal(node.querySelector('a[href="/interactions/code-41"]').textContent, 'Open sandbox session');
+    await views.act(async () => mounted.unmount());
+    Object.assign(fixes.code_sessions[0], { status: 'succeeded', diff: '+lookup', verification: { status: 'running', run_id: 8 } });
+    await mount();
+    await click(fixButtons(node)[0]);
+    await click(await waitFor(() => button(node, 'Review and draft PR')));
+    await waitFor(() => node.querySelector('input[aria-label="Publish app/agent.rb"]'));
+    assert.equal(JSON.parse(requests.find(request => request.url.endsWith('/preview')).body).code_session_id, 41);
+    await click(button(node, 'Open draft PR'));
+    const published = JSON.parse(requests.find(request => request.url.endsWith('/pull_request') && request.method === 'POST').body);
+    assert.equal(published.code_session_id, 41);
+    assert.deepEqual(published.files, [{ path: 'app/agent.rb', digest: 'abc' }]);
+    await views.act(async () => mounted.unmount());
+    fixes.code_sessions[0].pull_request.state = 'merged';
+    await mount();
+    await click(fixButtons(node)[0]);
+    await waitFor(() => node.querySelector('[aria-label="Fix progress"]')?.textContent.includes('Merged'));
+    assert.ok(node.querySelector('a[href="https://github.com/example/support/pull/9"]'));
+    assert.equal(button(node, 'Review and draft PR'), undefined);
+    assert.equal(button(node, 'Update draft PR'), undefined);
   } finally { await views.act(async () => mounted.unmount()); node.remove(); fixes = null; }
 });
 

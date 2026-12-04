@@ -2,6 +2,7 @@ import React, { useEffect, useId, useMemo, useState } from 'react';
 import { Button, Card, MicroLabel, MONO } from '../primitives';
 import ModelPicker from '../ModelPicker';
 import MultiModelPicker from '../MultiModelPicker';
+import ReplayRunnerPicker from './ReplayRunnerPicker';
 import { useProviderModels } from '../../../hooks/useProviderModels';
 import { MODEL_PROVIDERS } from '../../../utils/providerModels';
 import { buildModelOptions, parseModelList, requalifyModels, serializeModelList } from '../../../utils/modelOptions.mjs';
@@ -43,7 +44,7 @@ const PROVIDER_NAMES = { openai: 'OpenAI', anthropic: 'Anthropic', ollama: 'Olla
 //                          when the evaluations list did not say, and
 //                          undefined until known
 export default function EvaluationForm({
-  agents, agentId, judgeProvider, judgeProviderError = false, modelProviders, onCreated, onCancel,
+  agents, agentId, judgeProvider, judgeProviderError = false, modelProviders, localRunners = [], onRefreshRunners, onCreated, onCancel,
 }) {
   const [form, setForm] = useState({
     agent_id: agentId ? String(agentId) : '', name: '', sample_size: 20,
@@ -56,6 +57,8 @@ export default function EvaluationForm({
   });
   const [formError, setFormError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [runnerId, setRunnerId] = useState('');
+  const [judgeRunnerId, setJudgeRunnerId] = useState('');
   const fieldId = useId();
 
   const runProviders = useMemo(
@@ -77,6 +80,8 @@ export default function EvaluationForm({
   // reads it. Without, the names select the agent's generations by the model
   // name each was recorded under, so those names are offered.
   const hasScenarios = Boolean(form.scenariosText.trim());
+  const replayRunner = hasScenarios && runnerId;
+  const runnerUnavailable = [replayRunner, judgeRunnerId].some(id => id && !localRunners.some(runner => runner.id === id && runner.available));
   const compareOptions = useMemo(
     () => (hasScenarios ? buildModelOptions(catalog, { providers: runProviders }) : recordedModels),
     [catalog, runProviders, hasScenarios, recordedModels],
@@ -113,6 +118,7 @@ export default function EvaluationForm({
 
   const handleCreate = async (event) => {
     event.preventDefault();
+    if (runnerUnavailable) return;
     setIsSubmitting(true);
     setFormError(null);
     try {
@@ -127,8 +133,8 @@ export default function EvaluationForm({
             judge_kind: form.judgeKind === 'judge_defined'
               ? 'judge_defined'
               : (form.llmJudgePrompt.trim() ? 'llm' : 'rules'),
-            judge_model: form.judgeModel.trim() || undefined,
-            compare_models: parseModelList(form.compareModels),
+            judge_model: judgeRunnerId ? judgeRunnerId + '/local' : form.judgeModel.trim() || undefined,
+            compare_models: replayRunner ? [replayRunner + '/local'] : parseModelList(form.compareModels),
             criteria: form.judgeKind === 'judge_defined' ? [] : buildCriteria(),
             scenarios_text: form.scenariosText.trim() || undefined,
           },
@@ -212,37 +218,45 @@ export default function EvaluationForm({
             </select>
           </div>
           <div>
-            <MicroLabel as="label" htmlFor={`${fieldId}-judge`} style={{ display: 'block', marginBottom: 6 }}>Judge model (optional)</MicroLabel>
-            <ModelPicker
-              id={`${fieldId}-judge`}
-              aria-describedby={judgeProvider === undefined ? undefined : `${fieldId}-judge-provider`}
-              value={form.judgeModel}
-              models={judgeOptions}
-              onChange={(value) => update({ judgeModel: value })}
-              style={{ ...inputStyle, width: '100%', fontFamily: MONO, fontSize: 12 }}
-            />
-            {judgeProvider !== undefined && (
-              <p id={`${fieldId}-judge-provider`} style={hintStyle}>
-                {judgeProviderHint(judgeProvider, judgeProviderError)}
-              </p>
-            )}
+            <ReplayRunnerPicker purpose="judge" runners={localRunners} value={judgeRunnerId} onChange={setJudgeRunnerId} onRefresh={onRefreshRunners}>
+              <div style={{ width: '100%' }}>
+              <MicroLabel as="label" htmlFor={`${fieldId}-judge`} style={{ display: 'block', marginBottom: 6 }}>Judge model (optional)</MicroLabel>
+              <ModelPicker
+                id={`${fieldId}-judge`}
+                aria-describedby={judgeProvider === undefined ? undefined : `${fieldId}-judge-provider`}
+                value={form.judgeModel}
+                models={judgeOptions}
+                onChange={(value) => update({ judgeModel: value })}
+                style={{ ...inputStyle, width: '100%', fontFamily: MONO, fontSize: 12 }}
+              />
+              {judgeProvider !== undefined && (
+                <p id={`${fieldId}-judge-provider`} style={hintStyle}>
+                  {judgeProviderHint(judgeProvider, judgeProviderError)}
+                </p>
+              )}
+              </div>
+            </ReplayRunnerPicker>
           </div>
           <div>
-            <MicroLabel as="label" htmlFor={`${fieldId}-compare`} style={{ display: 'block', marginBottom: 6 }}>Compare models (optional)</MicroLabel>
-            <MultiModelPicker
-              inputId={`${fieldId}-compare`}
-              describedBy={`${fieldId}-compare-hint`}
-              value={form.compareModels}
-              onChange={(value) => update({ compareModels: value })}
-              models={compareOptions}
-              placeholder="e.g. claude-haiku-4-5, qwen3:8b"
-              style={{ ...inputStyle, width: '100%', fontFamily: MONO, fontSize: 12 }}
-            />
-            <p id={`${fieldId}-compare-hint`} style={hintStyle}>
-              {hasScenarios
-                ? 'Each model replays the scenarios. Any model name can be typed.'
-                : "Compares the agent's generations recorded under each model name. Add scenarios to try any model."}
-            </p>
+            <ReplayRunnerPicker runners={hasScenarios ? localRunners : []} value={runnerId} onChange={setRunnerId} onRefresh={onRefreshRunners}>
+              <div style={{ width: '100%' }}>
+                <MicroLabel as="label" htmlFor={`${fieldId}-compare`} style={{ display: 'block', marginBottom: 6 }}>Compare models (optional)</MicroLabel>
+                <MultiModelPicker
+                  inputId={`${fieldId}-compare`}
+                  describedBy={`${fieldId}-compare-hint`}
+                  value={form.compareModels}
+                  onChange={(value) => update({ compareModels: value })}
+                  models={compareOptions}
+                  placeholder="e.g. claude-haiku-4-5, qwen3:8b"
+                  style={{ ...inputStyle, width: '100%', fontFamily: MONO, fontSize: 12 }}
+                />
+                <p id={`${fieldId}-compare-hint`} style={hintStyle}>
+                  {hasScenarios
+                    ? 'Each model replays the scenarios. Any model name can be typed.'
+                    : "Compares the agent's generations recorded under each model name. Add scenarios to try any model."}
+                </p>
+              </div>
+            </ReplayRunnerPicker>
           </div>
         </div>
 
@@ -292,7 +306,7 @@ export default function EvaluationForm({
                 />
               </div>
               <div>
-                <MicroLabel as="label" style={{ display: 'block', marginBottom: 6 }}>LLM judge criterion (optional, needs provider credentials)</MicroLabel>
+                <MicroLabel as="label" style={{ display: 'block', marginBottom: 6 }}>LLM judge criterion (optional)</MicroLabel>
                 <input
                   type="text"
                   value={form.llmJudgePrompt}
@@ -308,7 +322,7 @@ export default function EvaluationForm({
         {formError && <div style={{ fontSize: 13, color: 'var(--color-error-text)' }}>{formError}</div>}
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <Button variant="primary" type="submit" disabled={isSubmitting}>
+          <Button variant="primary" type="submit" disabled={isSubmitting || Boolean(runnerUnavailable)}>
             {isSubmitting ? (form.scenariosText.trim() ? 'Creating & starting run…' : 'Creating & running…') : 'Create & Run'}
           </Button>
           {onCancel && <Button onClick={onCancel}>Cancel</Button>}

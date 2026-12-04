@@ -286,7 +286,7 @@ module ActiveAgent
         return judge_name unless usage
 
         parts = [ judge_name, plural(usage["calls"].to_i, "call") ]
-        parts << fmt_cost(usage["cost"], estimated: judge_estimated?) if usage["cost"]
+        parts << (usage["cost"] ? fmt_cost(usage["cost"], estimated: judge_estimated?) : "cost unavailable")
         parts.join(" · ")
       end
 

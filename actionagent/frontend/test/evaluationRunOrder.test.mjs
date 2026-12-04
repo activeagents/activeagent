@@ -107,7 +107,8 @@ test('a finished suite opens one report with its findings, scenario list, and mo
   assertInOrder(html, ['data-testid="overview-headline"', 'data-testid="overview-findings"', 'data-testid="overview-scenarios"', 'Model and judge diagnostics']);
   assert.match(html, /The agent skipped a tool it was expected to use/);
   assert.match(html, /Call lookup_order/);
-  assert.match(html, /[Ss]andbox/);
+  assert.match(html, /data-testid="fix-draft-pr"/);
+  assert.match(html, />Draft PR</);
   assert.match(html, /Where is order 4821/);
   assert.doesNotMatch(html, /data-testid="scenario-matrix"/);
 });

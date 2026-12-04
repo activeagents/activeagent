@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "tempfile"
+
 require "digest"
 require "io/wait"
 require "net/http"
@@ -1049,6 +1051,22 @@ module ActionAgent
 
       forget_browser(workspace, browser)
       true
+    end
+
+    # Input and output are bounded and private to this turn. The model process
+    # inherits the same credential-scrubbed environment as the login probe.
+    def capture_evaluation_turn(argv, prompt, workspace)
+      Tempfile.create("eval-turn", workspace) do |input|
+        File.unlink(input.path)
+        input.write(prompt)
+        input.rewind
+        env = self.class.sanitized_environment.slice("HOME", "PATH", "TMPDIR", "LANG", "LC_ALL", "USER", "LOGNAME",
+          "CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME")
+        output, status = capture(env, argv, chdir: workspace, input: input,
+          limit: 4.megabytes, timeout: 120)
+        raise Error, "The local CLI failed or exceeded its time or output limit" unless status&.success?
+        output
+      end
     end
 
     private
@@ -2732,10 +2750,10 @@ module ActionAgent
 
     # Runs +argv+ to completion, bounded in time and output. Returns the
     # output and the exit status (nil when it had to be stopped).
-    def capture(env, argv, chdir:, limit:, timeout:, err: File::NULL)
+    def capture(env, argv, chdir:, limit:, timeout:, err: File::NULL, input: File::NULL)
       output = String.new(encoding: Encoding::BINARY)
       reader, writer = IO.pipe
-      pid = spawn_group(env, *argv, chdir: chdir, in: File::NULL, out: writer, err: err)
+      pid = spawn_group(env, *argv, chdir: chdir, in: input, out: writer, err: err)
       writer.close
       waiter = Process.detach(pid)
       deadline = deadline_after(timeout)

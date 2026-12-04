@@ -103,7 +103,7 @@ module ActionAgent
         "Run the relevant checkout tests. Do not commit or push.",
         "The dashboard will re-run these exact scenarios and models against this sandbox when you finish.",
         "Do not call dashboard URLs or dashboard MCP tools from this sandbox.",
-        "Never read or copy the sandbox's Claude configuration or credentials.",
+        "Never read or copy the coding agent's configuration or credentials.",
         "Summarize the change and any remaining limitations." ]
       lines.compact.join("\n")
     end

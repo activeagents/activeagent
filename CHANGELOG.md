@@ -18,6 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and reevaluation. Agent cards report evaluation coverage alongside 30-day
   runtime errors and latency. HTML and Markdown exports use the same report
   summary and scenario comparisons as the dashboard.
+- Single-user development dashboards can replay and independently judge
+  scenarios through the signed-in Codex and Claude Code CLIs. Suggested
+  fixes offer a coding-agent choice and a Draft PR workflow with checkout, verification and GitHub
+  status. Install ActionAgent migration 038 to link PRs to their fixes.
 
 ## [1.9.10] - 2026-12-02
 

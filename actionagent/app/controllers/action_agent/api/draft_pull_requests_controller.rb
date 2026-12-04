@@ -16,6 +16,7 @@ module ActionAgent
     class DraftPullRequestsController < BaseController
       before_action :require_owner!
       before_action :set_sandbox
+      before_action :set_fix, if: -> { params[:code_session_id].present? }
 
       rescue_from DraftPullRequestPublisher::Refused, with: :refused
 
@@ -24,7 +25,7 @@ module ActionAgent
       # once a minute), and whether publishing is available.
       def show
         @sandbox.draft_pull_requests.fail_stalled!
-        record = @sandbox.draft_pull_requests.recent.first
+        record = pull_requests.recent.first
         DraftPullRequestPublisher.refresh_status!(record) if record && !record.in_progress?
 
         render json: { pull_request: record&.summary, publishing: publishing_status }
@@ -32,7 +33,9 @@ module ActionAgent
 
       # POST /api/sandboxes/:sandbox_id/pull_request/preview { allowlist: [patterns] }
       def preview
-        render json: { preview: publisher.preview(allowlist: allowlist_param), publishing: publishing_status }
+        preview = publisher.preview(allowlist: allowlist_param)
+        preview[:suggested_branch] = "activeagent/eval-#{@fix.evaluation_run_id}-fix-#{@fix_root.id}" if @fix
+        render json: { preview: preview, publishing: publishing_status }
       end
 
       # POST /api/sandboxes/:sandbox_id/pull_request
@@ -60,13 +63,13 @@ module ActionAgent
           operation: "create", repository: @sandbox.repository, branch: string_param(:branch).to_s.strip,
           title: string_param(:title).to_s.strip, body: string_param(:body)
         )
-        if params[:code_session_id].present?
-          session = @sandbox.code_sessions.find(params[:code_session_id])
-          unless session.evaluation_run_id && session.verification_run&.complete?
-            raise DraftPullRequestPublisher::Refused.new("Wait for this fix's verification before publishing", code: "not_live")
+        if @fix
+          unless @fix.succeeded? && !@fix.diff_pending? && @fix.diff.to_s.start_with?("diff --git ")
+            raise DraftPullRequestPublisher::Refused.new("Wait for the coding agent to finish and produce a reviewable diff", code: "not_live")
           end
+          record.code_session = @fix_root
           room = DraftPullRequest::MAX_BODY_CHARACTERS - (record.body.present? ? record.body.length + 2 : 0)
-          section = EvaluationFixComparison.new(session).pull_request_body(mount: "#{request.base_url}#{request.script_name}", limit: room)
+          section = EvaluationFixComparison.new(@fix).pull_request_body(mount: "#{request.base_url}#{request.script_name}", limit: room)
           record.body = [ record.body.presence, section.presence ].compact.join("\n\n")
         end
         assign_owner(record)
@@ -101,6 +104,17 @@ module ActionAgent
         @sandbox = scope.find_by!(session_id: params[:sandbox_id])
       end
 
+      def set_fix
+        runs = EvaluationRun.where(evaluation: Evaluation.where(agent: owner_agents))
+        @fix = @sandbox.code_sessions.where(evaluation_run: runs).find(params[:code_session_id])
+        @fix_root = @fix.fix_root
+      end
+
+      def pull_requests
+        scope = @sandbox.draft_pull_requests
+        @fix ? scope.where(code_session_id: @fix_root.id) : scope
+      end
+
       def publisher
         @publisher ||= DraftPullRequestPublisher.new(@sandbox, user: current_user)
       end
@@ -108,10 +122,11 @@ module ActionAgent
       # A new commit goes only onto the branch of a pull request that is open
       # on GitHub: a branch without one is opened first (see #open_branch).
       def update_latest
-        record = @sandbox.draft_pull_requests.recent.where.not(head_commit: nil).first
+        record = pull_requests.recent.where.not(head_commit: nil).first
         if record.nil?
           return render json: { error: "Nothing was published from this sandbox yet", code: "nothing_published" }, status: :unprocessable_entity
         end
+        DraftPullRequestPublisher.refresh_status!(record) if @fix && record.opened?
         unless record.opened?
           return render json: { error: "The branch #{record.branch} has no pull request yet. Open one for it first", code: "not_opened" },
             status: :unprocessable_entity
@@ -132,7 +147,7 @@ module ActionAgent
       # Opens a pull request for the branch of the latest publish, which was
       # pushed without one: a draft, or with +regular+ a regular one.
       def open_branch(regular:)
-        record = @sandbox.draft_pull_requests.recent.first
+        record = pull_requests.recent.first
         unless record&.branch_only?
           return render json: { error: "No branch of this sandbox is waiting to be opened as a pull request", code: "nothing_published" },
             status: :unprocessable_entity
@@ -167,11 +182,17 @@ module ActionAgent
         record.assign_attributes(status: "queued", credential_kind: credential.kind, error_code: nil, error_message: nil)
         return render json: { error: record.errors.full_messages.to_sentence }, status: :unprocessable_entity unless record.valid?
 
-        busy = nil
+        busy = linked = nil
         @sandbox.with_lock do
           @sandbox.draft_pull_requests.fail_stalled!
           busy = @sandbox.draft_pull_requests.where(status: %w[queued publishing]).first
-          record.save! unless busy
+          if @fix && record.new_record?
+            linked = pull_requests.recent.where.not(head_commit: nil).first
+          end
+          record.save! unless busy || linked
+        end
+        if linked
+          return render json: { error: "This fix already has a published branch", code: "already_published", pull_request: linked.summary }, status: :conflict
         end
         if busy
           return render json: { error: "A publish from this sandbox is already #{busy.status}", pull_request: busy.summary },

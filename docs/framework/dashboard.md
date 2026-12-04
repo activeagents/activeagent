@@ -2318,6 +2318,44 @@ ActionAgent.configure do |config|
 end
 ```
 
+### Use a CLI login for development evaluations
+
+On a single-user development install, the scenario suite's **Replay with**
+menu offers **OpenAI via Codex** and **Claude Code**. Install the CLI you
+intend to use. Include the `openai` gem in the host bundle for the message
+and tool types used by both runners. Choose the local backend and enable
+the login you want in the host app's initializer.
+
+```ruby
+if Rails.env.development?
+  ActionAgent.configure do |config|
+    config.sandbox_service = :local
+    config.codex_auth = :local_login
+    config.claude_code_auth = :local_login
+  end
+end
+```
+
+Restart Rails and its job worker. As the OS user running both, use
+`codex login` to sign in with ChatGPT or `claude auth login` to sign in
+with Claude. The menu reports each CLI's readiness and offers a status
+refresh after sign-in. Each scenario runs with the selected CLI and the
+evaluated agent's instructions and tools. To score the answer with an
+independent CLI session, open **Judge for next run**, choose a runner, and
+save. For example, Codex can answer and Claude Code can judge the answer
+against an LLM criterion. Choose **Configured judge** to restore the suite's
+usual judge. Rule-based criteria keep their existing scoring. The report
+records measured tokens and leaves the dollar cost unknown when the login
+supplies no per-call charge.
+
+The **Draft PR** action on a suggested fix has its own coding-agent choice.
+Choose a project checkout and a coding agent to work on the fix, then
+review the changed files before publishing the draft. Reopen the suggestion
+to inspect the sandbox, follow the affected scenarios' verification run
+and see when the linked pull request is ready for review, merged or closed.
+
+### Codex checkout sessions
+
 Codex runs with `codex exec --json --sandbox workspace-write --config
 'approval_policy="never"' --color never -`; a later turn of a conversation
 runs `codex exec resume --json --config 'sandbox_mode="workspace-write"'
