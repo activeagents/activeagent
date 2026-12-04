@@ -126,6 +126,51 @@ config.active_agent.telemetry = {
 | `environment` | String | `Rails.env` | Environment name |
 | `resource_attributes` | Hash | `{}` | Custom trace attributes |
 | `redact_attributes` | Array | `["password", "secret", ...]` | Keys to redact |
+| `protocol` | String | `native` | `otlp` sends traces as OpenTelemetry OTLP/HTTP JSON instead (activeagents-telemetry 0.4 or later) |
+| `headers` | Hash | `{}` | Extra request headers, for a collector that authenticates with something other than a Bearer token (activeagents-telemetry 0.4 or later) |
+
+## OpenTelemetry
+
+Telemetry speaks OpenTelemetry's wire protocol (OTLP over HTTP) in both
+directions. Both need activeagents-telemetry 0.4 or later.
+
+### Sending traces to an OpenTelemetry collector
+
+Set `protocol: otlp` and point `endpoint` at the collector's traces URL.
+Traces then go to the collector, or to any vendor that takes OTLP, instead
+of an ActiveAgent dashboard:
+
+```yaml
+# config/active_agent.yml
+production:
+  telemetry:
+    enabled: true
+    protocol: otlp
+    endpoint: http://localhost:4318/v1/traces
+    headers:
+      x-honeycomb-team: <%= Rails.application.credentials.dig(:honeycomb, :api_key) %>
+```
+
+An `api_key` is optional here; when set it is still sent as a Bearer token.
+Spans are named and attributed by the OpenTelemetry
+[GenAI semantic conventions](https://github.com/open-telemetry/semantic-conventions-genai):
+the `llm.generate` span becomes `chat <model>` with
+`gen_ai.usage.input_tokens` and `gen_ai.usage.output_tokens`, a tool span
+becomes `execute_tool <name>`, and the root span becomes
+`invoke_agent <AgentClass>`. The framework's own attributes are kept beside
+them. Those conventions are still marked Development upstream, so attribute
+names may change.
+
+The body is OTLP/JSON, to one endpoint: a configuration reports to a
+collector or to a dashboard, not both. To have both, send to a collector and
+let it forward.
+
+### Receiving traces from OpenTelemetry
+
+The hosted platform and the `actionagent` dashboard accept OTLP at their
+trace endpoint, so an application in any language can report with its own
+OpenTelemetry exporter. See
+[Getting traces in from OpenTelemetry](/framework/self-hosted-observability#getting-traces-in-from-opentelemetry).
 
 ## Trace Structure
 

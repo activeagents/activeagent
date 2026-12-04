@@ -229,21 +229,14 @@ module ActionAgent
       end
     end
 
+    # The most spans one OpenTelemetry trace may hold. A trace arrives over
+    # many requests and nothing says which is the last, so a span beyond
+    # this is dropped rather than letting one runaway trace grow a row
+    # without bound.
+    MAX_OTLP_SPANS = 2_000
+
     def self.create_from_payload(trace, sdk_info = {}, account: nil, agent: nil)
       spans = trace["spans"] || []
-      root_span = spans.find { |s| s["parent_span_id"].nil? } || spans.first || {}
-
-      total_duration = root_span["duration_ms"]
-      total_input, total_output, total_thinking = token_totals(spans)
-
-      # Extract agent info from root span attributes
-      attributes = root_span["attributes"] || {}
-      agent_class = attributes["agent.class"]
-      agent_action = attributes["agent.action"]
-
-      # Find any error message
-      error_span = spans.find { |s| s["status"] == STATUS_ERROR }
-      error_message = error_span&.dig("attributes", "error.message")
 
       attrs = {
         trace_id: trace["trace_id"],
@@ -253,14 +246,7 @@ module ActionAgent
         spans: spans,
         resource_attributes: trace["resource_attributes"],
         sdk_info: sdk_info,
-        total_duration_ms: total_duration,
-        total_input_tokens: total_input,
-        total_output_tokens: total_output,
-        total_thinking_tokens: total_thinking,
-        status: root_span["status"] || STATUS_UNSET,
-        agent_class: agent_class,
-        agent_action: agent_action,
-        error_message: error_message
+        **derived_attributes(spans)
       }
 
       # Add account if in multi-tenant mode
@@ -286,6 +272,100 @@ module ActionAgent
       end
     end
 
+
+    # The columns a trace derives from its spans: totals, status, the agent
+    # it belongs to and the first error.
+    #
+    # @return [Hash]
+    # @api private
+    def self.derived_attributes(spans)
+      root_span = spans.find { |s| s["parent_span_id"].nil? } || spans.first || {}
+      total_input, total_output, total_thinking = token_totals(spans)
+
+      # Extract agent info from root span attributes
+      attributes = root_span["attributes"] || {}
+
+      # Find any error message
+      error_span = spans.find { |s| s["status"] == STATUS_ERROR }
+
+      {
+        total_duration_ms: root_span["duration_ms"],
+        total_input_tokens: total_input,
+        total_output_tokens: total_output,
+        total_thinking_tokens: total_thinking,
+        status: root_span["status"] || STATUS_UNSET,
+        agent_class: attributes["agent.class"],
+        agent_action: attributes["agent.action"],
+        error_message: error_span&.dig("attributes", "error.message")
+      }
+    end
+
+    # Stores a trace that arrived over OpenTelemetry's protocol (decoded by
+    # ActiveAgents::Telemetry::OTLP), or adds its spans to the trace already
+    # stored under that id.
+    #
+    # Unlike the native reporter, which sends a trace once and whole, an
+    # OpenTelemetry exporter sends spans as they end: one trace arrives over
+    # several requests, children before their parents. So a second arrival
+    # is more of the same trace, not a duplicate to skip.
+    #
+    # @param trace [Hash] one of OTLP.decode's traces
+    # @param sdk_info [Hash] the decode result's sdk
+    # @param account [Object, nil] the tenant, in multi-tenant mode
+    # @return [TelemetryTrace]
+    def self.ingest_otlp(trace, sdk_info = {}, account: nil)
+      scope = where(trace_id: trace["trace_id"])
+      scope = scope.where(account: account) if ActionAgent.multi_tenant? && account
+
+      existing = scope.first
+      existing ||= begin
+        return create_from_payload(trace, sdk_info, account: account)
+      rescue ActiveRecord::RecordNotUnique
+        # Another request carrying spans of this trace stored it first.
+        scope.first!
+      end
+
+      # Only a trace that itself arrived over OTLP grows. One the native
+      # reporter or a dashboard run stored is complete, and a second arrival
+      # under its id is skipped, as native ingest skips it.
+      return existing unless existing.otlp?
+
+      existing.absorb_otlp_spans!(trace["spans"])
+    end
+
+    # Whether this trace arrived over OpenTelemetry's protocol.
+    def otlp?
+      sdk_info.is_a?(Hash) && sdk_info["protocol"] == "otlp"
+    end
+
+    # Adds later-arriving spans of this OpenTelemetry trace and recomputes
+    # everything derived from them. Locks the row: two requests carrying
+    # spans of one trace are often processed at the same moment.
+    #
+    # @param incoming [Array<Hash>] spans in the native format
+    # @return [self]
+    def absorb_otlp_spans!(incoming)
+      with_lock do
+        known = Array(spans).to_h { |span| [ span["span_id"], true ] }
+        room = [ MAX_OTLP_SPANS - known.size, 0 ].max
+        fresh = Array(incoming).reject { |span| known[span["span_id"]] }.first(room)
+        replaced = Array(incoming).select { |span| known[span["span_id"]] }
+
+        merged = ActiveAgents::Telemetry::OTLP::Assembler.merge(
+          { "trace_id" => trace_id, "service_name" => service_name, "spans" => spans },
+          replaced + fresh
+        )
+        update!(
+          spans: merged["spans"],
+          timestamp: Time.parse(merged["timestamp"]),
+          **self.class.derived_attributes(merged["spans"])
+        )
+      end
+
+      AgentRegistrar.call(self)
+      attach_agent_version!
+      self
+    end
 
     # The input, output and thinking tokens +spans+ add up to.
     #

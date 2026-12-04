@@ -109,10 +109,18 @@ module ActiveAgent
 
         input = parameters[:input]
         inputs = input.is_a?(Array) ? input : [ input ]
+        input_tokens = nil
 
         data = inputs.map.with_index do |text, index|
           embedding_model = ruby_llm_v2? ? @ruby_llm_model : model_id
           embedding = @ruby_llm_provider.embed(text, model: embedding_model, dimensions: parameters[:dimensions])
+          count = if ruby_llm_v2?
+            embedding.tokens&.input
+          else
+            # RubyLLM 1.x also uses zero when the provider omitted usage.
+            embedding.input_tokens if embedding.input_tokens&.positive?
+          end
+          input_tokens = (input_tokens || 0) + count if count
 
           {
             object: "embedding",
@@ -121,11 +129,13 @@ module ActiveAgent
           }
         end
 
-        {
+        response = {
           object: :list,
           data: data,
           model: model_id
         }
+        response[:usage] = { input_tokens: input_tokens, total_tokens: input_tokens } if input_tokens
+        response
       end
 
       # Processes streaming chunks from RubyLLM.
@@ -265,19 +275,21 @@ module ActiveAgent
 
       # Returns true if tool_choice forces any tool to be used.
       #
-      # Handles both string ("required") and hash ({name: "..."}) formats.
+      # Accepts "required" or :required, as ruby_llm_tool_prefs does.
       #
       # @return [Boolean]
       def tool_choice_forces_required?
-        request.tool_choice == "required"
+        request.tool_choice.to_s == "required"
       end
 
-      # Returns [true, name] if tool_choice forces a specific tool.
+      # Returns [true, name] if tool_choice forces a specific tool. The name
+      # is a String, like the names extract_used_function_names returns,
+      # whether the choice gave it as a String or a Symbol.
       #
       # @return [Array<Boolean, String|nil>]
       def tool_choice_forces_specific?
         if request.tool_choice.is_a?(Hash)
-          [ true, request.tool_choice[:name] ]
+          [ true, request.tool_choice[:name]&.to_s ]
         else
           [ false, nil ]
         end
@@ -365,11 +377,12 @@ module ActiveAgent
       def build_ruby_llm_messages(parameters)
         messages = []
 
-        # Add system instructions
-        if parameters[:instructions].present?
+        # Add system instructions, one message each: RubyLLM takes only a
+        # String as content, and instructions may be an Array
+        Array(parameters[:instructions]).compact_blank.each do |instruction|
           messages << ::RubyLLM::Message.new(
             role: :system,
-            content: parameters[:instructions]
+            content: instruction
           )
         end
 
@@ -519,7 +532,7 @@ module ActiveAgent
           proxy = RubyLLM::ToolProxy.new(
             name: func[:name],
             description: func[:description] || "",
-            parameters: func[:parameters] || {}
+            parameters: func[:parameters] || func[:input_schema] || {}
           )
           hash[proxy.name] = proxy
         end
