@@ -21,7 +21,12 @@ function connectionLabel(runner, auth, credentialMode) {
   return runner === 'codex' ? 'OpenAI API key' : 'Anthropic API key';
 }
 
-function FixProgress({ session }) {
+function checkoutEnded(sandbox) {
+  return sandbox && (['completed', 'expired', 'failed'].includes(sandbox.status) || Date.parse(sandbox.expires_at) <= Date.now());
+}
+const checkoutReady = sandbox => sandbox?.status === 'ready' && !checkoutEnded(sandbox);
+
+function FixProgress({ session, checkoutUnavailable }) {
   const verification = session.verification || {};
   const pr = session.pull_request;
   const reviewable = session.status === 'succeeded' && session.diff;
@@ -31,7 +36,7 @@ function FixProgress({ session }) {
   const stages = [
     ['Development', session.status, statusTone(session.status)],
     ['Evaluation', evalLabel, verification.error ? 'error' : statusTone(verification.status)],
-    ['Pull request', prStatus?.label || (reviewable ? 'Ready to draft' : 'No PR yet'),
+    ['Pull request', prStatus?.label || (reviewable && !checkoutUnavailable ? 'Ready to draft' : 'No PR yet'),
       ({ success: 'success', error: 'error', progress: 'info' })[prStatus?.tone] || 'muted'],
   ];
   return <dl aria-label="Fix progress" className="aa-fix-progress">
@@ -73,7 +78,7 @@ export default function ImplementFixButton({ item, evaluation, run }) {
   const load = useCallback(async () => {
     const data = await loadFixWorkspace(endpoint);
     setContext(data);
-    setSandboxId((current) => current || data.sandboxes?.find((sandbox) => sandbox.status === 'ready')?.session_id || '');
+    setSandboxId((current) => current || data.sandboxes?.find(checkoutReady)?.session_id || '');
     return data;
   }, [endpoint]);
   useEffect(() => {
@@ -89,8 +94,19 @@ export default function ImplementFixButton({ item, evaluation, run }) {
   }, [load, open, evaluation?.id, run?.id]);
   if (!evaluation?.id || !run?.id || !['fault', 'instruction'].includes(item.kind)) return null;
   const sessions = (context?.code_sessions || []).filter((session) => sameFix(session.fix_item, item));
-  const session = sessions.find((candidate) => candidate.id === sessionId) || sessions[0];
-  const sandbox = context?.sandboxes?.find((candidate) => candidate.session_id === (session?.sandbox_session_id || sandboxId));
+  const sandboxes = context?.sandboxes || [];
+  const readySandboxes = sandboxes.filter(checkoutReady);
+  const lookupSandbox = id => sandboxes.find(candidate => candidate.session_id === id);
+  // One live attempt or published branch is enough to keep this fix on its current workflow.
+  const canReplaceCheckout = sessions.length > 0 && sessions.every(attempt => {
+    const pr = attempt.pull_request;
+    return checkoutEnded(lookupSandbox(attempt.sandbox_session_id))
+      && (!pr || (pr.status === 'failed' && !pr.head_commit && !pr.number && !pr.url));
+  });
+  const replacing = sessionId === 'new' && canReplaceCheckout;
+  const session = replacing ? null : sessions.find(candidate => candidate.id === sessionId) || sessions[0];
+  const selectedCheckout = lookupSandbox(session?.sandbox_session_id || sandboxId);
+  const sandbox = session || (selectedCheckout && !checkoutEnded(selectedCheckout)) ? selectedCheckout : readySandboxes[0];
   const active = session && (['queued', 'running'].includes(session.status) || (session.status === 'succeeded' && session.diff && !session.verification?.error && !['complete', 'failed'].includes(session.verification?.status)));
   const runners = context?.runners || {};
   const runnerIds = Object.keys(RUNNER_LABEL);
@@ -100,7 +116,7 @@ export default function ImplementFixButton({ item, evaluation, run }) {
   const credentialMode = sandbox?.claude_login?.credential_mode;
   const needsSandboxLogin = runner === 'claude_code' && auth?.mode === 'sandbox_login';
   const connected = auth?.supported && (needsSandboxLogin ? Boolean(credentialMode) : auth.connected);
-  const canStart = sandbox?.status === 'ready' && connected && context.supported && !auth.refusal && !active && !busy;
+  const canStart = checkoutReady(sandbox) && connected && context.supported && !auth.refusal && !active && !busy;
   // A runner receives its sidecar credentials when its turn starts. Bring up
   // the browser before launching the turn so the viewer and runner share it.
   const prepareBrowser = async () => {
@@ -122,7 +138,7 @@ export default function ImplementFixButton({ item, evaluation, run }) {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           runner, evaluation_run_id: run.id, previous_code_session_id: previous?.id,
-          fix_item: { target: previous?.fix_item?.target, kind: item.kind, fault: item.fault, quote: item.quote, scenario_keys: item.scenario_keys, models: item.models },
+          fix_item: { target: (previous || (replacing && sessions[0]))?.fix_item?.target, kind: item.kind, fault: item.fault, quote: item.quote, scenario_keys: item.scenario_keys, models: item.models },
         }),
       });
       const data = await response.json();
@@ -133,7 +149,7 @@ export default function ImplementFixButton({ item, evaluation, run }) {
     finally { setBusy(false); }
   };
   const reevaluate = async () => {
-    if (busy || sandbox?.status !== 'ready' || !item.scenario_keys?.length) return;
+    if (busy || !checkoutReady(sandbox) || !item.scenario_keys?.length) return;
     const models = item.models?.length ? item.models : selectionModelLabels(run);
     if (!models.length) { setError('The original models were not recorded for this fix.'); return; }
     setBusy(true);
@@ -166,10 +182,10 @@ export default function ImplementFixButton({ item, evaluation, run }) {
   };
   const refresh = () => load().catch((e) => setError(e.message));
   const completedPR = ['merged', 'closed'].includes(session?.pull_request?.state);
-  const canRetry = session && !active && !completedPR && sandbox?.status === 'ready';
+  const canRetry = session && !active && !completedPR && checkoutReady(sandbox);
   const fixText = item.quote || item.recommendation;
   const scenarioCount = item.scenario_keys?.length || 0;
-  const tracked = context ? Boolean(session) : item.attempts?.some(scope => sameFix({ ...item, ...scope }, item));
+  const tracked = context ? sessions.length > 0 : item.attempts?.some(scope => sameFix({ ...item, ...scope }, item));
   return <>
     <button type="button" data-testid="fix-draft-pr" className="aa-fix-launch" title="Open this fix in a checkout sandbox" onClick={() => { setOpen(true); setError(null); }}>
       {fixText && <span>{fixText}</span>}
@@ -181,22 +197,29 @@ export default function ImplementFixButton({ item, evaluation, run }) {
         <p style={{ ...note, marginTop: 6 }}>{evaluation.name} · {scenarioCount} {scenarioCount === 1 ? 'scenario' : 'scenarios'} · {item.models?.join(', ') || 'original models'}</p>
       </div>
       {!context && !error && <p role="status">Loading fix workspace…</p>}
+      {(sessions.length > 1 || replacing) && <label className="aa-fix-label">Fix attempt
+        <select style={loginInputStyle} value={replacing ? 'new' : session.id} onChange={(e) => { setSessionId(Number(e.target.value)); setChosenRunner(''); }}>
+          {replacing && <option value="new">New checkout</option>}
+          {sessions.map((attempt) => <option key={attempt.id} value={attempt.id}>#{attempt.id} · {RUNNER_LABEL[attempt.runner] || 'Claude Code'} · {attempt.status}</option>)}
+        </select>
+      </label>}
       {session && <>
-        {sessions.length > 1 && <label className="aa-fix-label">Fix attempt
-          <select style={loginInputStyle} value={session.id} onChange={(e) => { setSessionId(Number(e.target.value)); setChosenRunner(''); }}>
-            {sessions.map((attempt) => <option key={attempt.id} value={attempt.id}>#{attempt.id} · {RUNNER_LABEL[attempt.runner] || 'Claude Code'} · {attempt.status}</option>)}
-          </select>
-        </label>}
-        <FixProgress session={session} />
+        <FixProgress session={session} checkoutUnavailable={checkoutEnded(sandbox)} />
         <div className="aa-fix-links">
           <a href={dashboardPath(conversationPath(session.conversation_id || session.id))}>Open sandbox session</a>
           {session.pull_request?.url && <a href={session.pull_request.url} target="_blank" rel="noreferrer">View PR #{session.pull_request.number} on GitHub</a>}
         </div>
       </>}
+      {session && canReplaceCheckout && context?.project && <div style={loginPanelStyle}>
+        <p style={note}>This checkout has ended. Start a fresh attempt from the repository and keep this attempt’s transcript and results here.</p>
+        <Button size="sm" disabled={busy || !context.supported} onClick={() => {
+          setSessionId('new'); setSandboxId(readySandboxes[0]?.session_id || ''); setChosenRunner(session.runner || ''); setError(null);
+        }}>Start in another checkout</Button>
+      </div>}
       {!session && context?.project && !context.supported && <p role="alert">This backend cannot refresh the checkout for verification.</p>}
-      {!session && context?.sandboxes?.some((candidate) => candidate.status === 'ready') && <label className="aa-fix-label">Checkout sandbox
-        <select style={loginInputStyle} value={sandboxId} onChange={(event) => setSandboxId(event.target.value)}>
-          {context.sandboxes.filter((candidate) => candidate.status === 'ready').map((candidate) => <option key={candidate.session_id} value={candidate.session_id}>{candidate.repository} · {candidate.repository_ref} · {candidate.session_id.slice(0, 8)}</option>)}
+      {!session && readySandboxes.length > 0 && <label className="aa-fix-label">Checkout sandbox
+        <select style={loginInputStyle} value={sandbox?.session_id || ''} onChange={(event) => setSandboxId(event.target.value)}>
+          {readySandboxes.map((candidate) => <option key={candidate.session_id} value={candidate.session_id}>{candidate.repository} · {candidate.repository_ref} · {candidate.session_id.slice(0, 8)}</option>)}
         </select>
       </label>}
       {context && !sandbox && !session && <div style={loginPanelStyle}>
@@ -223,7 +246,7 @@ export default function ImplementFixButton({ item, evaluation, run }) {
         {auth?.refusal && auth.supported && <p style={note}>{auth.refusal}</p>}
         {!connected && <a href={dashboardPath('/settings?tab=integrations')}>Coding agent settings</a>}
       </div>}
-      {sandbox?.status === 'ready' && needsSandboxLogin && (!session || canRetry) && <SandboxClaudeLogin sandbox={sandbox} onChange={load} />}
+      {checkoutReady(sandbox) && needsSandboxLogin && (!session || canRetry) && <SandboxClaudeLogin sandbox={sandbox} onChange={load} />}
       {!session && sandbox && <div>
         <Button variant="primary" onClick={() => implement()} disabled={!canStart}>{busy ? 'Starting…' : `Start fix with ${RUNNER_LABEL[runner]}`}</Button>
         <p style={{ ...note, marginTop: 8 }}>The coding agent edits this checkout. Review its changes to open a draft PR, and follow the affected scenarios here.</p>
@@ -242,14 +265,14 @@ export default function ImplementFixButton({ item, evaluation, run }) {
         {session.error_message && <p role="alert" style={note}>{session.error_message}</p>}
         {session.result && <p style={{ ...note, whiteSpace: 'pre-wrap' }}>{session.result}</p>}
         {session.diff && <details><summary>Review code changes</summary><pre style={{ ...loginPanelStyle, maxHeight: 240, overflow: 'auto', fontSize: 12 }}>{session.diff}</pre></details>}
-        {sandbox && ((session.status === 'succeeded' && session.diff) || session.pull_request) &&
+        {sandbox && ((!checkoutEnded(sandbox) && session.status === 'succeeded' && session.diff) || session.pull_request) &&
           <DraftPullRequestPanel key={`pr-${session.id}`} sandbox={sandbox} codeSession={session} />}
-        <FixVerification key={`eval-${session.id}`} session={session} evaluationId={evaluation.id} sandboxId={sandbox?.status === 'ready' ? sandbox.session_id : null}
+        <FixVerification key={`eval-${session.id}`} session={session} evaluationId={evaluation.id} sandboxId={checkoutReady(sandbox) ? sandbox.session_id : null}
           onRetry={canRetry && canStart ? () => implement(session) : undefined} />
       </>}
-      {sandbox?.status === 'ready' && context?.browser_modes?.length > 0 &&
+      {checkoutReady(sandbox) && context?.browser_modes?.length > 0 &&
         <BrowserPanel key={sandbox.session_id} sandbox={sandbox} modes={context.browser_modes} watchOnOpen handBackLabel="Hand back to agent" onChange={refresh} />}
-      {sandbox?.runtime_server_key && sandbox.status === 'ready' && !active && (
+      {sandbox?.runtime_server_key && checkoutReady(sandbox) && !active && (
         rerun?.sandboxId === sandbox.session_id
           ? <a href={dashboardPath(`/evaluations/${evaluation.id}/runs/${rerun.id}`)}>Open reevaluation run</a>
           : <Button size="sm" onClick={reevaluate} disabled={busy || !item.scenario_keys?.length}>Reevaluate current checkout</Button>

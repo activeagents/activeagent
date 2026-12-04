@@ -1656,12 +1656,11 @@ sandboxes or accept `claude setup-token` as a dashboard credential.
 
 ### Implement an evaluation fix
 
-On a completed scenario run, choose **Open fix in sandbox** on a finding.
-The dialog brings the recommendation and its affected scenarios into the
-evaluation project's checkout. Select a ready checkout or start one from
-the linked project. Connect Claude if prompted. **Apply fix and reevaluate**
-opens a coding session with the recommendation, failure evidence and
-original evaluation expectations.
+On a completed scenario run, choose **Draft PR** on a finding. Select a
+ready checkout or start one from the linked project. Pick **OpenAI Codex**
+or **Claude Code** under **Coding agent** and start the fix. The coding
+session receives the recommendation, the failures and the expectations
+for the affected scenarios.
 
 On a backend with browser support you can watch the checkout, take control
 to test the user experience, then hand it back to the agent in the same
@@ -1677,12 +1676,16 @@ are refused, rather than silently changing the test. Further edits in that
 checkout wait for verification. Failures are shown on the card and session.
 
 The review panel compares pass/fail, scores and faults, with fixed and regressed
-counts and links to both runs. **Re-run the full suite** is explicit.
-**Try again** creates a new session using the original brief, previous diff
-and verification results; no persistent CLI process is required. **Open draft
-PR** uses the existing permission and diff-review gates and includes both run
-links, the comparison table and session summary. Verification never publishes
-a PR automatically.
+counts and links to both runs. **Try again** passes the original brief,
+previous diff and verification results into the next coding session.
+Once the agent finishes editing, **Review and draft PR** lets you choose
+the changed files and publish a draft, including while verification runs.
+The PR description links back to the evaluation evidence. From the
+finding, **Track fix** shows the coding session, latest verification
+results and linked GitHub PR, including its merged or closed state.
+If the checkout ends before publication, choose **Start in another checkout**
+to select a sandbox for a fresh attempt. The earlier transcript and verification results
+remain available in the attempt selector.
 
 API additions (under the engine mount):
 
@@ -1692,7 +1695,7 @@ API additions (under the engine mount):
 | `POST /api/sandboxes/:id/claude_login/code` | Submit `claude_login_code` once; parameters are filtered |
 | `GET /api/evaluations/:id/runs/:run_id/fixes` | Owned project checkouts, authentication state and linked sessions |
 | `POST /api/sandboxes/:id/code_sessions` | Optional `evaluation_run_id`, `fix_item` and `previous_code_session_id`; the server builds the prompt |
-| `POST /api/sandboxes/:id/pull_request` | Optional verified `code_session_id` adds evaluation evidence to the draft description |
+| `POST /api/sandboxes/:id/pull_request` | A completed fix's `code_session_id` links the draft to its root attempt and adds evaluation evidence to the description |
 
 
 ::: warning Claude subscription tokens are not accepted

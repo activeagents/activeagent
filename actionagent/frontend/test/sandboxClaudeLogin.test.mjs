@@ -34,9 +34,13 @@ before(async () => {
       fixes.code_sessions[0].status = 'cancelled';
       body = { code_session: fixes.code_sessions[0] };
     }
+    if (url === '/api/projects/1/boot' && method === 'POST') {
+      fixes.sandboxes.unshift(sandbox);
+      body = { sandbox };
+    }
     if (url === '/api/sandboxes/fixture/code_sessions' && method === 'POST') {
       const { runner, fix_item, evaluation_run_id } = JSON.parse(init.body);
-      fixes.code_sessions = [{ id: 41, runner, fix_item, evaluation_run_id, status: 'queued', sandbox_session_id: sandbox.session_id }];
+      fixes.code_sessions.unshift({ id: 41, runner, fix_item, evaluation_run_id, status: 'queued', sandbox_session_id: sandbox.session_id });
       body = { code_session: fixes.code_sessions[0] };
     }
     if (url === '/api/sandboxes/fixture/pull_request?code_session_id=41') {
@@ -186,6 +190,54 @@ test('a fix uses the selected runner, drafts during verification and restores th
     assert.equal(button(node, 'Review and draft PR'), undefined);
     assert.equal(button(node, 'Update draft PR'), undefined);
   } finally { await views.act(async () => mounted.unmount()); node.remove(); fixes = null; }
+});
+
+test('an expired fix can start a fresh checkout and keeps its earlier transcript and verification', async () => {
+  requests = [];
+  const attempt = { id: 12, evaluation_run_id: 7, runner: 'codex', fix_item: { ...item, target: 'ux' }, sandbox_session_id: 'ended',
+    status: 'succeeded', diff: '+previous', result: 'Previous implementation', verification: { status: 'complete', run_id: 8 } };
+  fixes = { project: { id: 1 }, supported: true, sandboxes: [{ ...sandbox, session_id: 'ended', expires_at: '2020-01-01T00:00:00Z' }],
+    code_sessions: [attempt], runners: { codex: { mode: 'local_login', supported: true, connected: true } } };
+  const node = document.body.appendChild(document.createElement('div'));
+  let mounted;
+  await views.act(async () => { mounted = views.mount(node, 'fix', { item, evaluation: { id: 1, name: 'Support' }, run: { id: 7 } }); });
+  try {
+    await click(fixButtons(node)[0]);
+    await click(await waitFor(() => button(node, 'Start in another checkout')));
+    assert.equal(requests.filter(request => request.method === 'POST').length, 0);
+    await click(button(node, 'Start checkout sandbox'));
+    await click(await waitFor(() => button(node, 'Start fix with OpenAI Codex')));
+    const writes = requests.filter(request => request.method === 'POST');
+    assert.deepEqual(writes.map(request => request.url), ['/api/projects/1/boot', '/api/sandboxes/fixture/code_sessions']);
+    const payload = JSON.parse(writes[1].body);
+    assert.equal(payload.previous_code_session_id, undefined);
+    assert.equal(payload.fix_item.target, 'ux');
+    assert.equal(payload.evaluation_run_id, 7);
+    await waitFor(() => node.querySelector('a[href="/interactions/code-41"]'));
+    const select = [...node.querySelectorAll('label')].find(label => label.textContent.includes('Fix attempt')).querySelector('select');
+    await views.act(async () => { select.value = '12'; select.dispatchEvent(new window.Event('change', { bubbles: true })); });
+    assert.ok(node.querySelector('a[href="/interactions/code-12"]'));
+    assert.match(node.textContent, /Previous implementation/);
+    assert.ok(node.querySelector('a[href="/evaluations/1/runs/8"]'));
+    assert.equal(button(node, 'Start in another checkout'), undefined);
+  } finally { await views.act(async () => mounted.unmount()); node.remove(); fixes = null; }
+});
+
+test('an ended checkout keeps a published branch or pending publish attached to the same fix', async () => {
+  for (const pull_request of [{ status: 'failed', head_commit: 'captured' }, { status: 'publishing' }]) {
+    requests = [];
+    fixes = { project: { id: 1 }, supported: true, sandboxes: [{ ...sandbox, status: 'completed' }], runners: {},
+      code_sessions: [{ id: 12, runner: 'codex', fix_item: item, status: 'succeeded', sandbox_session_id: 'fixture', pull_request }] };
+    const node = document.body.appendChild(document.createElement('div'));
+    let mounted;
+    await views.act(async () => { mounted = views.mount(node, 'fix', { item, evaluation: { id: 1 }, run: { id: 7 } }); });
+    try {
+      await click(fixButtons(node)[0]);
+      await waitFor(() => node.querySelector('a[href="/interactions/code-12"]'));
+      assert.equal(button(node, 'Start in another checkout'), undefined);
+      assert.equal(requests.filter(request => request.method === 'POST').length, 0);
+    } finally { await views.act(async () => mounted.unmount()); node.remove(); fixes = null; }
+  }
 });
 
 test('a sign-in that completes without a Claude subscription stops polling and says why', async () => {
