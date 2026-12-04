@@ -118,7 +118,8 @@ and a run whose worker dies stays running as before.
   but its text is shortened now.
 - **Rule criteria score between 0 and 1** (`activeagent`, `actionagent`). In
   a dashboard evaluation over sampled traffic, `min_length` with
-  `chars: 0` scored an empty answer as `NaN`, and a negative `ms` or
+  `chars: 0` failed the whole run on an empty answer (`ArgumentError:
+  comparison of Float with NaN failed`), and a negative `ms` or
   `output_tokens` gave `max_latency_ms` or `token_budget` a negative
   score, as it also did in scenario evaluations. A non-positive threshold
   now scores like the smallest one that means anything. Sampled
