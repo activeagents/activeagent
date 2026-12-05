@@ -120,6 +120,14 @@ prompts, since cache reads and writes are now counted.
   `tool_choice: "required"` or a named tool was ignored and a generation
   could finish without calling a tool. It is now passed as RubyLLM's
   `tool_prefs`, and still cleared once the tool has been used.
+- **`delegation_budget` applies its rates, timeout and policy**
+  (`activeagent`). The runner read only the delegation's own budget, so an
+  agent-wide `rates:` priced nothing and its `max_cost` never fired, an
+  agent-wide `timeout:` was never enforced, and an agent-wide
+  `on_exceeded: :raise` still stopped quietly when a delegation reached a
+  shared limit, timed out or paused for input. A delegation now uses the
+  agent-wide rates and policy unless its own budget sets them, and a call
+  is cut off at the shorter of the two timeouts.
 - **A streamed Mock prompt reports why it stopped** (`activeagent`). The
   mock emitted `end_turn` in its stream but never recorded it, so
   `response.finish_reason` was `nil` after a streamed prompt, as it was not
