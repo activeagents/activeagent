@@ -15,6 +15,7 @@
 | `37ff6b89` | #756 `embed_with` switch starts from the new provider | fork branch |
 | `1b961f4e` | #747 evaluation reports, scenario pages, suggested fixes to draft PR | `97ed9dd7` |
 | `493afb71` | #748 feedback as a review signal, and #757 judge checked against people | `808bfc8e` |
+| `386d761b` | #758 streamed parallel tool calls with a repeated `index` | fork branch |
 
 Each pull request's own commits are kept, so merging this branch marks
 them merged.
@@ -43,7 +44,8 @@ was renumbered on #748's own branch before this merge.
 
 ### Changelog
 
-The four fixes wrote their entries into the `[1.9.10]` section, which had
+#758 had no changelog entry; one is added under `[1.10.0]`. Four of the
+other fixes wrote their entries into the `[1.9.10]` section, which had
 shipped. They are under `[1.10.0]`, and the `[1.9.10]` section is
 byte-for-byte what `v1.9.10` carries.
 
@@ -57,7 +59,5 @@ configuration, as `JudgeCalibrationTest` does. Fixed on #757's branch.
 
 ## Not in this release
 
-- #758 (streamed parallel tool calls with a repeated index): opened after
-  the branch was cut.
 - #741 (LiteLLM provider) and #738 (Morse provider): not yet reviewed.
 - #708 (minitest 6.1): fails on Ruby 3.2 with Rails 7.

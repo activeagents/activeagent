@@ -14,9 +14,9 @@ a suggested fix to a draft pull request. A scenario has its own page, where
 a reviewer can annotate a turn or a whole replay. Feedback becomes a review
 signal: dashboard users mark traces good or bad, a Needs attention panel
 ranks the traces that went badly, and an evaluation's judge can be checked
-against those human ratings. Four fixes round it out, in delegation
-budgets, `anthropic_beta`, rule criteria scores and `embed_with`
-inheritance.
+against those human ratings. Five fixes round it out, in delegation
+budgets, `anthropic_beta`, rule criteria scores, `embed_with`
+inheritance and streamed parallel tool calls.
 
 Upgrading: three dashboard migrations, 037
 `create_active_agent_evaluation_annotations`, 038
@@ -124,6 +124,17 @@ before trying it as a regex, as scenario evaluations do.
   starts from that provider's configuration, and one that names another
   configuration for the same provider still inherits the parent's
   options.
+
+- **Parallel streamed tool calls stay separate when a server repeats
+  `index`** (`activeagent`). The OpenAI chat provider, and the Ollama,
+  OpenRouter and Gemini providers built on it, matched a streamed tool
+  call delta to its call by `index` alone. Ollama's OpenAI-compatible
+  endpoint streams parallel calls that all carry `index: 0` with distinct
+  ids, so the second call was merged into the first: ids, function names
+  and arguments were concatenated and one call was lost. A delta with an
+  `id` now continues the call with that id or starts a new one, and a
+  server that repeats `id` or the function name on later chunks no longer
+  has them concatenated.
 
 ## [1.9.10] - 2026-12-02
 
