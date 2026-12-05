@@ -115,6 +115,42 @@ class ActionAgentEvaluationRunnerServiceTest < ActiveSupport::TestCase
     assert_equal 0.0, run.scores.fetch("excluded").fetch("score")
   end
 
+  test "each signed-in local judge scores recorded generations without tools or API prices" do
+    agent = sampled_agent
+    record_generation(agent, content: "Shipping is free for this order.")
+    runner = ActionAgent::LocalEvaluationRunner
+    %w[codex claude_code].each do |name|
+      evaluation = agent.evaluations.create!(name: "Judge with #{name}", judge_kind: "llm", judge_model: "#{name}/local",
+        criteria: [ { key: "correct", type: "llm_judge", config: { prompt: "Check the shipping answer." } } ])
+      seen = []
+      turn = lambda do |provider, request|
+        seen << provider
+        assert_empty Array(request[:tools])
+        assert_includes request[:messages].to_json, "Check the shipping answer."
+        assert_includes request[:messages].to_json, "Shipping is free for this order."
+        runner.response({ "answer" => '{"score":0.9}', "tool" => "", "arguments_json" => "{}" },
+          { prompt_tokens: 23, completion_tokens: 8 }, [])
+      end
+      run = runner.stub(:development_install?, true) do
+        runner.stub(:refusal, nil) { runner.stub(:turn, turn) { evaluation.run! } }
+      end
+      assert_equal [ name ], seen
+      assert_equal [ "complete", 1, 0.9 ], [ run.status, run.samples_passed, run.scores.dig("correct", "score") ]
+      assert_equal [ 1, 23, 8, false, nil ], run.judge_usage_meter.values_at("calls", "input_tokens", "output_tokens", "estimate_cost", "cost")
+      assert_equal [ false, nil ], run.judge_usage.values_at("estimated", "cost")
+      assert_equal [ name, "local_login", nil ], run.scores.fetch("_judge").values_at("provider", "model_source", "model")
+      assert_equal runner::LABELS.fetch(name), run.judge_label
+    end
+  end
+
+  test "a local judge cannot silently use a provider key when unavailable" do
+    agent = sampled_agent
+    evaluation = agent.evaluations.create!(name: "Unavailable judge", judge_kind: "llm", judge_model: "codex/local",
+      criteria: [ { key: "quality", type: "llm_judge", config: { prompt: "Check quality" } } ])
+    assert_raises(ActionAgent::LocalEvaluationRunner::Unavailable) { evaluation.run! }
+    assert_equal "failed", evaluation.evaluation_runs.sole.status
+  end
+
   test "records a per-model cohort summary of the sampled generations, priced as the agent's cost" do
     agent = sampled_agent
     record_generation(agent)

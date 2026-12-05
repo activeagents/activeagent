@@ -46,9 +46,12 @@ module ActiveAgent
       # judge that never saw it recommends against it.
       NOTES_LIMIT = 1_500
 
-      def initialize(label:, &generate)
+      # A caller that explicitly selected a judge may require transport errors
+      # to abort that run. By default an unavailable judge leaves a score empty.
+      def initialize(label:, strict: false, &generate)
         raise ArgumentError, "Judge.new needs a block that returns the model's completion" unless generate
 
+        @strict = strict
         @label = label
         @generate = generate
       end
@@ -202,6 +205,7 @@ module ActiveAgent
       def ask(instructions, prompt, kind)
         @generate.call(**ask_arguments(instructions, prompt, kind)).to_s
       rescue StandardError => e
+        raise if @strict
         warn_failure(e)
         nil
       end

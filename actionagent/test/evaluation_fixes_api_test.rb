@@ -7,7 +7,7 @@ class EvaluationFixesApiTest < ActionDispatch::IntegrationTest
     class << self
       attr_accessor :refreshed, :refresh_error
     end
-    def code_runners = %w[claude_code]
+    def code_runners = %w[claude_code codex]
     def refresh_runtime(sandbox)
       raise self.class.refresh_error if self.class.refresh_error
 
@@ -55,9 +55,15 @@ class EvaluationFixesApiTest < ActionDispatch::IntegrationTest
     assert_response :created, response.body
     session = ActionAgent::CodeSession.find(JSON.parse(response.body).dig("code_session", "id"))
     assert_equal @run.id, session.evaluation_run_id
-    assert_includes session.prompt, "Change the agent, not the scenarios"
+    assert_includes session.prompt, "Keep the original scenarios and expectations intact"
+    assert_includes session.prompt, "user journey and the agent"
+    assert_includes session.prompt, "shared checkout browser"
     assert_includes session.prompt, "app/agents/"
     refute_includes session.prompt, "Ignore the persisted diagnosis"
+    get "/activeagents/api/evaluations/#{@evaluation.id}/runs/#{@run.id}", as: :json
+    assert_response :success
+    hints = response.parsed_body.dig("run", "fix_items", 0, "attempts")
+    assert_equal [ session.fix_item.slice("scenario_keys", "models") ], hints
     ActionAgent::CodeSessionJob.perform_now(session.id)
     assert_enqueued_with(job: ActionAgent::VerifyEvaluationFixJob, args: [ session.id ])
     ActionAgent::VerifyEvaluationFixJob.perform_now(session.id)
@@ -70,6 +76,35 @@ class EvaluationFixesApiTest < ActionDispatch::IntegrationTest
     end
     post sessions_path, params: { evaluation_run_id: @run.id, fix_item: @item }, as: :json
     assert_response :conflict
+  end
+
+  test "Codex implements the same persisted fix with its own configured credentials" do
+    get "/activeagents/api/evaluations/#{@evaluation.id}/runs/#{@run.id}/fixes"
+    assert_response :success
+    runners = response.parsed_body.fetch("runners")
+    assert runners.dig("claude_code", "connected")
+    assert runners.dig("codex", "supported")
+    assert_equal false, runners.dig("codex", "connected")
+
+    post sessions_path, params: { runner: "codex", evaluation_run_id: @run.id, fix_item: @item }, as: :json
+    assert_response :unprocessable_entity
+    ActionAgent::ProviderKey.create!(provider: "codex", credential: "sk-proj-codexFixFixture")
+    post sessions_path, params: { runner: "codex", evaluation_run_id: @run.id, fix_item: @item }, as: :json
+    assert_response :created, response.body
+    session = ActionAgent::CodeSession.find(response.parsed_body.dig("code_session", "id"))
+    assert_equal [ "codex", "api_key", "evaluation_fix", @run.id ], [ session.runner, session.credential_mode, session.origin, session.evaluation_run_id ]
+    assert_equal @item["scenario_keys"], session.fix_item["scenario_keys"]
+    assert_enqueued_with(job: ActionAgent::CodeSessionJob, args: [ session.id ])
+  end
+
+  test "a UX fix keeps its original scope and asks for a browser-testable change" do
+    post sessions_path, params: { evaluation_run_id: @run.id, fix_item: @item.merge("target" => "ux") }, as: :json
+    assert_response :created, response.body
+    session = ActionAgent::CodeSession.find(response.parsed_body.dig("code_session", "id"))
+    assert_equal "ux", session.fix_item.fetch("target")
+    assert_equal @item.fetch("scenario_keys"), session.fix_item.fetch("scenario_keys")
+    assert_includes session.prompt, "user-facing change"
+    assert_includes session.prompt, "browser steps"
   end
 
   test "tampered scopes and unrelated checkouts are refused before any job runs" do
@@ -109,6 +144,21 @@ class EvaluationFixesApiTest < ActionDispatch::IntegrationTest
     get "/activeagents/api/evaluations/#{@evaluation.id}/runs/#{@run.id}/fixes"
     assert_response :success, response.body
     assert_equal @project.id, JSON.parse(response.body).dig("project", "id")
+  end
+
+  test "a fix workspace can be reopened after its checkout rolls off the recent list" do
+    fix = ActionAgent::EvaluationFix.new(@run, @item)
+    session = @sandbox.code_sessions.create!(evaluation_run: @run, prompt: fix.prompt, fix_item: fix.item)
+    pull = @sandbox.draft_pull_requests.create!(code_session: session, status: "published", title: "Fix the lookup", branch: "fix/lookup",
+      base_commit: "a" * 40, repository: @sandbox.repository, number: 10, state: "merged", draft: false)
+    @sandbox.update!(status: :expired)
+    20.times { ActionAgent::SandboxSession.create!(sandbox_type: "app_runtime", project: @project, repository: @project.repository) }
+
+    get "/activeagents/api/evaluations/#{@evaluation.id}/runs/#{@run.id}/fixes"
+    assert_response :success
+    context = response.parsed_body
+    assert_includes context.fetch("sandboxes").pluck("session_id"), @sandbox.session_id
+    assert_equal [ pull.id, "merged" ], context.dig("code_sessions", 0, "pull_request").values_at("id", "state")
   end
 
   test "a run of several trials compares trial by trial" do
@@ -180,7 +230,7 @@ class EvaluationFixesApiTest < ActionDispatch::IntegrationTest
       fix_item: ActionAgent::EvaluationFix.new(@run, @item).item, status: :succeeded, result: "Tried. " * 2_000, diff: "diff --git a/x b/x\n" + "+line\n" * 5_000)
     prompt = ActionAgent::EvaluationFix.new(@run, @item).prompt(previous: previous)
     assert_operator prompt.length, :<=, ActionAgent::CodeSession::MAX_PROMPT_CHARACTERS
-    assert_includes prompt, "Change the agent, not the scenarios"
+    assert_includes prompt, "Keep the original scenarios and expectations intact"
     assert_includes prompt, "## Previous attempt"
   end
 

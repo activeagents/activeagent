@@ -473,7 +473,7 @@ module ActionAgent
 
       def dashboard_tool_call(name)
         dashboard_tool_result(dispatch_dashboard_tool(name))
-      rescue ToolError, RunSandbox::Refused => e
+      rescue ToolError, RunSandbox::Refused, LocalEvaluationRunner::Unavailable => e
         message = SecretScrubber.scrub(e.message, dashboard_tool_secrets)
         { content: [ { type: "text", text: message } ], structuredContent: { error: message }, isError: true }
       end

@@ -9,13 +9,19 @@
 // page (DashboardController#evaluation), so a link only opens for members
 // of the account that owns the evaluation.
 
+import { evaluationLink } from './evaluationHistory.mjs';
+
 const ID = '([1-9]\\d*)';
-const LINK_PATH = new RegExp(`^/evaluations/${ID}(?:/runs/${ID}(?:/results/${ID})?)?/?$`);
+const LINK_PATH = new RegExp(`^/evaluations/${ID}(?:/runs/${ID}(?:/results/${ID}|/report)?)?/?$`);
 
 // Returns { evaluationId, runId, resultId } (numbers; runId and resultId
 // null when the path does not name them) for a mount-relative path, or null
-// for any other path, the run report page included.
-export function evaluationLinkFromPath(path) {
+// for an unrelated route. Historical report bookmarks use the same run view.
+export function evaluationLinkFromPath(path, search = '') {
+  if (/^\/evaluations\/?$/.test(path)) {
+    const link = evaluationLink(search);
+    return link && { evaluationId: Number(link.evaluationId), runId: link.runId && Number(link.runId), resultId: null };
+  }
   const match = String(path || '').match(LINK_PATH);
   if (!match) return null;
   const id = (value) => (value ? Number(value) : null);

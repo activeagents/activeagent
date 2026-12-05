@@ -174,6 +174,18 @@ module ActionAgent
       super(text.bytesize > MAX_DIFF_BYTES ? "#{text.byteslice(0, MAX_DIFF_BYTES).scrub}\n… diff truncated" : text)
     end
 
+    # Retries of one fix share the original attempt's pull request, even if
+    # a different runner implements the next attempt in the checkout.
+    def fix_root
+      attempt = self
+      seen = { id => true }
+      while attempt.previous_code_session_id && !seen[attempt.previous_code_session_id]
+        seen[attempt.previous_code_session_id] = true
+        attempt = attempt.previous_code_session || break
+      end
+      attempt
+    end
+
     def summary
       {
         id: id,

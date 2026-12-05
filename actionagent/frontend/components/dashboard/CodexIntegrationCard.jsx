@@ -87,7 +87,7 @@ export default function CodexIntegrationCard({ onChange }) {
     <div className="space-y-3">
       <div className="flex items-center justify-between gap-3">
         <div>
-          <p className={`font-medium ${darkMode ? 'text-white' : 'text-gray-900'}`}>Codex</p>
+          <p className={`font-medium ${darkMode ? 'text-white' : 'text-gray-900'}`}>OpenAI via Codex</p>
           <p className={`text-sm ${toneClass}`}>{card.status}</p>
         </div>
         <div className="flex gap-2">

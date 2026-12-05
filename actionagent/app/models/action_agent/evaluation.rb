@@ -159,9 +159,15 @@ module ActionAgent
     # many scenarios under several models does not have to finish inside one
     # request. Returns the pending EvaluationRun.
     def run_later!(**selection)
+      validate_local_runners!(selection)
       run = evaluation_runs.create!(status: :pending, selection: selection.deep_stringify_keys)
       EvaluationRunJob.perform_later(id, run.id, selection.deep_stringify_keys)
       run
+    end
+
+    def validate_local_runners!(selection)
+      LocalEvaluationRunner.validate_selection!(self, selection.with_indifferent_access[:models].presence || compare_models)
+      LocalEvaluationRunner.validate_judge!(self)
     end
 
     # Replaces the suite with the scenarios described by +attributes+ (the

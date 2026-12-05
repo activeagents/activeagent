@@ -1,5 +1,5 @@
 {
-  "providers": ["openai", "anthropic", "ollama", "openrouter", "mock"],
+  "providers": ["openai", "anthropic", "ollama", "openrouter", "mock", "codex", "claude_code"],
   "names": [
     { "name": "anthropic/claude-sonnet-5", "provider": "anthropic", "model": "claude-sonnet-5" },
     { "name": "claude-haiku-4-5", "provider": "anthropic", "model": "claude-haiku-4-5" },
@@ -17,6 +17,8 @@
     { "name": "openrouter/anthropic/claude-3", "provider": "openrouter", "model": "anthropic/claude-3" },
     { "name": "openrouter/auto", "provider": "openrouter", "model": "auto" },
     { "name": "mock/echo", "provider": "mock", "model": "echo" },
+    { "name": "codex/local", "provider": "codex", "model": "local" },
+    { "name": "claude_code/local", "provider": "claude_code", "model": "local" },
     { "name": "  gpt-5  ", "provider": "openai", "model": "gpt-5" },
     { "name": "llama3.2", "provider": null, "model": "llama3.2" },
     { "name": "mistral", "provider": null, "model": "mistral" },
@@ -40,6 +42,7 @@
     { "provider": "openrouter", "id": "openai/gpt-5.1", "name": "openrouter/openai/gpt-5.1" },
     { "provider": "openrouter", "id": "openrouter/auto", "name": "openrouter/openrouter/auto" },
     { "provider": "openrouter", "id": "ollama/odd", "name": "openrouter/ollama/odd" },
-    { "provider": "openrouter", "id": "mock/model", "name": "openrouter/mock/model" }
+    { "provider": "openrouter", "id": "mock/model", "name": "openrouter/mock/model" },
+    { "provider": "openrouter", "id": "codex/local", "name": "openrouter/codex/local" }
   ]
 }

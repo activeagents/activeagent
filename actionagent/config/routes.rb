@@ -132,6 +132,11 @@ ActionAgent::Engine.routes.draw do
         get :patch
       end
     end
+    scope "evaluations/:evaluation_id/runs/:run_id/results/:result_id" do
+      get :transcript, to: "evaluation_annotations#index"
+      post :annotations, to: "evaluation_annotations#create"
+      delete "annotations/:id", to: "evaluation_annotations#destroy"
+    end
     get "evaluations/:evaluation_id/runs/:run_id/fixes", to: "evaluation_fixes#index"
 
     # Projects: a repository booted in a checkout sandbox and evaluated,
@@ -390,6 +395,10 @@ ActionAgent::Engine.routes.draw do
   get "evaluations/:evaluation_id(/runs/:run_id(/results/:result_id))", to: "dashboard#evaluation",
     as: :evaluation_link, format: false,
     constraints: { evaluation_id: /\d+/, run_id: /\d+/, result_id: /\d+/ }
+
+  # Older report bookmarks open the same scoped run.
+  get "evaluations/:evaluation_id/runs/:run_id/report", to: "dashboard#evaluation", format: false,
+    constraints: { evaluation_id: /\d+/, run_id: /\d+/ }
 
   # Everything else under the mount is a client-side route: render the
   # dashboard and let the browser resolve it. Anchored last so it can only

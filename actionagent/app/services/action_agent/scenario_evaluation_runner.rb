@@ -52,7 +52,7 @@ module ActionAgent
     # The providers a candidate model name resolves against. `mock` is the
     # framework's test double, accepted so the test suite can compare cohorts
     # offline.
-    CANDIDATE_PROVIDERS = (Agent::PROVIDERS + %w[mock]).freeze
+    CANDIDATE_PROVIDERS = (Agent::PROVIDERS + %w[mock] + LocalEvaluationRunner::LABELS.keys).freeze
 
     # `run` is an EvaluationRun created ahead of time (by run_later!, so the
     # UI can show it pending while the job waits); absent, one is created here.
@@ -104,6 +104,7 @@ module ActionAgent
       ensure_browser_live!
 
       adapter = ActionAgent.scenario_evaluation_adapter_resolver&.call(@evaluation)
+      LocalEvaluationRunner.validate_judge!(@evaluation) if adapter
       judge_provider if adapter.nil? && @evaluation.judge_model.present?
       return fan_out!(run, scenarios, specs) if fan_out?(adapter)
 
@@ -672,7 +673,7 @@ module ActionAgent
         "model" => parts.filter_map { |part| part["model"] }.first,
         "by_kind" => tally(parts, "by_kind"),
         "models" => tally(parts, "models")
-      }
+      }.tap { |usage| usage["estimate_cost"] = false if parts.all? { |part| part["estimate_cost"] == false } }
     end
 
     def tally(parts, key)
@@ -714,14 +715,18 @@ module ActionAgent
     # compare_models, else the agent as configured.
     def model_specs
       names = Array(@selection[:models]).presence || @evaluation.compare_models
-      specs = Evals::ModelSpec.parse_all(names, default_provider: @evaluation.agent.provider, providers: CANDIDATE_PROVIDERS)
+      LocalEvaluationRunner.validate_selection!(@evaluation, names)
+      specs = Evals::ModelSpec.parse_all(LocalEvaluationRunner.normalize_selection(names), default_provider: @evaluation.agent.provider, providers: CANDIDATE_PROVIDERS)
       # parse_all resolves a bare name against `providers:` but passes through a
       # `provider/model` whose provider is not in that list, so the run would
       # otherwise reach the replay with a provider nothing can serve.
       unsupported = specs.map(&:provider).uniq - CANDIDATE_PROVIDERS
       raise ArgumentError, "unsupported model provider: #{unsupported.to_sentence}" if unsupported.any?
 
-      return specs if specs.any?
+      return specs.map { |spec|
+        label = LocalEvaluationRunner::LABELS[spec.provider]
+        label ? Evals::ModelSpec.new(label: label, provider: spec.provider, model: label) : spec
+      } if specs.any?
 
       [ Evals::ModelSpec.new(label: @evaluation.agent.model, provider: @evaluation.agent.provider, model: @evaluation.agent.model) ]
     end
@@ -851,6 +856,16 @@ module ActionAgent
       paused = agent_run.awaiting_input?
       agent_run.cancel!("Paused for input during an evaluation replay") if paused
 
+      metadata = { "agent_run_id" => agent_run.id }
+      if LocalEvaluationRunner::LABELS.key?(spec.provider)
+        metadata["estimate_cost"] = false
+        metadata["runner"] = spec.provider
+        reported = agent_run.output_metadata&.dig("last_turn_model")
+        metadata["last_turn_model"] = reported if reported.present?
+      else
+        cost = ModelPricing.estimate(model: spec.model, provider: spec.provider, input_tokens: agent_run.input_tokens,
+                                     output_tokens: agent_run.output_tokens)
+      end
       Evals::Replay.new(
         answer: agent_run.output,
         tool_calls: tool_calls_for(agent_run),
@@ -858,9 +873,7 @@ module ActionAgent
         input_tokens: agent_run.input_tokens,
         output_tokens: agent_run.output_tokens,
         error: replay_error(agent_run, paused),
-        cost: ModelPricing.estimate(model: spec.model, provider: spec.provider, input_tokens: agent_run.input_tokens,
-                                    output_tokens: agent_run.output_tokens),
-        metadata: { "agent_run_id" => agent_run.id }
+        cost: cost, metadata: metadata
       )
     end
 
@@ -953,6 +966,9 @@ module ActionAgent
       comparison = report.comparison if report.respond_to?(:comparison)
       scores["_comparison"] = comparison if comparison
       scores["_selection"] = run.selection
+      # What this run scored with, so a later run under different criteria
+      # is not read as the agent getting better or worse (EvaluationScenarioHistory).
+      scores["_criteria"] = sample_criteria.as_json
       record_gates(scores, report, run.pass_thresholds)
       scores["_metadata"] = report.metadata
       scores["_judge_label"] = report.judge_label || report.judge&.label
@@ -1096,7 +1112,8 @@ module ActionAgent
     def evals_judge
       return nil unless judge_available?
 
-      @evals_judge ||= Evals::Judge.new(label: judge_display_label) do |instructions:, prompt:, kind:|
+      options = local_judge? ? { strict: true } : {}
+      @evals_judge ||= Evals::Judge.new(label: judge_display_label, **options) do |instructions:, prompt:, kind:|
         judge_generate(kind, message: prompt, instructions: instructions).message&.content
       end
     end

@@ -572,7 +572,7 @@ class EvalsRunnerTest < ActiveSupport::TestCase
     assert_no_match(%r{(?:src|href)=["']https?://}i, html, "the page must not reference external assets")
     assert_includes html, "gpt-5-mini"
     assert_includes html, "Recommendations"
-    assert_includes html, "<details>"
+    assert_includes html, %(<details class="ov-row")
     assert_includes html, "Who changed the shipping policy?"
   end
 
