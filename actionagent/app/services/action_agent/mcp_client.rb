@@ -46,10 +46,14 @@ module ActionAgent
     def list_tools
       ensure_session!
       response = post({ jsonrpc: "2.0", id: next_id, method: "tools/list", params: {} }, session: @session_id)
+      # A JSON-RPC error arrives with HTTP 200. Read as "no tools", it hid a
+      # failed server from MCPToolDispatcher#all_servers_failed?. The
+      # message is kept, as call_tool keeps it; the error's data is not.
       if response.is_a?(Hash) && response.key?("error")
-        error = response["error"]
-        code = error["code"] if error.is_a?(Hash)
-        raise Error, "MCP tools/list failed#{ " (#{code})" if code.is_a?(Integer) }"
+        error = response["error"].is_a?(Hash) ? response["error"] : {}
+        code = " (#{error['code']})" if error["code"].is_a?(Integer)
+        message = error["message"].presence || "JSON-RPC error"
+        raise Error, "MCP server #{@label} tools/list failed#{code}: #{message.to_s[0, 200]}"
       end
 
       result = response["result"] if response.is_a?(Hash)
