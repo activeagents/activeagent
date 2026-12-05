@@ -196,8 +196,12 @@ module ActionAgent
       evaluations = Evaluation.where(agent_id: agent_ids).includes(:agent).to_a
       return {} if evaluations.empty?
 
-      newest = EvaluationRun.complete.where(evaluation_id: evaluations.map(&:id)).group(:evaluation_id).maximum(:id)
-      runs = EvaluationRun.where(id: newest.values).includes(:agent_version).index_by(&:evaluation_id)
+      # Match Evaluation#headline_run even when a historical run is inserted later.
+      ranked = EvaluationRun.complete.where(evaluation_id: evaluations.map(&:id)).select(
+        :id, "ROW_NUMBER() OVER (PARTITION BY evaluation_id ORDER BY created_at DESC, id DESC) AS headline_rank"
+      )
+      newest = EvaluationRun.from(ranked, :ranked).where("headline_rank = 1").select("ranked.id")
+      runs = EvaluationRun.where(id: newest).includes(:agent_version).index_by(&:evaluation_id)
       EvaluationStanding.preload(evaluations)
 
       evaluations.group_by(&:agent_id).to_h do |agent_id, mine|
