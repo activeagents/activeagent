@@ -225,4 +225,28 @@ class OtlpIngestTest < ActionDispatch::IntegrationTest
     assert_equal [ "gpt-4o-2024-08-06", "gpt-4o" ], interaction[:generations].map { |generation| generation[:model] }
     assert_equal [ 15, 0 ], interaction[:generations].map { |generation| generation.dig(:tokens, :thinking) }
   end
+
+  test "later OTLP spans fill the registered agent's model" do
+    post "/activeagents/api/traces", params: fixture("streamed_5.bin"), headers: PROTOBUF
+    assert_response :ok
+    agent = stored.agent
+    assert_predicate agent, :present?
+    assert_equal "unknown", agent.model
+    [ 1, 2, 3, 4 ].each { |i| post "/activeagents/api/traces", params: fixture("streamed_#{i}.bin"), headers: PROTOBUF }
+    assert_equal agent.id, stored.agent_id
+    assert_predicate stored.llm_spans, :present?
+    assert_includes [ "gpt-4o", "gpt-4o-2024-08-06" ], agent.reload.model
+    assert_equal %w[lookup_order refund], agent.tools.sort
+    assert_equal 1, ActionAgent::Agent.observed_agents.count
+    agent.update_column(:model, "operator-model")
+    post "/activeagents/api/traces", params: fixture("streamed_2.bin"), headers: PROTOBUF
+    assert_equal "operator-model", agent.reload.model
+  end
+
+  test "a later OTLP batch ignores an agent that no longer exists" do
+    post "/activeagents/api/traces", params: fixture("streamed_5.bin"), headers: PROTOBUF
+    ActionAgent::Agent.where(id: stored.agent_id).delete_all
+
+    assert_nil ActionAgent::AgentRegistrar.new(stored).call
+  end
 end
