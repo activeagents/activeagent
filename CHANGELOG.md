@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Later OTLP batches fill in an observed agent** (`actionagent`). An agent
+  registered from the first batch of a streamed OTLP trace kept the model
+  `unknown` and that batch's tools, because registration stopped as soon as
+  the trace had an agent. Each later batch now fills the agent's gaps as the
+  first one does: the model while it is unknown, missing instructions, and
+  newly seen tool names. Values an operator set are kept, and a run the
+  dashboard recorded for its own agent still leaves that agent alone.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a

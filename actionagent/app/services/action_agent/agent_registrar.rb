@@ -35,7 +35,10 @@ module ActionAgent
     end
 
     def call
-      return if @trace.agent_id.present?
+      if @trace.agent_id.present?
+        refresh_observation if @trace.otlp?
+        return
+      end
       return if agent_class.blank?
 
       owner = owner_for_trace
@@ -183,6 +186,15 @@ module ActionAgent
 
     def spans
       @spans ||= Array(@trace.spans)
+    end
+
+    # An OTLP trace arrives in batches, and the one that registered its agent
+    # may not have carried the model or the tool roster yet. Each later batch
+    # fills those gaps on the agent the trace was attributed to. A trace the
+    # dashboard recorded for its own run is not OTLP and leaves its agent alone.
+    def refresh_observation
+      agent = Agent.find_by(id: @trace.agent_id)
+      touch_observation(agent) if agent
     end
 
     # Config is learned progressively. An agent first seen before content
