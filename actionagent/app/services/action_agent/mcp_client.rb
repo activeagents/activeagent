@@ -46,7 +46,17 @@ module ActionAgent
     def list_tools
       ensure_session!
       response = post({ jsonrpc: "2.0", id: next_id, method: "tools/list", params: {} }, session: @session_id)
-      Array(response.dig("result", "tools")).map do |tool|
+      if response.is_a?(Hash) && response.key?("error")
+        error = response["error"]
+        code = error["code"] if error.is_a?(Hash)
+        raise Error, "MCP tools/list failed#{ " (#{code})" if code.is_a?(Integer) }"
+      end
+
+      result = response["result"] if response.is_a?(Hash)
+      tools = result["tools"] if result.is_a?(Hash)
+      raise Error, "MCP tools/list expected a list of tools" unless tools.is_a?(Array)
+
+      tools.map do |tool|
         {
           name: tool["name"],
           description: tool["description"].to_s,
