@@ -61,3 +61,16 @@ configuration, as `JudgeCalibrationTest` does. Fixed on #757's branch.
 
 - #741 (LiteLLM provider) and #738 (Morse provider): not yet reviewed.
 - #708 (minitest 6.1): fails on Ruby 3.2 with Rails 7.
+
+## Calibration and feedback review fixes
+
+Branch `fix/1.10.0-calibration-and-feedback` targets `release/1.10.0` in
+[#759](https://github.com/activeagents/activeagent/pull/759). It addresses
+findings in [#757](https://github.com/activeagents/activeagent/pull/757)
+and [#748](https://github.com/activeagents/activeagent/pull/748). The
+release has no assigned GitHub milestone.
+
+Calibration checks framework support and host judge routing before enqueue
+and again on the worker. It pairs the current user input with the captured
+completion and exposes an expired check for retry. The attention report ranks
+and groups eligible traces before applying the display limit.

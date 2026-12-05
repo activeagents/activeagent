@@ -187,6 +187,24 @@ class InteractionFeedbackApiTest < ActionDispatch::IntegrationTest
     assert_response :not_found
   end
 
+  test "attention counts and groups qualifying traces beyond the display limit" do
+    now = Time.current
+    spans = [ { "span_id" => "root", "attributes" => { "user.id" => "u", "session.id" => "s" } } ]
+    rows = 201.times.map do |i|
+      { trace_id: "failed-#{i}", status: "ERROR", spans: spans, timestamp: now - (i + 1).seconds }
+    end
+    ActionAgent::TelemetryTrace.insert_all!(rows)
+
+    get "/activeagents/api/feedback/attention", params: { limit: 200 }
+    assert_response :success
+    report = response.parsed_body
+    assert_equal 201, report["total"]
+    assert_equal true, report["truncated"]
+    assert_equal (0...200).map { |i| "failed-#{i}" }, report["traces"].pluck("trace_id")
+    assert_equal 201, report["users"].sole["traces"]
+    assert_equal 201, report["sessions"].sole["traces"]
+  end
+
   test "trace listings carry each trace's feedback counts" do
     @trace.update!(timestamp: Time.current)
     submit(rating: "negative")

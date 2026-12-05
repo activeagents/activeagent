@@ -51,6 +51,7 @@ module ActionAgent
     # @raise [Refused] when a check is already under way, or the evaluation's
     #   owner has no credentials for its judge
     def self.start!(evaluation, limit: DEFAULT_LIMIT, days: DEFAULT_WINDOW_DAYS)
+      check_supported!(evaluation)
       begin
         available = new(evaluation).judge_provider.present?
       rescue ArgumentError => e
@@ -70,6 +71,17 @@ module ActionAgent
       end
       JudgeCalibrationJob.perform_later(evaluation.id, token)
       state
+    end
+
+    # Check again when the job starts. The web process and worker can have
+    # different framework versions or host adapter settings during a deploy.
+    def self.check_supported!(evaluation)
+      unless ActiveAgent::Evals.const_defined?(:Calibration, false)
+        raise Refused, "Upgrade the activeagent gem to 1.10.0 or later to check the judge"
+      end
+      if evaluation.scenario_suite? && ActionAgent.scenario_evaluation_adapter_resolver&.call(evaluation)
+        raise Refused, "This suite uses a host adapter. Run calibration with the judge supplied by the host application."
+      end
     end
 
     def self.under_way?(state)
@@ -124,6 +136,10 @@ module ActionAgent
       state = evaluation.config[CONFIG_KEY].to_h.except("token")
       return { "status" => "none" } if state.empty?
 
+      if %w[pending running].include?(state["status"])
+        state["retryable"] = !under_way?(state)
+      end
+
       ids = Array(state["disagreements"]).map { |row| row["id"].to_i }
       records = traces.where(id: ids).index_by(&:id)
       comments = labels(records.keys)
@@ -132,8 +148,9 @@ module ActionAgent
           trace = records[row["id"].to_i]
           next row.merge("trace_missing" => true) unless trace
 
+          prompt, answer = exchange(trace)
           row.merge("comment" => comments.dig(trace.id, :comment),
-                    "preview" => TraceInteractionSerializer.summary(trace)[:preview].stringify_keys)
+                    "preview" => { "input" => InteractionPreview.line(prompt), "output" => InteractionPreview.line(answer) })
         end
       )
     end
@@ -171,21 +188,14 @@ module ActionAgent
     end
     private_class_method :label_from
 
-    # What +trace+ was asked and what it answered, or nil unless both were
-    # captured: the last user message and the last assistant message with text.
     def self.exchange(trace)
-      messages = TraceInteractionSerializer.detail(trace)[:messages]
-      said = ->(role) { messages.reverse.find { |message| message[:role] == role && message[:content].present? }&.[](:content) }
-      prompt = said.call("user")
-      answer = said.call("assistant")
-      return nil if prompt.blank? || answer.blank?
-
-      [ prompt, answer ].map { |content| content.is_a?(String) ? content : content.to_json }
+      TraceInteractionSerializer.new(trace).captured_exchange
     end
 
     def call(token)
       return unless claim!(token)
 
+      self.class.check_supported!(@evaluation)
       examples = collect_examples
       report = if examples.empty?
         { "examples" => 0, "scored" => 0, "agreement" => nil, "disagreements" => [], "suggestions" => [] }
@@ -259,7 +269,8 @@ module ActionAgent
           break if examples.size >= target
 
           read += 1
-          exchange = records[id] && self.class.exchange(records[id])
+          trace = records[id]
+          exchange = trace && self.class.exchange(trace)
           next @without_content += 1 unless exchange
 
           examples[id] = { id: id.to_s, prompt: exchange.first, answer: exchange.last, rating: label[:rating], comment: label[:comment] }
