@@ -143,7 +143,8 @@ OpenTelemetry names:
 
 Feedback's own `user_reference` names the user when the trace does not carry
 `user.id`. Each report reads the 1,000 most recent negative feedback rows and
-the 1,000 most recent failed traces in its window.
+the 1,000 most recent failed traces in its window. User and session totals
+include all qualifying candidates, even when the displayed list is shorter.
 
 The same ranking is available outside the browser: `GET
 <mount>/api/feedback/attention` (`minutes`, `agent_id`, `limit`) with the
@@ -155,7 +156,10 @@ attention`.
 An evaluation's judge is only useful while it scores answers the way the
 people reading them would. Once traces carry human ratings, the dashboard can
 measure that. Open an evaluation, expand **Judge vs. people** and choose
-**Check the judge**.
+**Check the judge**. Dashboard calibration requires activeagent 1.10.0 or
+later. For a suite evaluated by a host adapter, [run calibration in the host
+application](#in-your-own-application) with its own judge. If a pending or
+running check reaches 30 minutes, choose **Restart check** to replace it.
 
 The check reads the agent's traces from the last 30 days that hold a human
 label and a captured prompt and answer, up to 20 of them: half from the newest

@@ -37,7 +37,7 @@ export default function JudgeCalibration({ evaluation, onChanged }) {
 
   useEffect(() => { if (open) load(); }, [open, load]);
 
-  const underWay = UNDER_WAY.includes(report?.status);
+  const underWay = UNDER_WAY.includes(report?.status) && !report.retryable;
   useEffect(() => {
     if (!open || !underWay) return undefined;
     const timer = setInterval(load, POLL_MS);
@@ -88,7 +88,7 @@ export default function JudgeCalibration({ evaluation, onChanged }) {
               onClick={(event) => { event.stopPropagation(); act(''); }}
               testId="judge-calibration-run"
             >
-              {underWay ? 'Checking…' : complete || report?.status === 'failed' ? 'Check again' : 'Check the judge'}
+              {underWay ? 'Checking…' : report?.retryable ? 'Restart check' : complete || report?.status === 'failed' ? 'Check again' : 'Check the judge'}
             </Button>
           </div>
 

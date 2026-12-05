@@ -399,6 +399,13 @@ class McpDashboardToolsTest < ActionDispatch::IntegrationTest
     assert_equal true, refused.dig("result", "isError"), "a check started with no credentials for the judge"
 
     ActionAgent::ProviderKey.create!(provider: "openrouter", credential: "sk-or-judge")
+    resolver = ->(_evaluation) { ->(**) { flunk "Unexpected adapter replay" } }
+    ActionAgent.stub(:scenario_evaluation_adapter_resolver, -> { resolver }) do
+      denied = call_tool("evaluations_calibrate", { evaluation_id: @suite.id })
+      assert_equal true, denied.dig("result", "isError")
+      assert_match(/host adapter/, denied.dig("result", "content", 0, "text"))
+      assert_nil @suite.reload.config["calibration"]
+    end
     started = structured(call_tool("evaluations_calibrate", { evaluation_id: @suite.id, limit: 5 }))
     assert_equal [ "pending", 5 ], started["calibration"].values_at("status", "limit")
     assert_nil started.dig("calibration", "token")
