@@ -5,7 +5,29 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.10.0] - 2026-12-04
+
+The dashboard's evaluation pages are rebuilt around one report: a
+completed scenario run opens on its pass rate, what newly passes and newly
+fails against the last comparable run, and findings that can be taken from
+a suggested fix to a draft pull request. A scenario has its own page, where
+a reviewer can annotate a turn or a whole replay. Feedback becomes a review
+signal: dashboard users mark traces good or bad, a Needs attention panel
+ranks the traces that went badly, and an evaluation's judge can be checked
+against those human ratings. Four fixes round it out, in delegation
+budgets, `anthropic_beta`, rule criteria scores and `embed_with`
+inheritance.
+
+Upgrading: three dashboard migrations, 037
+`create_active_agent_evaluation_annotations`, 038
+`link_draft_pull_requests_to_code_sessions` and 039
+`add_interaction_feedback_sources`: run `bin/rails generate
+action_agent:install --skip` and `bin/rails db:migrate`. Feedback ingest
+and the Traces page need 039. Two behaviours change. An agent-wide
+`delegation_budget ... on_exceeded: :raise` now raises where a delegation
+used to return `{ error: "budget_exceeded" }`. In evaluations over sampled
+traffic, `contains` and `not_contains` now try the pattern as literal text
+before trying it as a regex, as scenario evaluations do.
 
 ### Added
 
@@ -33,6 +55,75 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scenarios through the signed-in Codex and Claude Code CLIs. Suggested
   fixes offer a coding-agent choice and a Draft PR workflow with checkout, verification and GitHub
   status. Install ActionAgent migration 038 to link PRs to their fixes.
+
+- **Feedback as a review signal** (`actionagent`). Interaction feedback now
+  has a `source`: an end user's vote, an `implicit` signal the reporting
+  application observed (a regenerated answer, an abandoned reply, named by
+  `signal`), or a dashboard user's own review. A trace's detail lists its
+  feedback and lets the signed-in user mark it good or bad with a note
+  (`PUT`/`DELETE <mount>/api/traces/:id/review`). A **Needs attention** panel
+  on the Traces page ranks traces by negative feedback and failures and groups
+  them by end user and session, read from the root span's `user.id` and
+  `session.id` attributes; the same ranking is `GET
+  <mount>/api/feedback/attention`, the `traces_attention` MCP tool and
+  `activeagent traces attention`. Trace listings carry each trace's feedback
+  counts. See [User feedback](docs/framework/feedback.md).
+
+- **The judge checked against people** (`activeagent`, `actionagent`).
+  `ActiveAgent::Evals::Calibration` scores answers people have rated good or
+  bad with a `Judge`, and reports how often the two agree, the lenient and
+  strict disagreements, each criterion's own agreement, and a reworded
+  criterion for each one that sided with the judge
+  (`Judge#revise_criterion`, a `kind: :revise` call). In the dashboard, an
+  evaluation's **Judge vs. people** panel runs it over the agent's traces
+  that a reviewer or an end user rated and whose content was captured, and
+  **Use this wording** writes a suggestion into the evaluation's criteria.
+  The same check is `GET`/`POST <mount>/api/evaluations/:id/calibration`,
+  `POST <mount>/api/evaluations/:id/calibration/apply`, the
+  `evaluations_calibration` and `evaluations_calibrate` MCP tools and
+  `activeagent evals calibration`. See
+  [User feedback](docs/framework/feedback.md#check-the-judge-against-people).
+
+### Fixed
+
+- **`delegation_budget` applies its rates, timeout and policy**
+  (`activeagent`). The runner read only the delegation's own budget, so an
+  agent-wide `rates:` priced nothing and its `max_cost` never fired, an
+  agent-wide `timeout:` was never enforced, and an agent-wide
+  `on_exceeded: :raise` still stopped quietly when a delegation reached a
+  shared limit, timed out or paused for input. A delegation now uses the
+  agent-wide rates and policy unless its own budget sets them, and a call
+  is cut off at the shorter of the two timeouts.
+
+- **`anthropic_beta` reaches the request** (`activeagent`). The option
+  switched the provider to the beta Messages API but was never passed to
+  the request, so no `anthropic-beta` header was sent, and a request with
+  MCP servers sent only `mcp-client-2025-04-04`. The configured flags,
+  comma-separated if there are several, are now sent, with
+  `mcp-client-2025-04-04` added for MCP servers unless an `mcp-client-`
+  flag is listed. Bedrock reads beta flags from the InvokeModel body
+  rather than a header, so there they go in the body's `anthropic_beta`.
+
+- **Rule criteria score between 0 and 1** (`activeagent`, `actionagent`). In
+  a dashboard evaluation over sampled traffic, `min_length` with
+  `chars: 0` failed the whole run on an empty answer (`ArgumentError:
+  comparison of Float with NaN failed`), and a negative `ms` or
+  `output_tokens` gave `max_latency_ms` or `token_budget` a negative
+  score, as it also did in scenario evaluations. A non-positive threshold
+  now scores like the smallest one that means anything. Sampled
+  `contains` and `not_contains` also match the way scenario evaluations
+  do: as literal text first, then as a regex under the same one-second
+  timeout, so `"v(2)"` finds `v(2)` and a pathological pattern no longer
+  stalls the sampling job.
+
+- **A subclass can switch its embedding provider** (`activeagent`).
+  `embed_with` merged the parent's `embed_options` over the new provider's
+  configuration, so a child that switched services kept the parent's
+  model, dimensions and credentials, and sent them to the new provider.
+  As `generate_with` already does, a child that switches provider now
+  starts from that provider's configuration, and one that names another
+  configuration for the same provider still inherits the parent's
+  options.
 
 ## [1.9.10] - 2026-12-02
 
@@ -94,14 +185,6 @@ prompts, since cache reads and writes are now counted.
 - **OpenRouter accepts a custom base URL** (`activeagent`). `base_url` was
   read-only on the OpenRouter options, so passing it (or `uri_base`)
   raised `ArgumentError`. The default endpoint is unchanged.
-- **A subclass can switch its embedding provider** (`activeagent`).
-  `embed_with` merged the parent's `embed_options` over the new provider's
-  configuration, so a child that switched services kept the parent's
-  model, dimensions and credentials, and sent them to the new provider.
-  As `generate_with` already does, a child that switches provider now
-  starts from that provider's configuration, and one that names another
-  configuration for the same provider still inherits the parent's
-  options.
 - **RubyLLM embeddings report token usage** (`activeagent`).
   `response.usage` was nil after an embedding even when the provider
   reported prompt tokens. The input tokens are now summed across the
@@ -135,14 +218,6 @@ prompts, since cache reads and writes are now counted.
   `instructions` were an array raised `ArgumentError: Message content must
   be a String` before any request. Each entry is now sent as its own system
   message.
-- **`anthropic_beta` reaches the request** (`activeagent`). The option
-  switched the provider to the beta Messages API but was never passed to
-  the request, so no `anthropic-beta` header was sent, and a request with
-  MCP servers sent only `mcp-client-2025-04-04`. The configured flags,
-  comma-separated if there are several, are now sent, with
-  `mcp-client-2025-04-04` added for MCP servers unless an `mcp-client-`
-  flag is listed. Bedrock reads beta flags from the InvokeModel body
-  rather than a header, so there they go in the body's `anthropic_beta`.
 - **Anthropic tool choice** (`activeagent`). The common `tool_choice: "none"`
   option now disables tool use without a conversion error.
 - **Ollama keeps parallel tool results apart** (`activeagent`). Before a
@@ -165,14 +240,6 @@ prompts, since cache reads and writes are now counted.
   `tool_choice: "required"` or a named tool was ignored and a generation
   could finish without calling a tool. It is now passed as RubyLLM's
   `tool_prefs`, and still cleared once the tool has been used.
-- **`delegation_budget` applies its rates, timeout and policy**
-  (`activeagent`). The runner read only the delegation's own budget, so an
-  agent-wide `rates:` priced nothing and its `max_cost` never fired, an
-  agent-wide `timeout:` was never enforced, and an agent-wide
-  `on_exceeded: :raise` still stopped quietly when a delegation reached a
-  shared limit, timed out or paused for input. A delegation now uses the
-  agent-wide rates and policy unless its own budget sets them, and a call
-  is cut off at the shorter of the two timeouts.
 - **A streamed Mock prompt reports why it stopped** (`activeagent`). The
   mock emitted `end_turn` in its stream but never recorded it, so
   `response.finish_reason` was `nil` after a streamed prompt, as it was not
@@ -188,17 +255,6 @@ prompts, since cache reads and writes are now counted.
   string, which dropped the block's `cache_control` (or `citations`), so a
   prompt marked for caching was never cached. Only a block holding nothing
   but its text is shortened now.
-- **Rule criteria score between 0 and 1** (`activeagent`, `actionagent`). In
-  a dashboard evaluation over sampled traffic, `min_length` with
-  `chars: 0` failed the whole run on an empty answer (`ArgumentError:
-  comparison of Float with NaN failed`), and a negative `ms` or
-  `output_tokens` gave `max_latency_ms` or `token_budget` a negative
-  score, as it also did in scenario evaluations. A non-positive threshold
-  now scores like the smallest one that means anything. Sampled
-  `contains` and `not_contains` also match the way scenario evaluations
-  do: as literal text first, then as a regex under the same one-second
-  timeout, so `"v(2)"` finds `v(2)` and a pathological pattern no longer
-  stalls the sampling job.
 - **A catalog set run against a project keeps its selection** (`actionagent`).
   Running a set with `project_id` stored the requested `keys` and `models`,
   but `ProjectEvaluationJob` did not pass them on, so the run replayed every

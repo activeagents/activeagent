@@ -19,6 +19,7 @@ import SuiteJudgeSettings from './evaluations/SuiteJudgeSettings';
 import RunOverview from './evaluations/RunOverview';
 import GateTable from './evaluations/GateTable';
 import CriteriaFooter from './evaluations/CriteriaFooter';
+import JudgeCalibration from './evaluations/JudgeCalibration';
 import { scenariosToText } from '../../utils/scenarioSuiteText.mjs';
 import {
   ModelsPanel, ScenarioDetail, ScenarioMatrix,
@@ -1008,6 +1009,8 @@ export default function ScenarioSuitePanel({
           <ModelsPanel run={run} columns={columns} results={results} scenarioCount={scenarioCount} judgedBy={judgedBy} verdict={verdict} evaluation={evaluation} onJudgeChanged={onChanged} markdownUrl={markdownUrl} />
         </details>
       )}
+
+      <JudgeCalibration evaluation={evaluation} onChanged={onChanged} />
 
       {/* Footer. The run's total closes its spend line: the suite has no
           SpendStrip to carry it. */}

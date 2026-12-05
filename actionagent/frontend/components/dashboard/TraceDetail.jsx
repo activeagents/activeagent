@@ -9,6 +9,7 @@ import SpanWaterfall, {
   traceTools,
 } from './SpanWaterfall';
 import { SegmentedControl, telemetryColors } from './TelemetryObject';
+import TraceFeedback from './TraceFeedback';
 
 // TraceCard reads a trace's context pressure through this module.
 export { traceContext };
@@ -210,6 +211,8 @@ export default function TraceDetail({ trace, darkMode, compact = false, showConv
           )}
         </div>
       )}
+
+      {!compact && trace.id != null && <TraceFeedback trace={trace} darkMode={darkMode} />}
 
       {trace.error && (
         <div

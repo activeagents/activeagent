@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 38) do
+ActiveRecord::Schema[8.0].define(version: 39) do
   create_table "active_agent_agent_contexts", force: :cascade do |t|
     t.string "action_name", null: false
     t.string "agent_name", null: false
@@ -488,6 +488,10 @@ ActiveRecord::Schema[8.0].define(version: 38) do
     t.text "comment"
     t.datetime "created_at", null: false
     t.datetime "updated_at", null: false
+    t.string "source", limit: 16, default: "end_user", null: false
+    t.string "signal", limit: 64
+    t.bigint "reviewer_id"
+    t.index [ "source", "rating" ], name: "index_feedback_on_source_and_rating"
     t.index [ "telemetry_trace_id", "feedback_id" ], name: "index_feedback_on_trace_and_feedback_id", unique: true
     t.index [ "telemetry_trace_id" ], name: "index_active_agent_interaction_feedbacks_on_telemetry_trace_id"
   end

@@ -8,6 +8,7 @@ import { useTimeWindow } from '../../contexts/TimeWindowContext';
 import AgentStatCard from './AgentStatCard';
 import TimeWindowSelector from './TimeWindowSelector';
 import TraceCard from './TraceCard';
+import NeedsAttention from './NeedsAttention';
 import { telemetryColors } from './TelemetryObject';
 import { formatDuration, getSpanIcon } from './SpanWaterfall';
 import { dashboardPath } from '../../utils/dashboardPath';
@@ -568,6 +569,7 @@ export default function TracesView({ agentId = null, embedded = false }) {
     return (
       <div className="preview-content" style={{ borderRadius: '12px', overflow: 'hidden', minHeight: 'calc(100vh - 200px)' }}>
         {detailNotice}
+        <div className="px-6 pt-6 max-md:px-4 max-md:pt-4"><NeedsAttention agentId={agentId} darkMode={darkMode} /></div>
         {/* Header inside dark container. 24px gutters from md, 16px on a
             phone; title and controls wrap onto their own lines there. */}
         <div className="px-6 pt-6 pb-4 max-md:px-4 max-md:pt-4" style={{ borderBottom: '1px solid rgba(255,255,255,0.1)', marginBottom: '16px' }}>
@@ -979,6 +981,7 @@ export default function TracesView({ agentId = null, embedded = false }) {
   return (
     <div className="space-y-6">
       {detailNotice}
+      <NeedsAttention agentId={agentId} darkMode={darkMode} />
       {/* Header */}
       <div className="flex items-center justify-between flex-wrap gap-y-2">
         <div>
