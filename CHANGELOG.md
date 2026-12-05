@@ -98,6 +98,14 @@ prompts, since cache reads and writes are now counted.
   `instructions` were an array raised `ArgumentError: Message content must
   be a String` before any request. Each entry is now sent as its own system
   message.
+- **`anthropic_beta` reaches the request** (`activeagent`). The option
+  switched the provider to the beta Messages API but was never passed to
+  the request, so no `anthropic-beta` header was sent, and a request with
+  MCP servers sent only `mcp-client-2025-04-04`. The configured flags,
+  comma-separated if there are several, are now sent, with
+  `mcp-client-2025-04-04` added for MCP servers unless an `mcp-client-`
+  flag is listed. Bedrock reads beta flags from the InvokeModel body
+  rather than a header, so there they go in the body's `anthropic_beta`.
 - **Anthropic tool choice** (`activeagent`). The common `tool_choice: "none"`
   option now disables tool use without a conversion error.
 - **Ollama keeps parallel tool results apart** (`activeagent`). Before a
