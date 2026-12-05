@@ -350,6 +350,25 @@ module ActionAgent
       kwargs[:release] = release_summary if release_summary && self.class.report_accepts?(:release)
       kwargs[:comparison] = recorded_comparison if recorded_comparison && self.class.report_accepts?(:comparison)
       kwargs[:pass_thresholds] = pass_thresholds if pass_thresholds && self.class.report_accepts?(:pass_thresholds)
+      # The human-readable exports compare against earlier runs. Defer the
+      # lookup until rendering so serializing a run or its JSON envelope
+      # only reads the evidence that belongs to this run.
+      if self.class.report_accepts?(:scenario_history)
+        kwargs[:scenario_history] = lambda do
+          history = EvaluationScenarioHistory.new(self, rows).to_h
+          per_replay = {}.compare_by_identity
+          rows.each_with_index { |row, i| per_replay[results[i]] = history[:results].fetch(row.id) }
+          # A reviewer's annotations travel with the replay they were
+          # written on, so a stakeholder reading the export sees them too.
+          noted = EvaluationAnnotation.where(evaluation_scenario_result_id: rows.map(&:id)).order(:id)
+            .group_by(&:evaluation_scenario_result_id)
+          notes = {}.compare_by_identity
+          rows.each_with_index do |row, i|
+            notes[results[i]] = noted.fetch(row.id, []).map { |note| { purpose: note.purpose, label: note.message_label, body: note.body } }
+          end
+          { summary: history[:summary], results: per_replay, notes: notes }
+        end
+      end
       self.class.report_class.new(**kwargs)
     end
 

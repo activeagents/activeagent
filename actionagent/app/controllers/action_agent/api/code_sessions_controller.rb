@@ -207,7 +207,6 @@ module ActionAgent
       end
 
       def attach_fix!(session)
-        raise EvaluationFix::Invalid, "Evaluation fixes use Claude Code" unless session.runner == "claude_code"
         scope = EvaluationRun.joins(:evaluation).where(evaluation: Evaluation.where(agent: owner_agents))
         run = scope.find(params[:evaluation_run_id])
         project = Project.for_evaluation(run.evaluation)
@@ -218,7 +217,7 @@ module ActionAgent
         raise EvaluationFix::Invalid, "The sandbox backend cannot refresh the app runtime for verification" unless SandboxOrchestrator.new.supports?(:refresh_runtime)
         request_item = params[:fix_item]
         raise EvaluationFix::Invalid, "Choose a fix card" unless request_item.respond_to?(:permit)
-        fix = EvaluationFix.new(run, request_item.permit(:kind, :fault, :quote, scenario_keys: [], models: []).to_h)
+        fix = EvaluationFix.new(run, request_item.permit(:kind, :fault, :quote, :target, scenario_keys: [], models: []).to_h)
         previous = @sandbox.code_sessions.find(params[:previous_code_session_id]) if params[:previous_code_session_id].present?
         if previous && (previous.evaluation_run_id != run.id || previous.fix_item != fix.item || !previous.finished?)
           raise EvaluationFix::Invalid, "The previous session must implement this same fix"

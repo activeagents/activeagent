@@ -172,6 +172,47 @@ class ActionAgentScenarioEvaluationRunnerTest < ActiveSupport::TestCase
     assert_not run.scores.key?("_comparison"), "a single-model run compares nothing"
   end
 
+  test "a host-supplied scenario judge cannot silently replace the selected local judge" do
+    evaluation = build_suite
+    evaluation.update!(judge_model: "claude_code/local")
+    local = ActionAgent::LocalEvaluationRunner
+    resolver = ->(_suite) { ->(*) { flunk "incompatible adapter ran" } }
+    local.stub(:development_install?, true) do
+      local.stub(:refusal, nil) do
+        ActionAgent.stub(:scenario_evaluation_adapter_resolver, -> { resolver }) do
+          error = assert_raises(local::Unavailable) { evaluation.run_later! }
+          assert_match(/adapter supplies its own judge/, error.message)
+          assert_empty evaluation.evaluation_runs
+        end
+      end
+    end
+  end
+
+  test "the local judge is independent of the replay model and keeps subscription spend unknown across the report" do
+    evaluation = build_suite
+    evaluation.update!(judge_model: "codex/local", criteria: [ { key: "accuracy", type: "llm_judge", config: { prompt: "Check the answer" } } ])
+    transport = ActionAgent::LocalEvaluationRunner
+    generator = lambda do |runner, request|
+      assert_equal "codex", runner
+      assert_empty Array(request[:tools])
+      transport.response({ "answer" => '{"score":1.0}', "tool" => "", "arguments_json" => "{}" },
+        { prompt_tokens: 19, completion_tokens: 3 }, [])
+    end
+    run = transport.stub(:development_install?, true) do
+      transport.stub(:refusal, nil) do
+        transport.stub(:turn, generator) { evaluation.run!(keys: [ "tickets_1" ]) }
+      end
+    end
+    assert_equal "complete", run.status, run.error_message
+    assert_equal "mock", run.scenario_results.sole.provider
+    assert_equal "passed", run.scenario_results.sole.status
+    assert_equal "OpenAI via Codex", run.judge_label
+    assert_equal [ nil, false ], run.judge_usage.values_at("cost", "estimated")
+    combined = ActionAgent::ScenarioEvaluationRunner.new(evaluation).send(:combined_judge_usage, [ run.judge_usage_meter ] * 2)
+    assert_equal [ nil, false, run.judge_usage_meter.fetch("calls") * 2 ], combined.values_at("cost", "estimate_cost", "calls")
+    assert_includes run.to_report.to_html, "cost unavailable"
+  end
+
   test "a scenario the mock provider answers passes when nothing is expected of the answer" do
     evaluation = build_suite
 

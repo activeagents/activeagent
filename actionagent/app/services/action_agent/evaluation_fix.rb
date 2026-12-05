@@ -20,6 +20,9 @@ module ActionAgent
       raise Invalid, "This fix card no longer exists on the selected run" unless original && %w[fault instruction].include?(requested["kind"])
 
       @item = original.deep_stringify_keys.slice("kind", "fault", "quote", "recommendation", "scenario_keys", "models")
+      target = requested.fetch("target", "ax")
+      raise Invalid, "Choose UX or AX for the fix" unless %w[ux ax].include?(target)
+      @item["target"] = "ux" if target == "ux"
       keys = Array(requested["scenario_keys"])
       allowed_models = Array(@item["models"]).presence || model_labels
       models = Array(requested["models"]).presence || allowed_models
@@ -68,10 +71,17 @@ module ActionAgent
       agent = run.evaluation.agent
       name = agent.agent_class_name.presence || agent.telemetry_agent_class
       path = name.to_s.underscore
+      ux = item["target"] == "ux"
+      locations = if ux
+        [ "Follow the failing user journey in the checkout. Implement a user-facing change to the relevant views, controls, navigation or feedback." ]
+      else
+        [ "Trace the failing scenario through the user journey and the agent. Apply the suggested fix where the evidence points: the interface, agent instructions, tools or both.",
+          "- app/agents/#{path}.rb and its tools.",
+          "- app/views/agents/#{path.delete_suffix('_agent')}/ and app/views/#{path}/ for instructions and prompts." ]
+      end
       lines = [ "# Implement one evaluation fix", "", "Agent: #{name}", "Evaluation: #{run.evaluation.name} · run #{run.id}",
         "", "## What to fix", item["fault"], item["recommendation"], item["quote"],
-        "", "## Where to look", "- app/agents/#{path}.rb and its tools.",
-        "- app/views/agents/#{path.delete_suffix('_agent')}/ and app/views/#{path}/ for instructions and prompts.",
+        "", "## Where to look", *locations,
         "- Follow the checkout's own instructions and locate the source of a synced agent before editing.",
         "", "## Failing scenarios" ]
       run.scenario_results.includes(:scenario).each do |result|
@@ -89,11 +99,11 @@ module ActionAgent
           "Previous diff:", previous.diff.to_s.truncate(limit[:previous_diff]),
           "Verification results: #{EvaluationFixComparison.new(previous).rows.to_json.truncate(limit[:previous_results])}" ]
       end
-      lines += [ "", "## Verify", "Change the agent, not the scenarios or their expectations.",
+      lines += [ "", "## Verify", (ux ? "Keep the evaluation scenarios and expectations intact. Describe the browser steps to test the changed user journey." : "Keep the original scenarios and expectations intact. Exercise the change in the shared checkout browser when available and describe how to verify it."),
         "Run the relevant checkout tests. Do not commit or push.",
         "The dashboard will re-run these exact scenarios and models against this sandbox when you finish.",
         "Do not call dashboard URLs or dashboard MCP tools from this sandbox.",
-        "Never read or copy the sandbox's Claude configuration or credentials.",
+        "Never read or copy the coding agent's configuration or credentials.",
         "Summarize the change and any remaining limitations." ]
       lines.compact.join("\n")
     end

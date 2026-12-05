@@ -94,7 +94,7 @@ module ActionAgent
 
     def serialize_agents(agents)
       agents = agents.to_a
-      scorecards = AgentScorecard.for_agents(agents)
+      scorecards = AgentScorecard.for_agents(agents, traces: ActionAgent.trace_model.for_account(current_owner))
 
       agents.map do |agent|
         {

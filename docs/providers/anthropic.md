@@ -115,7 +115,7 @@ Anthropic provides access to the Claude model family. For the complete list of a
 - **`base_url`** - API endpoint URL (default: "https://api.anthropic.com")
 - **`timeout`** - Request timeout in seconds (default: 600.0)
 - **`max_retries`** - Maximum retry attempts (default: 2)
-- **`anthropic_beta`** - Enable beta features via header
+- **`anthropic_beta`** - Beta flags to enable, comma-separated (e.g. `"context-1m-2025-08-07"`); sent as the `anthropic-beta` header, or in the request body on Bedrock. With MCP servers, `mcp-client-2025-04-04` is added unless you list an `mcp-client-` flag yourself
 
 ### Response Format
 

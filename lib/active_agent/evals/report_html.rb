@@ -15,8 +15,11 @@ module ActiveAgent
     # is ReportMarkdown's, embedded in a hidden textarea, so the page copies
     # exactly what the dashboard and the CLI write.
     #
-    # Same content as Report#to_markdown, laid out the way the dashboard's
-    # suite card is: header and stat tiles, the MODELS panel with the judge's
+    # It opens on the run's Overview (ReportOverview): the result in a
+    # sentence, what was found, a bar per model and each scenario with the
+    # reason behind its verdict. Under "Full details" comes the same
+    # content as Report#to_markdown, laid out the way the dashboard's
+    # Details view is: metadata chips and stat tiles, the MODELS panel with the judge's
     # pick and verdict, the SCENARIOS matrix, a per-scenario disclosure with
     # every answer, and WHAT TO FIX cards from Report#fix_items.
     module ReportHtml
@@ -45,15 +48,21 @@ module ActiveAgent
           </head>
           <body>
           <main class="page">
-          #{html_header(title)}
+          #{html_overview_header(title)}
+          #{html_overview}
+          <details class="full">
+          <summary>Full details<span>costs and timing, model comparison, scenario costs and suggested actions</span></summary>
+          <div class="full-body">
+          #{html_header}
           #{html_stat_tiles}
           <section class="card">
           #{html_models_panel}
           #{html_matrix}
-          #{html_details}
           #{html_fixes}
           #{html_footer}
           </section>
+          </div>
+          </details>
           </main>
           #{markdown_store("md-report", to_markdown)}
           <script>#{COPY_SCRIPT}</script>
@@ -232,6 +241,9 @@ module ActiveAgent
           "}",
           DesignTokens.css(scope: ":root.theme-dark", tokens: DesignTokens::DARK, color_scheme: "dark"),
           STYLES,
+          ReportOverview::OVERVIEW_STYLES,
+          ".ov-grid { grid-template-columns: minmax(220px, 1.7fr) minmax(170px, 1.2fr) repeat(#{@models.size}, minmax(118px, 0.6fr)); }",
+          ".ov-inner { min-width: #{420 + 142 * @models.size}px; }",
           ".mx { grid-template-columns: minmax(240px, 1.6fr) 150px repeat(#{@models.size}, minmax(170px, 1fr)) 120px; }",
           # One rule per model: with that chip checked, hide every fix card
           # attributed to other models (cards attributed to none stay).
@@ -243,17 +255,12 @@ module ActiveAgent
       # One chip per scalar metadata value — an array or a hash (the judge's
       # trace ids, say) is a record, not a label — then the release when the
       # report names one, and the judge with its calls and spend.
-      def html_header(title)
+      def html_header
         chips = metadata_chips.map { |key, value| html_chip(key, value) }
         chips << html_chip("release", release_label) if release_label
         chips << html_chip("judge", judge_chip_text)
 
-        <<~HEADER
-          <header>
-          <div class="title-row"><h1>#{h(title)}</h1>#{copy_button('md-report', label: 'Copy as Markdown', title: 'Copy the whole report as GitHub-flavored Markdown')}</div>
-          <div class="chips">#{chips.join}</div>
-          </header>
-        HEADER
+        %(<header><div class="chips">#{chips.join}</div></header>)
       end
 
       def html_chip(key, value)
@@ -279,7 +286,7 @@ module ActiveAgent
         return judge_name unless usage
 
         parts = [ judge_name, plural(usage["calls"].to_i, "call") ]
-        parts << fmt_cost(usage["cost"], estimated: judge_estimated?) if usage["cost"]
+        parts << (usage["cost"] ? fmt_cost(usage["cost"], estimated: judge_estimated?) : "cost unavailable")
         parts.join(" · ")
       end
 
@@ -314,7 +321,7 @@ module ActiveAgent
           else
             "agent only · #{plural(costs['priced'], 'scenario run')} priced"
           end
-        html_tile("Cost", fmt_cost(costs["total"], estimated: costs["estimated"]), sub)
+        html_tile(costs["total"] && incomplete_run_cost? ? "Known cost" : "Cost", fmt_cost(costs["total"], estimated: costs["estimated"]), sub)
       end
 
       def models_subline
@@ -616,10 +623,9 @@ module ActiveAgent
       # "~$0.0243 · judge ~$0.0015" under a cell: what this answer cost and
       # what judging it cost. A result with no cost at all shows no line.
       def html_cell_cost(result)
-        text = result_cost_text(result)
-        return "" if text.nil?
+        return "" if result.replay.cost.nil? && result.judge_usage.nil?
 
-        %(<div class="cost-line"#{cost_title_attr([ result ], estimated: result.estimated_cost?)}>#{h(text)}</div>)
+        %(<div class="cost-line"#{cost_title_attr([ result ], estimated: result.estimated_cost?)}>#{h(answer_cost(result))}</div>)
       end
 
       # The cost line under a trials cell: the replays' costs summed, the
@@ -639,15 +645,6 @@ module ActiveAgent
           parts << "judge #{fmt_cost(judge_costs.sum, estimated: results.any? { |result| estimated_usage?(result.judge_usage) })}"
         end
         %(<div class="cost-line"#{cost_title_attr(results, estimated: priced_from_tokens)}>#{h(parts.join(' · '))}</div>)
-      end
-
-      def result_cost_text(result)
-        judge_cost = result.judge_usage&.dig("cost")
-        return nil if result.replay.cost.nil? && judge_cost.nil?
-
-        parts = [ fmt_cost(result.replay.cost, estimated: result.estimated_cost?) ]
-        parts << "judge #{fmt_cost(judge_cost, estimated: estimated_usage?(result.judge_usage))}" if judge_cost
-        parts.join(" · ")
       end
 
       def html_calls(result, empty:)
@@ -672,37 +669,6 @@ module ActiveAgent
 
       # --- per-scenario details --------------------------------------------
 
-      def html_details
-        return "" if scenario_cohorts.empty?
-
-        <<~DETAILS
-          <section class="section">
-          <div class="section-head"><span class="micro">Details</span><span class="meta">answers and tool calls per scenario</span></div>
-          <div class="details">#{scenario_cohorts.map { |cohort| html_scenario_details(cohort) }.join}</div>
-          </section>
-        DETAILS
-      end
-
-      def html_scenario_details(cohort)
-        scenario = cohort.first.scenario
-        expects = scenario.expected_tools.any? ? %(<span class="exp">expects <b>#{h(scenario.expected_tools.join(' or '))}</b></span>) : ""
-        labels = @models.map(&:label)
-        # A model that replayed the scenario more than once numbers its cards.
-        repeated = cohort.map(&:label).tally.select { |_label, count| count > 1 }
-        cards = cohort.sort_by { |result| [ labels.index(result.label) || labels.size, result.trial ] }
-                      .map { |result| html_result_card(result, numbered: repeated.key?(result.label)) }
-        md_id = "md-#{anchor(scenario)}"
-
-        <<~BLOCK
-          <div id="#{h(anchor(scenario))}">
-          <details>
-          <summary><span class="chev">&gt;</span><span class="key">#{h(scenario.key)}</span><span class="prompt">#{h(scenario.prompt)}</span>#{expects}</summary>
-          <div class="drill">#{cards.join}<div class="drill-copy">#{copy_button(md_id, title: "Copy #{scenario.key} as Markdown")}#{markdown_store(md_id, scenario_markdown(scenario.key, answer_limit: ANSWER_LIMIT))}</div></div>
-          </details>
-          </div>
-        BLOCK
-      end
-
       # +numbered+ names the card's trial, for a model with several cards on
       # one scenario.
       def html_result_card(result, numbered: false)
@@ -722,10 +688,14 @@ module ActiveAgent
             %(<div class="no-answer">answer not retained for this run</div>)
           end
 
+        history = history_for(result)
+        notes = notes_for(result).map do |note|
+          %(<div class="meta"><strong>#{h(note['heading'])}</strong> — #{h(note['body'])}</div>)
+        end.join
         <<~CARD
           <div class="result">
           <div class="head"><span class="name">#{h(short)}</span>#{trial}#{status}<span class="meta">#{h(result_meta(result))}</span></div>
-          <div class="body"><div class="tools-line"><span class="micro sm">Tools</span>#{html_calls(result, empty: 'none called')}</div>#{fault}#{error}#{answer}</div>
+          <div class="body">#{%(<span class="meta">#{h(history)}</span>) if history}<div class="tools-line"><span class="micro sm">Tools</span>#{html_calls(result, empty: 'none called')}</div>#{fault}#{error}#{answer}#{notes}</div>
           </div>
         CARD
       end
@@ -735,7 +705,7 @@ module ActiveAgent
         [
           replay.duration_ms && fmt_ms(replay.duration_ms),
           replay.total_tokens.positive? ? "#{fmt_k(replay.total_tokens)} tokens" : nil,
-          result_cost_text(result)
+          "answer cost #{answer_cost(result)}"
         ].compact.join(" · ")
       end
 
@@ -755,7 +725,7 @@ module ActiveAgent
           if items.any?
             %(<div class="fixes">#{items.each_with_index.map { |item, index| html_fix_card(item, index) }.join}</div>)
           else
-            %(<div class="nothing">[+] nothing to fix</div>)
+            %(<div class="nothing">#{faulted.empty? ? "[+] nothing to fix" : "No suggested fixes recorded."}</div>)
           end
 
         <<~FIXES
@@ -830,10 +800,7 @@ module ActiveAgent
         %(<div class="served"><span>served by</span><b>#{h(server['name'].presence || server['key'])}</b>#{badge}</div>)
       end
 
-      # With a route the action is a button; without one, the page can only
-      # say where in the dashboard the fix lives. The link targets the top
-      # window: served in the dashboard's report iframe it would otherwise
-      # open the whole dashboard inside the frame.
+      # A report built with a dashboard URL can link directly to the action.
       def html_fix_action(action)
         button = action["path"].present? ? %(<a class="btn" target="_top" href="#{h(action['path'])}">#{h(action['label'])}</a>) : ""
         %(<div class="action">#{button}<span class="hint">#{h(action['hint'])}</span></div>)
@@ -893,7 +860,8 @@ module ActiveAgent
         costs = run_costs
         return nil if costs["total"].nil?
 
-        parts = [ "cost #{fmt_cost(costs['total'], estimated: costs['estimated'])}" ]
+        label = incomplete_run_cost? ? "known cost" : "cost"
+        parts = [ "#{label} #{fmt_cost(costs['total'], estimated: costs['estimated'])}" ]
         if judge_usage
           parts << "agent #{fmt_cost(costs['cost'], estimated: costs['estimated'])}"
           parts << "judge #{fmt_cost(costs['judge_cost'], estimated: judge_estimated?)}"
@@ -907,7 +875,16 @@ module ActiveAgent
       # page may use it, else a selected textarea and the copy command, which
       # still works on an http:// host and in the dashboard's frame.
       COPY_SCRIPT = <<~JS.gsub(/\n\s*/, "").freeze
+        function openScenario(hash) {
+          var target = document.getElementById(hash.slice(1));
+          var row = target && target.closest("details.ov-row");
+          if (row) row.open = true;
+        }
+        openScenario(location.hash);
+        window.addEventListener("hashchange", function () { openScenario(location.hash); });
         document.addEventListener("click", function (event) {
+          var link = event.target.closest && event.target.closest('a[href^="#"]');
+          if (link) openScenario(link.hash);
           var button = event.target.closest && event.target.closest("button.copy-md");
           if (!button) return;
           event.preventDefault();
@@ -1060,7 +1037,7 @@ module ActiveAgent
         .section-head .copy-md, .panel-head .copy-md { margin-left: auto; }
         .panel-head .right + .copy-md { margin-left: 0; }
         .drill-copy, .fix-copy { display: flex; justify-content: flex-end; }
-        .drill-copy { grid-column: 1 / -1; }
+        .drill-copy { margin-top: 12px; }
         @media print { .copy-md { display: none; } }
         .hint { font-family: var(--font-mono); font-size: 11px; color: var(--color-text-muted); white-space: nowrap; }
         .matrix { border: 1px solid var(--color-border-light); border-radius: 10px; overflow-x: auto; }
@@ -1091,17 +1068,10 @@ module ActiveAgent
         .call-hit { color: var(--color-success-text); font-weight: 600; }
         .call-err { color: var(--color-error); font-weight: 600; }
         .cost-line { font-family: var(--font-mono); font-size: 11px; color: var(--color-text-secondary); white-space: nowrap; }
-        .details { display: flex; flex-direction: column; gap: 8px; }
         details { border: 1px solid var(--color-border-light); border-radius: 10px; overflow: hidden; }
         summary { display: flex; align-items: center; gap: 10px; padding: 10px 12px; cursor: pointer; list-style: none; flex-wrap: wrap; }
         summary::-webkit-details-marker { display: none; }
         summary:hover { background: var(--color-hover); }
-        summary .chev { font-family: var(--font-mono); font-size: 12px; color: var(--color-text-muted); display: inline-block; transition: transform 0.15s ease; }
-        details[open] > summary .chev { transform: rotate(90deg); }
-        summary .key { margin: 0; }
-        summary .exp { margin-left: auto; font-family: var(--font-mono); font-size: 11px; color: var(--color-text-muted); }
-        summary .exp b { font-weight: 600; color: var(--color-text-primary); }
-        .drill { border-top: 1px solid var(--color-border-light); background: var(--color-background); padding: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; }
         .result { background: var(--color-card); border: 1px solid var(--color-border-light); border-radius: 10px; overflow: hidden; min-width: 0; }
         .result .head { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--color-border-light); flex-wrap: wrap; }
         .result .head .name { font-family: var(--font-mono); font-size: 12px; font-weight: 600; }

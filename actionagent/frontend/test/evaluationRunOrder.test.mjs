@@ -4,7 +4,6 @@ import { dirname } from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
-import { runSpend } from '../utils/evaluationRuns.mjs';
 
 // The run views are .jsx, so this suite bundles them with esbuild and renders
 // them to static markup. Effects do not run in a server render, so each view
@@ -18,8 +17,6 @@ const bundlePath = fileURLToPath(new URL(`../node_modules/.cache/evaluation-run-
 const at = '2026-01-05T10:00:00Z';
 
 let render;
-// The panel's bar recipe (one bar per model of a run), for a rail rendered
-// on its own with the bars the panel would give it.
 let runBars;
 
 // ThemeProvider reads the saved theme while it renders (and readDetailChoice
@@ -40,11 +37,11 @@ before(async () => {
         import { ThemeProvider } from './contexts/ThemeContext.jsx';
         import ScenarioSuitePanel from './components/dashboard/ScenarioSuitePanel.jsx';
         import EvaluationRunDetail from './components/dashboard/evaluations/EvaluationRunDetail.jsx';
-        import RunsList, { RunRail } from './components/dashboard/evaluations/RunsList.jsx';
-        import RunHeader from './components/dashboard/evaluations/RunHeader.jsx';
+        import RunTimeline from './components/dashboard/evaluations/RunTimeline.jsx';
+        import AgentList from './components/dashboard/AgentList.jsx';
         import { runBars } from './components/dashboard/EvaluationRunPanels.jsx';
 
-        const views = { ScenarioSuitePanel, EvaluationRunDetail, RunsList, RunRail, RunHeader };
+        const views = { ScenarioSuitePanel, EvaluationRunDetail, RunTimeline, AgentList };
         export const render = (name, props) =>
           renderToStaticMarkup(React.createElement(ThemeProvider, null, React.createElement(views[name], props)));
         export { runBars };
@@ -56,7 +53,7 @@ before(async () => {
     write: false,
     format: 'esm',
     platform: 'node',
-    external: ['react', 'react-dom', 'react-dom/server'],
+    packages: 'external',
     logLevel: 'error',
   });
   mkdirSync(dirname(bundlePath), { recursive: true });
@@ -96,52 +93,97 @@ const suite = (latestRun, extra = {}) => ({
   modelProviders: null,
 });
 
-test('a scenario suite reads its run header, then its runs, then the scenario results, then models, then what to fix', () => {
+test('a finished suite opens one report with its findings, scenario list, and model diagnostics', () => {
   const run = {
-    id: 7,
-    status: 'complete',
-    created_at: at,
-    completed_at: at,
-    samples_evaluated: 1,
-    samples_passed: 0,
-    selection: { scenario_keys: ['orders_1'], models: [spec] },
-    scores: {},
-    usage: { replays: 1, cost: 0.0016, judge: { calls: 1, cost: 0.001, by_kind: {} } },
-    results: [{
-      scenario_key: 'orders_1', prompt: 'Where is order 4821?', model: 'gpt-5-mini', provider: 'openai',
-      status: 'failed', fault: 'expected_tool_not_called', score: 0.4, tool_calls: [],
-    }],
-    fix_items: [{
-      kind: 'fault', fault: 'expected_tool_not_called', count: 1, scenario_keys: ['orders_1'], models: ['gpt-5-mini'],
-      recommendation: 'Enable lookup_order for the agent.', quote: null, tools_label: 'missing tools',
-      tools: [{ name: 'lookup_order', note: null, server: null }], server: null, note: null, action: null,
-    }],
+    id: 7, status: 'complete', created_at: at, samples_evaluated: 2, samples_passed: 1,
+    selection: { models: [spec] }, scores: {},
+    results: [
+      result('a', 'failed', { fault: 'expected_tool_not_called', score: 0.4, tool_calls: [], diagnosis: { summary: 'Answered from memory.' } }),
+      result('b', 'passed', { score: 0.95, output: 'Cancelled.' }),
+    ],
+    fix_items: [{ kind: 'fault', fault: 'expected_tool_not_called', count: 1, scenario_keys: ['a'], models: ['gpt-5-mini'], recommendation: 'Call lookup_order.' }],
   };
-  const html = render('ScenarioSuitePanel', {
-    evaluation: { id: 1, name: 'Support suite', agent: { name: 'SupportAgent' }, latest_run: run, scenario_groups: [] },
-    modelProviders: null,
-  });
+  const html = render('ScenarioSuitePanel', suite(run));
+  assert.equal(count(html, /data-testid="run-overview"/g), 1);
+  assertInOrder(html, ['data-testid="overview-headline"', 'data-testid="overview-findings"', 'data-testid="overview-scenarios"', 'Model and judge diagnostics']);
+  assert.match(html, /The agent skipped a tool it was expected to use/);
+  assert.match(html, /Call lookup_order/);
+  assert.match(html, /data-testid="fix-draft-pr"/);
+  assert.match(html, />Draft PR</);
+  assert.match(html, /Where is order 4821/);
+  assert.doesNotMatch(html, /data-testid="scenario-matrix"/);
+});
 
-  assertInOrder(html, [
-    'data-testid="suite-run-header"', 'data-testid="suite-runs-panel"', 'data-testid="scenario-row"', 'data-testid="suite-models-panel"', 'data-testid="fix-list"',
-  ]);
-  assert.match(html, /data-step="failed"/, 'a settled failure reads as a failed step');
-  assert.match(html, /data-testid="run-spend-agent"/, 'the agent cost is a header cell');
-  assert.match(html, /Run #1</);
-  assert.match(html, /data-layout="rail"/, 'an unmeasured panel keeps the rail');
-  assert.match(html, /data-detail="steps"/, 'every suite opens as one-line steps');
-  assert.doesNotMatch(html, /suite-run-spend/, 'the SpendStrip left the suite');
-  assert.doesNotMatch(html, /scenario-cell-cost/, 'a steps row carries no per-cell cost');
-  assert.match(between(html, 'data-testid="criteria-footer"'), /total/, 'the footer spend line carries the run total');
+test('timeline shows run dates and releases and computes change only among matched replays', () => {
+  const previous = { id: 9, status: 'complete', created_at: at, samples_passed: 6, samples_evaluated: 15, agent_version: { number: 3 } };
+  const current = {
+    id: 11, status: 'complete', created_at: at, samples_passed: 13, samples_evaluated: 20, agent_version: { number: 4 },
+    comparison: { summary: { total: 20, matched: 10, current_passed: 8, previous_passed: 6, improved: 3, regressed: 1 } },
+  };
+  const props = { run: current, number: 4, latest: true, rows: [{ run: current, number: 4 }, { run: previous, number: 3 }] };
+  const html = render('RunTimeline', props);
+  assert.match(html, /Open previous run #3/);
+  assert.match(html, /Run history/);
+  assert.match(html, /Agent v3/);
+  assert.match(html, /Agent v4/);
+  assert.match(html, /Improved 20 percentage points/);
+  assert.match(html, /3 newly passing · 1 newly failing/);
+  assert.match(html, /10 of 20 replays/);
+  const decrease = render('RunTimeline', { ...props, run: { ...current, comparison: { summary: { total: 20, matched: 5, current_passed: 0, previous_passed: 1, improved: 0, regressed: 1 } } } });
+  assert.match(decrease, /Regressed 20 percentage points/);
+  const none = render('RunTimeline', { ...props, run: { ...current, comparison: { summary: { total: 20, matched: 0 } } } });
+  assert.match(none, /No comparable earlier results/);
+});
 
-  // One Tab stop per container — one rail row, one box row — and the header's
-  // TO FIX tile, a button by contract: three in all.
-  assert.equal(count(html, /tabindex="0"/g), 3);
-  const header = between(html, 'data-testid="suite-run-header"', 'data-testid="suite-detail-toggle"');
-  assert.equal(count(header, /tabindex="0"/g), 1);
-  assert.match(header, /data-testid="suite-to-fix"[^>]*tabindex="0"/, "the TO FIX tile is the header's only Tab stop");
-  assert.equal(count(between(html, 'data-testid="suite-runs-panel"', 'data-testid="scenario-matrix"'), /tabindex="0"/g), 1);
-  assert.equal(count(between(html, 'data-testid="scenario-matrix"', 'data-testid="suite-models-panel"'), /tabindex="0"/g), 1);
+test('timeline shows the run a change was measured against, and no single run when baselines differ', () => {
+  const run = (id, passed, total, summary) => ({ id, status: 'complete', created_at: at, samples_passed: passed, samples_evaluated: total, comparison: summary && { summary } });
+  const full = run(2, 12, 14);
+  const partial = run(3, 2, 2);
+  const failedRun = { ...run(4, 0, 0), status: 'failed' };
+  const summary = { total: 14, matched: 13, current_passed: 12, previous_passed: 13, improved: 0, regressed: 1 };
+  const rows = (current, number) => [{ run: current, number }, { run: failedRun, number: 4 }, { run: partial, number: 3 }, { run: full, number: 2 }];
+
+  // A full run after a two-scenario rerun: twelve replays are measured
+  // against run #2, so run #3's 2/2 is not shown as what it regressed from.
+  const mixed = run(5, 13, 14, { ...summary, baselines: [{ run_id: 3, number: 3, replays: 2 }, { run_id: 2, number: 2, replays: 11 }] });
+  const html = render('RunTimeline', { run: mixed, number: 5, latest: true, rows: rows(mixed, 5) });
+  assert.doesNotMatch(html, /Open previous run/);
+  assert.doesNotMatch(html, /2\/2 passed/);
+  assert.match(html, /100% → 92% passed among matched replays/);
+  assert.match(html, /13 of 14 replays matched[^<]*each scenario’s last completed run: #3 \(2 replays\), #2 \(11 replays\)/);
+
+  // One baseline that is not the run before: the failed run #4 is skipped.
+  const single = run(5, 13, 14, { ...summary, baselines: [{ run_id: 2, number: 2, replays: 13 }] });
+  const one = render('RunTimeline', { run: single, number: 5, latest: true, rows: rows(single, 5) });
+  assert.match(one, /Compared with/);
+  assert.match(one, /Open previous run #2/);
+  assert.match(one, /12\/14 passed/);
+  assert.match(one, /matched[^<]*in run #2\./);
+});
+
+test('a finding says how many of its scenarios are newly failing', () => {
+  const run = {
+    id: 7, status: 'complete', created_at: at, samples_evaluated: 2, samples_passed: 0, selection: { models: [spec] }, scores: {},
+    results: [
+      result('a', 'failed', { fault: 'expected_tool_not_called', score: 0.4 }),
+      result('b', 'failed', { fault: 'expected_tool_not_called', score: 0.4 }),
+    ],
+    fix_items: [{ kind: 'fault', fault: 'expected_tool_not_called', count: 2, scenario_keys: ['a', 'b'], models: ['gpt-5-mini'], recommendation: 'Call lookup_order.' }],
+    comparison: { summary: { total: 2, matched: 2, current_passed: 0, previous_passed: 1, improved: 0, regressed: 1 },
+      results: { ['a'.charCodeAt(0)]: { kind: 'regressed' }, ['b'.charCodeAt(0)]: { kind: 'unchanged', current_status: 'failed' } } },
+  };
+  assert.match(render('ScenarioSuitePanel', suite(run)), /2 scenarios · 1 newly failing →/);
+});
+
+test('an agent card says when its only evaluation results are stale, and how many suites it left out', () => {
+  const agent = (stats) => ({ id: 1, name: 'Support', status: 'active', provider: 'openai', model: 'gpt-5-mini', updated_at: at, stats });
+  const props = (stats) => ({ agents: [agent(stats)], meta: {}, onSelect() {}, onNew() {}, onBrowseTemplates() {}, onDuplicate() {}, onDelete() {} });
+  const stale = render('AgentList', props({ eval_not_counted: 2, eval_not_counted_last_run_at: at }));
+  assert.match(stale, /No results for the current version/);
+  assert.match(stale, /2 suites not counted \(stale or archived\) · Last evaluated [A-Z][a-z]{2} \d+, 2026/);
+  const mixed = render('AgentList', props({ eval_score: 0.5, eval_samples_passed: 1, eval_samples_evaluated: 2, eval_runs: 1, eval_last_run_at: at, eval_not_counted: 1 }));
+  assert.match(mixed, /1 suite · Last evaluated [^<]* · 1 suite not counted \(stale or archived\)/);
+  assert.match(render('AgentList', props({})), /No scored evaluations yet/);
 });
 
 test('a sampling run reads its scorecards, then the criteria, then what to fix', () => {
@@ -163,26 +205,28 @@ test('a sampling run reads its scorecards, then the criteria, then what to fix',
   assertInOrder(html, ['data-testid="model-scorecard"', 'data-testid="criteria-matrix"', 'data-testid="fix-item"']);
 });
 
+test('the overview labels partial judge costs without understating the cost of the evaluation', () => {
+  const run = (judge) => ({
+    id: 7, status: 'complete', created_at: at, completed_at: at, selection: { scenario_keys: ['a'], models: [spec] },
+    scores: {}, usage: { replays: 1, priced: 1, cost: 0.01, judge },
+    results: [result('a', 'passed', { cost: 0.01, score: 1, judge_usage: { calls: 1 } })],
+  });
+  const html = render('ScenarioSuitePanel', suite(run({ calls: 1, source: 'reported', cost: null })));
+  assert.doesNotMatch(between(html, 'data-testid="overview-lede"', '</p>'), /\$/);
+  assert.match(html, /Known run cost \$0\.0100/);
+  assert.match(html, /Judge total unpriced/);
+  const metered = render('ScenarioSuitePanel', suite(run({ calls: 1, source: 'meter', cost: 0.02, run: { cost: null } })));
+  assert.match(between(metered, 'data-testid="overview-lede"', '</p>'), /~\$0\.0300/);
+});
+
 test('a run whose results have not landed reads as loading', () => {
   const html = render('ScenarioSuitePanel', suite({
     id: 7, status: 'complete', created_at: at, completed_at: at, samples_evaluated: 1, samples_passed: 1,
     selection: { scenario_keys: ['a'], models: [spec] }, scores: {},
   }));
 
-  assert.match(html, /data-scenario-key="a" data-step="loading"/);
-  assert.match(html, /data-scenario-key="b" data-step="skipped"/);
-  assert.doesNotMatch(html, /data-step="missing"/, 'results still being fetched never read as missing');
-  assert.match(html, /data-testid="scenario-step" title="loading results…"/, 'the glyph says what it waits for');
-  assert.doesNotMatch(html, /\[\?\]/, 'nothing reads as a result the run never produced');
-  assert.match(between(html, 'data-scenario-key="a"', 'data-scenario-key="b"'), />…</, 'a cell waiting for its result reads …');
-  assert.match(between(html, 'data-testid="suite-to-fix"', 'data-testid="suite-detail-toggle"'), /loading…/);
-  assert.doesNotMatch(html, /suite-rerun-failed/);
-  const failedOnly = between(html, 'data-testid="suite-failed-only"', '</button>');
-  assert.match(failedOnly, /\[ \] failed only$/, 'the failed-only count waits for the results');
-  assert.doesNotMatch(failedOnly, /·/);
-  assert.match(between(html, 'data-testid="suite-run-passed"', 'data-testid="suite-run-models"'), /1\/1 · 100%/, 'PASSED reads from the summary');
-  assert.doesNotMatch(between(html, 'data-testid="suite-run-models"', 'data-testid="run-spend-agent"'), /0\/1/, 'no per-model count is claimed before the results land');
-  assert.match(html, /\[ \] loading…/, 'What to fix waits for the results');
+  assert.match(html, /[Ll]oading[^<]*results/);
+  assert.doesNotMatch(html, /every replay passed|data-testid="overview-findings"|data-testid="overview-rerun-failed"/);
 });
 
 test('a running run reads as a build in progress', () => {
@@ -191,23 +235,13 @@ test('a running run reads as a build in progress', () => {
     results: [result('a', 'passed', { score: 0.9, tool_calls: ['lookup_order'] }), result('b', 'pending')],
   }));
 
-  assertInOrder(html, ['data-testid="suite-run-header"', 'data-testid="suite-run-progress-bar"', 'data-testid="suite-runs-panel"']);
   assert.match(html, /data-step="passed"/);
   assert.match(html, /data-step="running"/);
   assert.equal(count(html, /data-current="true"/g), 1);
-  assert.match(html, /data-scenario-key="b"[^>]*data-current="true"/, 'the cursor sits on the step being replayed');
-  assert.match(between(html, 'data-testid="suite-follow"', '</button>'), /\[x\] follow/);
-  const passed = between(html, 'data-testid="suite-run-passed"', 'data-testid="suite-run-models"');
-  assert.match(passed, /1 passed/);
-  assert.match(passed, /data-testid="suite-run-progress"[^>]*>1 of 2 results in</);
-  assert.match(between(html, 'data-testid="suite-to-fix"', 'data-testid="suite-detail-toggle"'), /scoring…/);
-  assert.match(between(html, 'data-testid="run-spend-agent"', 'data-testid="run-spend-judge"'), /priced when the run completes/);
-  const orderChip = between(html, 'data-testid="suite-order-toggle"', '</button>');
-  assert.match(orderChip, /title="applies once the run completes"/);
-  assert.match(orderChip, /opacity:0\.5/);
-
-  // The box's one Tab stop is the cursor row: nothing is open and nothing has had focus.
-  const box = between(html, 'data-testid="scenario-matrix"', 'data-testid="suite-models-panel"');
+  assert.match(html, /data-scenario-key="b"[^>]*data-current="true"/);
+  assert.match(between(html, 'data-testid="suite-follow"', '</button>'), /follow/);
+  assert.doesNotMatch(html, /data-testid="overview-findings"/);
+  const box = between(html, 'data-testid="scenario-matrix"', 'data-testid="criteria-footer"');
   assert.equal(count(box, /tabindex="0"/g), 1);
   assert.match(box, /data-scenario-key="b"[^>]*tabindex="0"/);
 });
@@ -219,53 +253,20 @@ test('a run that failed before replaying hides the models and fixes', () => {
   };
   const html = render('ScenarioSuitePanel', suite(failed));
 
-  const header = between(html, 'data-testid="suite-run-header"', 'data-testid="suite-runs-panel"');
-  assert.match(header, /data-testid="suite-run-error"[^>]*>\[!\] Provider refused/);
-  assert.match(header, /data-testid="suite-run-badge"[^>]*>failed</);
-  assert.match(html, /data-scenario-key="a" data-step="missing"/);
-  assert.match(html, /data-scenario-key="b" data-step="skipped"/);
-  assert.doesNotMatch(html, /suite-models-panel/);
-  assert.doesNotMatch(html, /fix-list/);
-  assert.doesNotMatch(html, /suite-order-toggle/);
-  const rail = between(html, 'data-testid="suite-runs-panel"', 'data-testid="scenario-matrix"');
-  assert.match(rail, /\[!\] Provider refused/);
-
-  // Nothing was replayed, so no bar claims a count: the MODELS tile draws a
-  // dash per model, the rail row's error line stands where its bars would,
-  // and the box's column header names the model alone. TO FIX, with no
-  // What to fix to open, is a figure rather than a button.
-  const models = between(html, 'data-testid="suite-run-models"', 'data-testid="run-spend-agent"');
-  assert.doesNotMatch(models, /\d+\/\d+</, 'a run that never replayed shows no 0/n');
-  assert.match(models, />—</);
-  assert.doesNotMatch(rail, /\d+\/\d+</);
-  assert.doesNotMatch(between(html, 'data-testid="scenario-matrix"', 'data-testid="scenario-row"'), /\d+\/\d+</);
-  assert.doesNotMatch(between(header, 'data-testid="suite-to-fix"', '</div>'), /tabindex|role="button"/);
-  assert.equal(count(header, /tabindex="0"/g), 0);
-
-  // A selection the runner never resolved still covers the whole suite.
-  const unresolved = render('ScenarioSuitePanel', suite({ ...failed, selection: { models: ['gpt-5-mini'] } }));
-  assert.match(unresolved, /data-scenario-key="a" data-step="missing"/);
-  assert.match(unresolved, /data-scenario-key="b" data-step="missing"/);
-  assert.match(between(unresolved, 'data-testid="suite-run-header"', 'data-testid="suite-runs-panel"'), /2 scenarios/);
-  assert.doesNotMatch(between(unresolved, 'data-testid="suite-run-models"', 'data-testid="run-spend-agent"'), /\d+\/\d+</, 'nor does a run of the whole suite that never started it');
+  assert.match(html, /Provider refused: rate limited/);
+  assert.match(html, /Run again/);
+  assert.doesNotMatch(html, /overview-findings|suite-models-panel|data-testid="overview-bar"/);
 });
 
-test("a running run's strip card draws what failed so far, and a run's bars read from what it recorded", () => {
+test('model bars count settled replays and distinguish a missing score from zero', () => {
   const scenarioC = { id: 3, key: 'c', prompt: 'Refund order 4821', group: null, enabled: true, expectations: {} };
   const catalog = [scenarioA, scenarioB, scenarioC];
-  const barsFor = (run) => runBars(run, run.results || [], railEvaluation, catalog);
+  const barsFor = (run) => runBars(run, run.results || [], { agent: { name: 'SupportAgent' } }, catalog);
   const running = {
     id: 13, status: 'running', created_at: at, selection: { scenario_keys: ['a', 'b', 'c'], models: [spec] }, scores: {},
     results: [result('a', 'passed', { score: 0.9 }), result('b', 'failed', { score: 0.4, fault: 'expected_tool_not_called' }), result('c', 'pending')],
   };
   assert.deepEqual(barsFor(running), [{ label: 'gpt-5-mini', short: 'gpt-5-mini', passed: 1, failed: 1, total: 3 }]);
-
-  const html = render('RunRail', { runs: [running], evaluation: railEvaluation, layout: 'strip', limit: 3, selectedId: 13, barsFor });
-  const bar = between(html, 'data-testid="evaluation-run-progress"', '</div>');
-  assert.match(bar, /title="1 of 3 passed so far · 1 failed"/);
-  const widths = [...bar.matchAll(/width:([\d.]+)%/g)].map((match) => Number(match[1]));
-  assert.equal(widths.length, 2, 'a passed part and a failed part');
-  assert.ok(widths.every((width) => width > 0), `both parts are drawn: ${widths.join(', ')}`);
 
   // From the summary once the run is complete; nothing at all for a model a
   // failed run never reached.
@@ -297,7 +298,7 @@ test("the run total closes the suite's spend line only; the sampling run page ha
   assert.doesNotMatch(footer, /total/, 'the strip above already shows it');
 });
 
-test('a partial run is labelled and folds the rest', () => {
+test('a partial run lists only scenarios it covered', () => {
   const install = { ...scenarioA, group: 'Install & setup' };
   const agents = { ...scenarioB, group: 'Agents' };
   const html = render('ScenarioSuitePanel', suite({
@@ -306,20 +307,15 @@ test('a partial run is labelled and folds the rest', () => {
     results: [result('a', 'passed', { score: 0.95, tool_calls: ['lookup_order'] })],
   }, { scenarios: [install, agents] }));
 
-  assert.match(between(html, 'data-testid="suite-run-header"', 'data-testid="suite-runs-panel"'), /data-testid="suite-run-selection"[^>]*>partial: Install &amp; setup</);
-  assert.match(between(html, 'data-testid="suite-runs-panel"', 'data-testid="scenario-matrix"'), /data-testid="evaluation-run-note"[^>]*>partial: Install &amp; setup</);
-  assert.match(html, /data-scenario-key="a" data-step="passed"/);
-  const agentsRow = between(html, 'data-group="Agents" data-collapsed=', '</div>');
-  assert.match(agentsRow, /^data-group="Agents" data-collapsed="true"/);
-  assert.match(between(html, 'data-group="Agents" data-collapsed="true"', 'data-testid="suite-models-panel"'), /not in this run/);
-  assert.doesNotMatch(html, /data-scenario-key="b"/, 'the rows of a folded group are not drawn');
+  assert.match(html, /Where is order 4821/);
+  assert.doesNotMatch(html, /Cancel my subscription/);
 });
 
 test('a suite with no runs lists its catalog', () => {
   const html = render('ScenarioSuitePanel', suite(undefined));
 
   assert.doesNotMatch(html, /suite-run-header/);
-  assert.match(html, /\[ \] no runs yet/);
+  assert.doesNotMatch(html, /data-testid="run-overview"/);
   assert.equal(count(html, /data-testid="scenario-row"/g), 2);
   assert.equal(count(html, /data-step="none"/g), 2);
   assert.match(html, /data-testid="scenario-step" title="not run yet"/);
@@ -329,103 +325,9 @@ test('a suite with no runs lists its catalog', () => {
   assert.match(html, /data-testid="criteria-footer"/);
 });
 
-const sixRuns = () => [6, 5, 4, 3, 2, 1].map((number) => ({
-  id: number, number, status: 'complete', created_at: at, completed_at: at, samples_evaluated: 10, samples_passed: 4 + number,
-}));
-const railEvaluation = { id: 1, agent: { name: 'SupportAgent' } };
-
-test('the rail lists every fetched run and pins a linked one', () => {
-  const runs = sixRuns();
-  const html = render('RunRail', { runs, evaluation: railEvaluation, selectedId: 3, layout: 'rail' });
-
-  assert.equal(count(html, /data-testid="evaluation-run"/g), 6);
-  assert.equal(count(html, /aria-current="true"/g), 1);
-  assert.match(html, /aria-current="true" data-testid="evaluation-run" data-run-id="3"/);
-  assert.equal(count(html, /tabindex="0"/g), 1);
-  assertInOrder(html, ['>#6<', '>#5<', '>#4<', '>#3<', '>#2<', '>#1<']);
-  assert.doesNotMatch(html, /runs-rail-toggle/);
-  // The latest row carries the pass badge, in its short form: "passed" is in its tooltip only.
-  assert.equal(count(html, /data-testid="suite-pass-badge"/g), 1);
-  assert.match(between(html, 'data-testid="suite-pass-badge"', '</span>'), /title="10\/10 · 100% passed"[^>]*>10\/10 · 100%$/);
-
-  const linkedRun = { id: 40, number: 40, status: 'complete', created_at: at, completed_at: at, samples_evaluated: 10, samples_passed: 7 };
-  const linked = render('RunRail', { runs, evaluation: railEvaluation, selectedId: 40, layout: 'rail', linkedRun });
-  assertInOrder(linked, ['linked · older than the latest 6', 'data-testid="evaluation-run" data-run-id="40"', 'data-run-id="6"']);
-  assert.equal(count(linked, /data-testid="evaluation-run"/g), 7);
-
-  const paged = render('RunRail', { runs, runCount: 37, evaluation: railEvaluation, selectedId: 3, layout: 'rail' });
-  assert.match(paged, /31 older runs · reachable by link/);
-});
-
-test('the strip shows the latest three, the selected one, and offers the rest', () => {
-  const runs = sixRuns();
-
-  const folded = render('RunRail', { runs, evaluation: railEvaluation, layout: 'strip', limit: 3 });
-  assert.equal(count(folded, /data-testid="evaluation-run"/g), 3);
-  assert.match(folded, /\[\+\] 3 earlier runs/);
-  assert.ok(folded.lastIndexOf('data-testid="evaluation-run"') < folded.indexOf('data-testid="runs-rail-toggle"'), 'the toggle is a line under the cards');
-  // #3's row is not drawn; its number appears only in #4's movement line ("+1 passed vs #3").
-  assert.doesNotMatch(folded, /data-run-id="3"/);
-  assert.doesNotMatch(folded, />#3</);
-  assert.match(folded, /vs #3</);
-
-  const withSelected = render('RunRail', { runs, evaluation: railEvaluation, layout: 'strip', limit: 3, selectedId: 1 });
-  assert.equal(count(withSelected, /data-testid="evaluation-run"/g), 4);
-  assert.match(withSelected, /data-run-id="1"/);
-  assert.match(withSelected, />#1</);
-  assert.match(withSelected, /\[\+\] 2 earlier runs/);
-  assert.equal(count(withSelected, /tabindex="0"/g), 1);
-
-  const uncapped = render('RunRail', { runs, evaluation: railEvaluation, layout: 'strip' });
-  assert.equal(count(uncapped, /data-testid="evaluation-run"/g), 6);
-  assert.doesNotMatch(uncapped, /runs-rail-toggle/);
-});
-
-test("the run header reads the run's figures", () => {
-  const run = {
-    id: 8, status: 'complete', created_at: at, completed_at: at, samples_evaluated: 20, samples_passed: 14,
-    usage: { replays: 20, cost: 0.44, runtime_ms: 724000, judge: { calls: 20, cost: 0.12, by_kind: {} } },
-  };
-  const props = {
-    run, runNumber: 8, latestNumber: 9, isLatest: false, agentName: 'SupportAgent', scenarioCount: 20, groupCount: 3,
-    columns: ['gpt-5-mini'], judgedBy: 'claude-opus-5-5',
-    bars: [{ label: 'gpt-5-mini', short: 'gpt-5-mini', passed: 14, total: 20 }],
-    totals: { passed: 14, total: 20 }, settledCount: 20, settledFailed: 6, expectedResults: 20,
-    spend: runSpend(run), fixSummary: { items: 2, faults: 6, scenarios: 5 },
-    rerun: { keys: ['a', 'b', 'c'], dropped: ['d'] },
-    delta: { text: '+3 passed vs #7', tone: 'success' }, version: { kind: 'same', text: 'same version' },
-    reportPath: '/evaluations/1/runs/8/report',
-  };
-  const html = render('RunHeader', props);
-
-  assert.match(html, /Run #8</);
-  assert.match(html, /latest #9/);
-  assert.match(html, /re-run failed \(3 of 4\)/);
-  assert.match(html, /14\/20 · 70%/);
-  assert.match(html, /6 faults across 5 scenarios/);
-  assert.match(html, /12m 04s/);
-  assert.match(html, /\+3 passed vs #7/);
-  assert.match(html, /same version/);
-  assert.match(html, /run-spend-agent/);
-  assert.match(html, /run-spend-judge/);
-  assert.doesNotMatch(html, /suite-run-progress-bar/);
-
-  assert.match(render('RunHeader', { ...props, runningElsewhere: { id: 9, number: 9, status: 'running' } }), /#9 is running · watch/);
-
-  const loading = render('RunHeader', { ...props, loading: true });
-  assert.match(between(loading, 'data-testid="suite-to-fix"'), /loading…/);
-  assert.doesNotMatch(loading, /suite-rerun-failed/);
-
-  // A run that has not started has no duration: the strip's dash, its reason in the tooltip.
-  const queued = render('RunHeader', { ...props, run: { ...run, status: 'pending', completed_at: null, usage: null }, running: true, totals: { passed: 0, total: 20 }, settledCount: 0, settledFailed: 0 });
-  assert.match(between(queued, 'title="Duration is read once the run starts"', '</div>'), />—</);
-  assert.doesNotMatch(queued, /12m 04s|00:00/);
-  assert.match(queued, /data-testid="suite-run-badge"[^>]*>queued</);
-});
-
 test('the tools level restores the three-line cells', () => {
   const run = {
-    id: 7, status: 'complete', created_at: at, completed_at: at, samples_evaluated: 1, samples_passed: 1,
+    id: 7, status: 'running', created_at: at, completed_at: at, samples_evaluated: 1, samples_passed: 1,
     selection: { scenario_keys: ['a'], models: [spec] }, scores: {},
     results: [result('a', 'passed', { score: 0.9, tool_calls: ['lookup_order'], cost: 0.0016, cost_source: 'reported' })],
   };
@@ -452,7 +354,7 @@ test('a step shows each model\'s score alone; the tools level adds its time and 
     id, scenario_key: key, group: 'Tickets', prompt: scenarios.find((s) => s.key === key).prompt, model, provider, status: 'passed', score: 0.9, tool_calls: [], ...extra,
   });
   const run = {
-    id: 9, status: 'complete', created_at: at, completed_at: at, samples_evaluated: 4, samples_passed: 3,
+    id: 9, status: 'running', created_at: at, completed_at: at, samples_evaluated: 4, samples_passed: 3,
     selection: { scenario_keys: ['t1', 't2'], models: specs }, scores: {},
     usage: { replays: 4, cost: 0.02, judge: { calls: 4, cost: 0.01, by_kind: {} } },
     results: [
@@ -478,7 +380,7 @@ test('a step shows each model\'s score alone; the tools level adds its time and 
   assert.match(step1, /scenario-cell-score"[^>]*>\[\+\] 90%</);
   assert.match(step1, /title="[^"]*low quality · 2\.1s · 900→120[^"]*"/, "a step's tooltip carries the fault, time and tokens");
   assert.match(step1, /scenario-row-time[^>]*>5\.2s</, 'TIME stays the slowest answer');
-  assert.match(between(html, 'data-scenario-key="t2"', 'data-testid="suite-models-panel"'), /scenario-row-time[^>]*>1m 05s</);
+  assert.match(between(html, 'data-scenario-key="t2"', 'data-testid="criteria-footer"'), /scenario-row-time[^>]*>1m 05s</);
 
   Object.defineProperty(globalThis, 'localStorage', { value: storageStub((key) => (key === 'aa.evaluations.detail' ? 'tools' : 'light')), configurable: true, writable: true });
   let tools;
@@ -495,7 +397,7 @@ test('a step shows each model\'s score alone; the tools level adds its time and 
   assert.deepEqual(pillsIn(t1, 'scenario-cell-metrics'), [['5.2s', '1.2K→340'], ['2.1s', '900→120']], 'a passed cell and a failed cell each carry time and token pills');
   assert.match(t1, /scenario-row-cost-tokens[^>]*>2\.1K→460</, "the scenario's tokens across the models sit under its cost");
 
-  const t2 = between(tools, 'data-scenario-key="t2"', 'data-testid="suite-models-panel"');
+  const t2 = between(tools, 'data-scenario-key="t2"', 'data-testid="criteria-footer"');
   assert.equal(count(t2, /scenario-cell-metrics/g), 1, 'a pending cell has no metrics line');
   assert.match(t2, /scenario-row-cost-tokens[^>]*>2\.0K→500</);
 });

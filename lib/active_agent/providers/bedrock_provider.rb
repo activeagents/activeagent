@@ -79,6 +79,18 @@ module ActiveAgent
           )
         end
       end
+
+      protected
+
+      # InvokeModel expects beta flags in the body. The Anthropic Messages
+      # resource normally sends its betas parameter as an HTTP header.
+      def api_prompt_execute(parameters)
+        if (betas = parameters.delete(:betas))
+          parameters.deep_merge!(request_options: { extra_body: { anthropic_beta: betas } })
+        end
+
+        super
+      end
     end
   end
 end

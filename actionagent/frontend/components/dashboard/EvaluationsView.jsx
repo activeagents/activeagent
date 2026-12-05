@@ -1,13 +1,12 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { dashboardPath, dashboardRelativePath, pushDashboardPath } from '../../utils/dashboardPath';
-import { evaluationLink, includeLinkedEvaluation } from '../../utils/evaluationHistory.mjs';
+import { includeLinkedEvaluation } from '../../utils/evaluationHistory.mjs';
 import { evaluationLinkFromPath, evaluationLinkPath } from '../../utils/evaluationLinks.mjs';
-import { useTheme } from '../../contexts/ThemeContext';
 import ScenarioSuitePanel from './ScenarioSuitePanel';
 import EvaluationForm from './evaluations/EvaluationForm';
 import EvaluationRunDetail from './evaluations/EvaluationRunDetail';
 import CriteriaFooter from './evaluations/CriteriaFooter';
-import CopyMarkdownButton from './evaluations/CopyMarkdownButton';
+import JudgeCalibration from './evaluations/JudgeCalibration';
 import CopyLinkButton from './evaluations/CopyLinkButton';
 import ModelLeaderboard from './evaluations/ModelLeaderboard';
 import RunsList, { RunBadge, runsSummary } from './evaluations/RunsList';
@@ -20,7 +19,6 @@ import {
   samplingFixItems,
 } from '../../utils/evaluationRuns.mjs';
 import { requestConfirm } from '../../utils/confirm.mjs';
-import { reportExports } from '../../utils/reportExport.mjs';
 
 // Evaluations, each with every run it has had. An evaluation is a named set
 // of criteria against one agent — scored over its recorded generations, or,
@@ -37,22 +35,13 @@ import { reportExports } from '../../utils/reportExport.mjs';
 // the sampling evaluations have always used.
 const scoreTone = (value) => (value >= 0.85 ? 'success' : value >= 0.7 ? 'warning' : 'error');
 
-// Routes under /evaluations: the report page of one run …
-const reportRefFromPath = () => {
-  const match = dashboardRelativePath().match(/^\/evaluations\/(\d+)\/runs\/(\d+)\/report/);
-  if (match) return { evaluationId: match[1], runId: match[2] };
-  const query = evaluationLink(window.location.search);
-  return query?.runId ? query : null;
+// Shared paths and older query links open the same evaluation, run or result.
+const runRefFromPath = () => evaluationLinkFromPath(dashboardRelativePath(), window.location.search);
+
+const linkedIdFromLocation = () => {
+  const ref = runRefFromPath();
+  return ref ? String(ref.evaluationId) : null;
 };
-
-// … or one evaluation, open, optionally one of its runs, and optionally one
-// scenario result of that run (see utils/evaluationLinks.mjs).
-const runRefFromPath = () => evaluationLinkFromPath(dashboardRelativePath());
-
-// Which evaluation the URL names, as a string id: `?evaluation=` (the older
-// deep link) or the path. Either may point outside the first index page.
-const linkedIdFromLocation = () =>
-  evaluationLink(window.location.search)?.evaluationId || (runRefFromPath() ? String(runRefFromPath().evaluationId) : null);
 
 const monoStyle = (size = 11, color = 'var(--color-text-muted)') => ({ fontFamily: MONO, fontSize: size, color });
 
@@ -83,47 +72,6 @@ const STANDING_BADGE = {
 // account-wide average under one agent's name reads as that agent's score,
 // which it is not.
 export default function EvaluationsView({ embedded = false, agentId = null }) {
-  const { darkMode } = useTheme();
-  // Which run's report the URL asks for; the agent page's embedded Evals tab
-  // has no URL of its own, so it never routes.
-  const [reportRef, setReportRef] = useState(() => (embedded ? null : reportRefFromPath()));
-  // The report page is one document of unknown length; framing it at a fixed
-  // height buried its fix items behind a nested scrollbar. The frame is
-  // same-origin, so it can be sized to its own content and the dashboard page
-  // scrolls as one.
-  const reportFrame = useRef(null);
-  // Bumped when the framed document loads, so the sizing effect re-runs
-  // against the new document rather than the one it replaced.
-  const [reportLoads, setReportLoads] = useState(0);
-  const [reportHeight, setReportHeight] = useState(null);
-
-  // Observing lives in an effect rather than the load handler: React discards
-  // what a handler returns, so an observer created there is never disconnected
-  // and outlives every navigation away from the report.
-  useEffect(() => {
-    const body = reportFrame.current?.contentDocument?.body;
-    if (!body) return undefined;
-
-    // Measure the body, never the documentElement: the <html> box grows to
-    // whatever height this effect just gave the frame, so measuring it feeds
-    // the resize back into itself and the frame grows on every navigation.
-    const measure = () => setReportHeight(body.scrollHeight);
-    measure();
-    // Same fallback the chart width hook uses: a runtime without
-    // ResizeObserver still resizes with the window rather than throwing.
-    if (typeof ResizeObserver === 'undefined') {
-      window.addEventListener('resize', measure);
-      return () => window.removeEventListener('resize', measure);
-    }
-    const observer = new ResizeObserver(measure);
-    observer.observe(body);
-    return () => observer.disconnect();
-  }, [reportLoads, reportRef]);
-
-  // A new report is framed at the fallback height until its own is measured;
-  // keeping the stale one would size the next report to the last one.
-  useEffect(() => setReportHeight(null), [reportRef]);
-
   const [evaluations, setEvaluations] = useState([]);
   const [agents, setAgents] = useState([]);
   // What the model pickers offer, from the list (see EvaluationForm): the
@@ -132,6 +80,7 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
   const [judgeProvider, setJudgeProvider] = useState(undefined);
   const [judgeProviderError, setJudgeProviderError] = useState(false);
   const [modelProviders, setModelProviders] = useState(undefined);
+  const [localRunners, setLocalRunners] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   // Accordion state per evaluation; the first suite opens by default.
@@ -161,7 +110,6 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
   useEffect(() => {
     if (embedded) return undefined;
     const applyPath = () => {
-      setReportRef(reportRefFromPath());
       const ref = runRefFromPath();
       setOpenRun(ref?.runId ? ref : null);
       const linked = linkedIdFromLocation();
@@ -192,6 +140,7 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
       setJudgeProvider(data.judge_provider ?? null);
       setJudgeProviderError(data.judge_provider_error === true);
       setModelProviders(Array.isArray(data.model_providers) ? data.model_providers : null);
+      setLocalRunners(data.local_eval_runners || []);
       let list = data.evaluations || [];
       let linkError = null;
       try {
@@ -252,20 +201,27 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
     });
   }, [openIds, openRun, evaluations, histories, loadHistory]);
 
-  // A link to one evaluation scrolls its card into view once the list has
-  // landed; a link to a run's result is scrolled to by the suite's panel,
-  // which opens the result's row.
+  const scenarioPage = useRef(null);
+  const resultId = openRun?.resultId;
   const scrolledTo = useRef(null);
+  // A scenario has its own page. Returning to the run restores its suite in the list.
+  useEffect(() => {
+    if (isLoading || !resultId) return;
+    scrolledTo.current = null;
+    scenarioPage.current?.focus({ preventScroll: true });
+    scenarioPage.current?.scrollIntoView({ block: 'start' });
+  }, [resultId, isLoading]);
+
   useEffect(() => {
     if (embedded || isLoading || !linkedEvaluationId || scrolledTo.current === linkedEvaluationId) return;
-    if (runRefFromPath()?.resultId) return;
+    if (resultId) return;
     const card = typeof document !== 'undefined'
       ? document.querySelector(`[data-evaluation-id="${CSS.escape(String(linkedEvaluationId))}"]`)
       : null;
     if (!card) return;
     scrolledTo.current = linkedEvaluationId;
     card.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }, [embedded, isLoading, linkedEvaluationId, evaluations]);
+  }, [embedded, isLoading, linkedEvaluationId, evaluations, resultId]);
 
   const setPath = (path) => {
     if (!embedded && dashboardRelativePath() !== path) pushDashboardPath(path);
@@ -391,64 +347,45 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
     return { runs: evaluation.latest_run ? [evaluation.latest_run] : [], runCount: evaluation.run_count ?? null, loaded: false };
   };
 
-  if (reportRef) {
-    const reportFiles = reportExports(`/evaluations/${reportRef.evaluationId}/runs/${reportRef.runId}/report`);
-    const reportUrl = dashboardPath(reportFiles.report);
-    const exportLinkStyle = { padding: '6px 12px', borderRadius: 8, fontSize: 13, fontWeight: 500, color: 'var(--color-text-cell)', border: '1px solid var(--color-border-strong)', textDecoration: 'none', whiteSpace: 'nowrap' };
-    const framedUrl = `${reportUrl}?theme=${darkMode ? 'dark' : 'light'}`;
+  const suitePanel = (evaluation) => {
+    const selected = openRun?.evaluationId === evaluation.id ? openRun : null;
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <Button size="sm" onClick={() => { pushDashboardPath('/evaluations'); setReportRef(null); }}>
-              <span style={{ fontFamily: MONO }}>{'<-'}</span> Evaluations
-            </Button>
-            <h1 style={{ margin: 0, fontSize: 24, fontWeight: 700, letterSpacing: '-0.01em', color: 'var(--color-text-primary)' }}>Run report</h1>
-            <span style={monoStyle(11)}>{`evaluation ${reportRef.evaluationId} · run ${reportRef.runId}`}</span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }} data-testid="run-report-exports">
-            <CopyMarkdownButton url={dashboardPath(reportFiles.markdown)} title="Copy the whole report as GitHub-flavored Markdown, for a pull request or an issue" testId="run-report-copy-markdown" />
-            {[
-              ['html', 'Download HTML', 'The report as one self-contained page'],
-              ['json', 'Download JSON', 'The run as the evaluation report envelope — POST it to another install’s /api/evaluation_reports to import it'],
-              ['md', 'Download Markdown', 'The report as GitHub-flavored Markdown'],
-            ].map(([format, label, hint]) => (
-              <a key={format} href={dashboardPath(reportFiles[format])} download title={hint} data-testid={`run-report-download-${format}`} style={exportLinkStyle}>
-                {label}
-              </a>
-            ))}
-            <a
-              href={reportUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              title="The report as one self-contained page, outside the dashboard"
-              style={exportLinkStyle}
-            >
-              Open standalone <span style={{ fontFamily: MONO }}>{'->'}</span>
-            </a>
-          </div>
-        </div>
-        <iframe
-          ref={reportFrame}
-          src={framedUrl}
-          title="Evaluation run report"
-          allow="clipboard-write"
-          onLoad={() => setReportLoads((n) => n + 1)}
-          scrolling="no"
-          style={{
-            width: '100%', borderRadius: 12, border: '1px solid var(--color-border)',
-            background: 'var(--color-background)', display: 'block',
-            height: reportHeight ? `${reportHeight}px` : 'calc(100vh - 180px)',
-          }}
-        />
-      </div>
+      <ScenarioSuitePanel
+        key={evaluation.id}
+        evaluation={evaluation}
+        modelProviders={modelProviders}
+        localRunners={localRunners}
+        onChanged={fetchEvaluations}
+        onDelete={() => handleDelete(evaluation)}
+        deleting={deletingId === evaluation.id}
+        initialRunId={selected?.runId ?? null}
+        initialResultId={selected?.resultId ?? null}
+        onRunSelected={(runId) => {
+          if (embedded) return;
+          const path = { evaluationId: evaluation.id, runId };
+          setOpenRun(path);
+          setPath(evaluationLinkPath(path));
+        }}
+      />
     );
-  }
+  };
 
   // A sampling evaluation's run has a page of its own. A suite's run opens
   // in the suite's panel, where the scenario matrix is, so the list stays.
   if (openRun) {
     const evaluation = shownEvaluations.find((e) => e.id === openRun.evaluationId);
+    if (openRun.resultId) {
+      return (
+        <section ref={scenarioPage} aria-label="Scenario result" tabIndex={-1}>
+          {evaluation?.scenario_suite ? suitePanel(evaluation) : (
+            <>
+              <p role="alert">{loadError || 'This scenario result is unavailable.'}</p>
+              <Button size="sm" onClick={() => closeRunDetail(openRun.evaluationId)}>Back to evaluation</Button>
+            </>
+          )}
+        </section>
+      );
+    }
     if (!evaluation || !evaluation.scenario_suite) {
       const { runs, runCount, loaded } = evaluation ? runsOf(evaluation) : { runs: [], runCount: null, loaded: true };
       return (
@@ -559,6 +496,8 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
           judgeProvider={judgeProvider}
           judgeProviderError={judgeProviderError}
           modelProviders={modelProviders}
+          localRunners={localRunners}
+          onRefreshRunners={fetchEvaluations}
           onCancel={() => setShowForm(false)}
           onCreated={async (evaluation) => {
             setShowForm(false);
@@ -708,16 +647,7 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
               {open && (
                 <div style={{ borderTop: '1px solid var(--color-border-light)' }}>
                   {suite ? (
-                    <ScenarioSuitePanel
-                      evaluation={evaluation}
-                      modelProviders={modelProviders}
-                      onChanged={fetchEvaluations}
-                      onDelete={() => handleDelete(evaluation)}
-                      deleting={deletingId === evaluation.id}
-                      initialRunId={openRun?.evaluationId === evaluation.id ? openRun.runId : null}
-                      initialResultId={openRun?.evaluationId === evaluation.id ? openRun.resultId : null}
-                      onRunSelected={(runId) => setPath(evaluationLinkPath({ evaluationId: evaluation.id, runId }))}
-                    />
+                    suitePanel(evaluation)
                   ) : (
                     <div style={{ padding: 16, display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="sampling-evaluation-panel">
                       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap' }}>
@@ -743,6 +673,7 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
                         onOpen={(candidate) => openRunDetail(evaluation, candidate)}
                         testId="evaluation-runs-panel"
                       />
+                      <JudgeCalibration evaluation={evaluation} onChanged={fetchEvaluations} />
                       <CriteriaFooter
                         evaluation={evaluation}
                         run={run}

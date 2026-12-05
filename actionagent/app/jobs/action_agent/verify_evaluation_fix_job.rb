@@ -23,6 +23,7 @@ module ActionAgent
         owner = session.evaluation_run.evaluation.agent.owner
         raise "The sandbox is no longer available to the agent" unless SandboxSession.runtime_server_entry(sandbox.runtime_server_key, owner: owner)
         selection = { "sandbox_id" => sandbox.session_id, "keys" => session.fix_item.fetch("scenario_keys"), "models" => session.fix_item.fetch("models") }
+        selection["browser"] = true if sandbox.browser_running?
         run = session.evaluation_run.evaluation.evaluation_runs.create!(status: :pending, selection: selection)
         session.update!(verification_run: run, verification_error: nil)
       end

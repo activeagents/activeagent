@@ -133,6 +133,15 @@ class ActionAgentEvaluationRunCostTest < ActiveSupport::TestCase
     end
   end
 
+  test "a locally recorded replay can supply a charge or leave it unknown with the same pricing opt-out" do
+    run = suite.evaluation_runs.create!(status: :complete, completed_at: Time.current)
+    metadata = { "_replay_metadata" => { "estimate_cost" => false } }
+    recorded = result(run, "s1", cost: 0.025, input_tokens: 300, diagnosis: metadata)
+    unpriced = result(run, "s2", cost: nil, diagnosis: metadata)
+    assert_equal [ 0.025, "reported" ], run.cost_breakdown.result(recorded).values_at("cost", "cost_source")
+    assert_equal [ nil, "unpriced" ], run.cost_breakdown.result(unpriced).values_at("cost", "cost_source")
+  end
+
   test "a result that recorded no usage costs nothing, and says so rather than going unpriced" do
     run = imported_run(suite)
     errored = result(run, "s1", status: :errored, score: nil, output: nil, error_message: "boom", cost: nil, input_tokens: 0, output_tokens: 0)

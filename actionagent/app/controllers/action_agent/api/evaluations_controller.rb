@@ -71,6 +71,7 @@ module ActionAgent
         render json: {
           evaluations: evaluations.map { |evaluation| serialize(evaluation) },
           archived_count: archived_count,
+          local_eval_runners: LocalEvaluationRunner.options,
           **judge_provider_fields(owner),
           model_providers: AgentExecutionService.available_providers(
             owner, actor: ScenarioEvaluationRunner.replay_actor_for(owner)
@@ -98,7 +99,10 @@ module ActionAgent
           return render json: { errors: [ "evaluation.judge_model is longer than #{MAX_JUDGE_MODEL} characters" ] }, status: :unprocessable_entity
         end
 
-        evaluation.update!(judge_model: judge_model) if pin_judge
+        if pin_judge
+          LocalEvaluationRunner.validate_judge!(evaluation, judge_model)
+          evaluation.update!(judge_model: judge_model)
+        end
         ActiveModel::Type::Boolean.new.cast(archived) ? evaluation.archive! : evaluation.unarchive! unless archived.nil?
 
         render json: { evaluation: serialize(evaluation.reload) }
@@ -119,6 +123,7 @@ module ActionAgent
 
         render json: {
           evaluation: serialize(evaluation).merge(
+            local_judge_supported: LocalEvaluationRunner.judge_supported?(evaluation),
             scenarios: evaluation.scenarios.ordered.map(&:as_json_summary),
             runs: runs.each_with_index.map { |run, index| serialize_run(run, number: run_count - index) }
           )
@@ -151,6 +156,11 @@ module ActionAgent
           )
         end
 
+        if run_requested? && scenarios.any?
+          evaluation.validate_local_runners!(selection_params)
+        else
+          LocalEvaluationRunner.validate_judge!(evaluation)
+        end
         if evaluation.save
           start_evaluation_run(evaluation, selection_params) if run_requested?
           render json: { evaluation: serialize(evaluation.reload) }, status: :created
@@ -170,6 +180,7 @@ module ActionAgent
         selection = selection_params
         if (sandbox = evaluation_run_sandbox(evaluation, requested_sandbox_id))
           selection[:sandbox_id] = sandbox.session_id
+          selection[:browser] = true if sandbox.browser_running? && ActiveModel::Type::Boolean.new.cast(params[:browser])
         end
         run = start_evaluation_run(evaluation, selection)
         evaluation.reload
@@ -200,7 +211,7 @@ module ActionAgent
           evaluation: serialize(evaluation),
           run: serialize_run(run, number: run_number(evaluation, run))
             .merge(results: results.map { |result| result.as_json_summary(costs: breakdown.result(result)) },
-                   fix_items: safe_fix_items(run), costs: breakdown.costs)
+                   comparison: EvaluationScenarioHistory.new(run, results).to_h, fix_items: safe_fix_items(run), costs: breakdown.costs)
         }
       end
 
@@ -461,7 +472,29 @@ module ActionAgent
 
       def run_number(evaluation, run) = EvaluationSerializer.run_number(evaluation, run)
 
-      def safe_fix_items(run) = EvaluationSerializer.fix_items(run, markdown: true)
+      def safe_fix_items(run)
+        items = EvaluationSerializer.fix_items(run, markdown: true)
+        return items if items.empty?
+
+        project = Project.for_evaluation(run.evaluation)
+        return items unless project
+
+        checkouts = owned(SandboxSession).where(sandbox_type: "app_runtime", project_id: project.id)
+        checkouts = checkouts.where(account_id: current_account.id) if current_account
+        attempts = CodeSession.where(evaluation_run_id: run.id, sandbox_session_id: checkouts.select(:id))
+          .recent.pluck(:fix_item)
+        return items if attempts.empty?
+
+        # Only include an attempt hint on the card. Opening it loads the
+        # full checkout, transcript, verification and GitHub status.
+        items.map do |item|
+          attempts_for_card = attempts.select do |attempt|
+            key = item["kind"] == "instruction" ? "quote" : "fault"
+            attempt.is_a?(Hash) && attempt["kind"] == item["kind"] && attempt[key] == item[key]
+          end
+          item.merge("attempts" => attempts_for_card.map { |attempt| attempt.slice("scenario_keys", "models") }.uniq)
+        end
+      end
     end
   end
 end

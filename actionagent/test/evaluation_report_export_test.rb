@@ -370,6 +370,29 @@ class EvaluationReportExportTest < ActionDispatch::IntegrationTest
     assert_match(/\Aattachment; filename="orders-eu-run-1.md"/, response.headers["Content-Disposition"])
   end
 
+  test "human-readable exports compare matching replays with their previous run" do
+    prior = dashboard_run
+    rerun = prior.evaluation.evaluation_runs.create!(status: :complete, completed_at: Time.current, scores: prior.scores, selection: prior.selection)
+    replay = prior.scenario_results.find_by!(status: :failed)
+    replay.update!(diagnosis: replay.diagnosis.merge("_scenario_snapshot" => replay.evaluated_scenario))
+    improved = replay.dup
+    improved.update!(evaluation_run: rerun, status: :passed, score: 1.0, output: "Refund issued.", fault: nil, recommendation: nil)
+
+    path = "/activeagents/api/evaluations/#{prior.evaluation_id}/runs/#{rerun.id}/report"
+    %w[html md].each do |format|
+      get "#{path}.#{format}"
+      assert_response :success
+      assert_includes response.body, "0% → 100% passed on 1 of 1 replay"
+      assert_includes response.body, "1 improved and 0 regressed"
+      assert_includes response.body, "Failed → passed since run #1"
+    end
+    get "#{path}.md", params: { part: "scenario", scenario: "refund_1" }
+    assert_includes response.body, "Failed → passed since run #1"
+    get "#{path}.json"
+    assert_response :success
+    assert_not_includes response.body, "baseline_number"
+  end
+
   test "the run report serves each Markdown piece the copy buttons read" do
     run = dashboard_run
     base = "/activeagents/api/evaluations/#{run.evaluation_id}/runs/#{run.id}/report.md"

@@ -62,31 +62,29 @@ puts report.to_markdown
 File.write("eval-report.html", report.to_html)
 ```
 
-The report renders three ways: `to_markdown` for terminals and PR comments,
-`to_json` for machines, and `to_html(theme: nil)` — a self-contained page
-(inline styles, no external assets) on the dashboard's design system that you
-can archive next to a CI run or hand to a teammate, the way a test suite
-publishes its report. It carries the same reading the dashboard's suite card
-does, in the same order: stat tiles, a panel per model with the judge's pick
-and the verdict, the scenario × model matrix, a disclosure per scenario
-holding every answer, and then the what-to-fix cards. `theme:` is its only
-argument — `"light"` or `"dark"` pins the palette, nil follows the viewer's
-system preference. It is the same page the dashboard serves at
-`/api/evaluations/:id/runs/:run_id/report`. Its one inline script backs its
-*Copy as Markdown* buttons (with a fallback where the Clipboard API is
-refused); nothing is loaded from outside the file.
+Use `report.to_markdown` for terminals and pull requests, `report.to_json` for
+structured results and `report.to_html` for a self-contained, downloadable
+page. The dashboard serves the HTML at
+`/api/evaluations/:id/runs/:run_id/report`. The optional `theme:` argument
+accepts `"light"` or `"dark"` and defaults to the viewer’s system preference.
 
-The Markdown has the same content as the page, in GitHub-flavored Markdown,
-because GitHub strips the page's styles when it is pasted into a pull
-request: the model table and the run's cost, the best model with the
-verdict's rationale, the comparison, the scenario × model matrix, every
-answer — one `<details>` block per scenario holding its prompt, expectations,
-a table of each model's status, score, tool calls, fault and cost, and each
-answer quoted — and **What to fix**, one heading per fix item with its
-scenarios and models, the recommendation, the judge's quoted instruction
-change, the tools and server involved, and where the fix lives. Table cells
-escape `|` and fold line breaks. The pieces people paste one at a time are
-public on their own and read exactly as they do in the whole report:
+The headline counts every recorded replay across all models and trials, for
+example **162 of 200 replays passed (81%)**. Reports downloaded from the
+dashboard also show how many matched results improved or regressed. Each
+replay is compared with its scenario’s previous completed run, using the same
+model, trial and checks. The overview reports execution errors and the 95th
+percentile latency across replays with a recorded duration.
+
+The HTML overview lists findings, suggested fixes and pass counts by model.
+Expand a scenario to see the prompt, expectations, verdict, tools called,
+answer and recorded timing and cost for each replay. **Full details** contains
+the model comparison, scenario matrix and suggested actions.
+`report.overview_headline`, `report.overview_lede` and
+`report.overview_findings` return the overview text and findings.
+
+The Markdown includes the same headline, model results, suggested fixes and
+scenario evidence. Each scenario has a collapsible answer section on GitHub.
+These methods export individual pieces for review.
 
 ```ruby
 report.verdict_markdown                         # verdict, model table, comparison
@@ -592,8 +590,8 @@ report.results
   most often among them (the first seen, on a tie). The Answers section
   has one table row and one quoted answer per trial, in model order and
   then trial order, each naming its model as `gpt-5-mini` · trial 2. The
-  Markdown says so once, under the judge line: *Each scenario was replayed
-  3 times; a model's pass rate counts every replay.* The HTML page adds
+  Markdown identifies the maximum trial count and includes every recorded trial
+  in the model’s pass rate. The HTML page adds
   *3 trials per scenario* beside its scenario count, and its matrix cell
   reads *2/3 · 67% passed* with a line per trial under it. A failure line
   (`failure_markdown`) names the trial the same way when its scenario ×

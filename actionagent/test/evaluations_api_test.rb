@@ -14,6 +14,17 @@ class EvaluationsApiTest < ActionDispatch::IntegrationTest
     @agent = ActionAgent::Agent.create!(name: "Support", provider: "openai", model: "gpt-4o-mini")
   end
 
+  test "create and run rejects an unavailable saved local replay without creating a suite" do
+    assert_no_difference [ "ActionAgent::Evaluation.count", "ActionAgent::EvaluationRun.count" ] do
+      post "/activeagents/api/evaluations", params: {
+        evaluation: { agent_id: @agent.id, name: "Unavailable CLI", compare_models: [ "codex/local" ],
+          scenarios: [ { key: "welcome", prompt: "Say hello" } ] }
+      }, as: :json
+    end
+    assert_response :unprocessable_entity
+    assert_match(/single-user development/, response.parsed_body.fetch("error"))
+  end
+
   test "an evaluation whose run raises is still returned with its failed run" do
     exploding = ->(_evaluation) { raise "Judge-defined KPIs need provider credentials" }
 

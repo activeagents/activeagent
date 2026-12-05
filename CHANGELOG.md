@@ -5,6 +5,137 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.0] - 2026-12-04
+
+The dashboard's evaluation pages are rebuilt around one report: a
+completed scenario run opens on its pass rate, what newly passes and newly
+fails against the last comparable run, and findings that can be taken from
+a suggested fix to a draft pull request. A scenario has its own page, where
+a reviewer can annotate a turn or a whole replay. Feedback becomes a review
+signal: dashboard users mark traces good or bad, a Needs attention panel
+ranks the traces that went badly, and an evaluation's judge can be checked
+against those human ratings. Five fixes round it out, in delegation
+budgets, `anthropic_beta`, rule criteria scores, `embed_with`
+inheritance and streamed parallel tool calls.
+
+Upgrading: three dashboard migrations, 037
+`create_active_agent_evaluation_annotations`, 038
+`link_draft_pull_requests_to_code_sessions` and 039
+`add_interaction_feedback_sources`: run `bin/rails generate
+action_agent:install --skip` and `bin/rails db:migrate`. Feedback ingest
+and the Traces page need 039. Two behaviours change. An agent-wide
+`delegation_budget ... on_exceeded: :raise` now raises where a delegation
+used to return `{ error: "budget_exceeded" }`. In evaluations over sampled
+traffic, `contains` and `not_contains` now try the pattern as literal text
+before trying it as a regex, as scenario evaluations do.
+
+### Added
+
+- Scenario evaluation reports show the overall pass rate, newly passing and
+  newly failing replays, timing, and actionable findings. Scenario pages link
+  each replay to its previous comparable result and support training and
+  judging annotations on a transcript turn or the whole replay. Install
+  ActionAgent migration 037 to store annotations. Annotations appear with
+  their replay in the HTML and Markdown exports and can be deleted.
+- A run compared against more than one earlier run, as a full run after a
+  targeted rerun is, names each of those runs instead of showing the run
+  before it as the baseline. A changed list of criteria, or a replay stored
+  without its scenario definition, measures no change. Finding cards count
+  their newly failing scenarios.
+- A suggested fix publishes one pull request per finding: a second attempt
+  at the same finding, in the same or another checkout, is answered with the
+  existing pull request.
+- Agent cards whose evaluation results are stale or archived say how many
+  suites were left out and when they last ran.
+- Suggested fixes share one checkout sandbox for user testing, agent handoff
+  and reevaluation. Agent cards report evaluation coverage alongside 30-day
+  runtime errors and latency. HTML and Markdown exports use the same report
+  summary and scenario comparisons as the dashboard.
+- Single-user development dashboards can replay and independently judge
+  scenarios through the signed-in Codex and Claude Code CLIs. Suggested
+  fixes offer a coding-agent choice and a Draft PR workflow with checkout, verification and GitHub
+  status. Install ActionAgent migration 038 to link PRs to their fixes.
+
+- **Feedback as a review signal** (`actionagent`). Interaction feedback now
+  has a `source`: an end user's vote, an `implicit` signal the reporting
+  application observed (a regenerated answer, an abandoned reply, named by
+  `signal`), or a dashboard user's own review. A trace's detail lists its
+  feedback and lets the signed-in user mark it good or bad with a note
+  (`PUT`/`DELETE <mount>/api/traces/:id/review`). A **Needs attention** panel
+  on the Traces page ranks traces by negative feedback and failures and groups
+  them by end user and session, read from the root span's `user.id` and
+  `session.id` attributes; the same ranking is `GET
+  <mount>/api/feedback/attention`, the `traces_attention` MCP tool and
+  `activeagent traces attention`. Trace listings carry each trace's feedback
+  counts. See [User feedback](docs/framework/feedback.md).
+
+- **The judge checked against people** (`activeagent`, `actionagent`).
+  `ActiveAgent::Evals::Calibration` scores answers people have rated good or
+  bad with a `Judge`, and reports how often the two agree, the lenient and
+  strict disagreements, each criterion's own agreement, and a reworded
+  criterion for each one that sided with the judge
+  (`Judge#revise_criterion`, a `kind: :revise` call). In the dashboard, an
+  evaluation's **Judge vs. people** panel runs it over the agent's traces
+  that a reviewer or an end user rated and whose content was captured, and
+  **Use this wording** writes a suggestion into the evaluation's criteria.
+  The same check is `GET`/`POST <mount>/api/evaluations/:id/calibration`,
+  `POST <mount>/api/evaluations/:id/calibration/apply`, the
+  `evaluations_calibration` and `evaluations_calibrate` MCP tools and
+  `activeagent evals calibration`. See
+  [User feedback](docs/framework/feedback.md#check-the-judge-against-people).
+
+### Fixed
+
+- **`delegation_budget` applies its rates, timeout and policy**
+  (`activeagent`). The runner read only the delegation's own budget, so an
+  agent-wide `rates:` priced nothing and its `max_cost` never fired, an
+  agent-wide `timeout:` was never enforced, and an agent-wide
+  `on_exceeded: :raise` still stopped quietly when a delegation reached a
+  shared limit, timed out or paused for input. A delegation now uses the
+  agent-wide rates and policy unless its own budget sets them, and a call
+  is cut off at the shorter of the two timeouts.
+
+- **`anthropic_beta` reaches the request** (`activeagent`). The option
+  switched the provider to the beta Messages API but was never passed to
+  the request, so no `anthropic-beta` header was sent, and a request with
+  MCP servers sent only `mcp-client-2025-04-04`. The configured flags,
+  comma-separated if there are several, are now sent, with
+  `mcp-client-2025-04-04` added for MCP servers unless an `mcp-client-`
+  flag is listed. Bedrock reads beta flags from the InvokeModel body
+  rather than a header, so there they go in the body's `anthropic_beta`.
+
+- **Rule criteria score between 0 and 1** (`activeagent`, `actionagent`). In
+  a dashboard evaluation over sampled traffic, `min_length` with
+  `chars: 0` failed the whole run on an empty answer (`ArgumentError:
+  comparison of Float with NaN failed`), and a negative `ms` or
+  `output_tokens` gave `max_latency_ms` or `token_budget` a negative
+  score, as it also did in scenario evaluations. A non-positive threshold
+  now scores like the smallest one that means anything. Sampled
+  `contains` and `not_contains` also match the way scenario evaluations
+  do: as literal text first, then as a regex under the same one-second
+  timeout, so `"v(2)"` finds `v(2)` and a pathological pattern no longer
+  stalls the sampling job.
+
+- **A subclass can switch its embedding provider** (`activeagent`).
+  `embed_with` merged the parent's `embed_options` over the new provider's
+  configuration, so a child that switched services kept the parent's
+  model, dimensions and credentials, and sent them to the new provider.
+  As `generate_with` already does, a child that switches provider now
+  starts from that provider's configuration, and one that names another
+  configuration for the same provider still inherits the parent's
+  options.
+
+- **Parallel streamed tool calls stay separate when a server repeats
+  `index`** (`activeagent`). The OpenAI chat provider, and the Ollama,
+  OpenRouter and Gemini providers built on it, matched a streamed tool
+  call delta to its call by `index` alone. Ollama's OpenAI-compatible
+  endpoint streams parallel calls that all carry `index: 0` with distinct
+  ids, so the second call was merged into the first: ids, function names
+  and arguments were concatenated and one call was lost. A delta with an
+  `id` now continues the call with that id or starts a new one, and a
+  server that repeats `id` or the function name on later chunks no longer
+  has them concatenated.
+
 ## [1.9.10] - 2026-12-02
 
 The dashboard takes OpenTelemetry: an application in any language can
