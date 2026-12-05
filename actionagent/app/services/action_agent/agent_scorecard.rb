@@ -189,19 +189,21 @@ module ActionAgent
     #
     # `score` is the pooled pass rate 0..1 (nil with nothing to count),
     # `runs` the headline runs pooled and `not_counted` the evaluations
-    # left out as stale or archived. The newest complete run per evaluation
-    # is selected by id first (runs are only ever appended) and those rows
-    # fetched by id, which runs the same on every database.
+    # left out as stale or archived. The run per evaluation is the one
+    # Evaluation#headline_run picks: the latest created_at, then the highest
+    # id. The highest id alone is not enough, since an imported report keeps
+    # its finish time as created_at and can arrive after a newer run. The
+    # latest time is found first and the runs at that time fetched by it,
+    # which runs the same on every database.
     def self.evaluation_tiles(agent_ids)
       evaluations = Evaluation.where(agent_id: agent_ids).includes(:agent).to_a
       return {} if evaluations.empty?
 
-      # Match Evaluation#headline_run even when a historical run is inserted later.
-      ranked = EvaluationRun.complete.where(evaluation_id: evaluations.map(&:id)).select(
-        :id, "ROW_NUMBER() OVER (PARTITION BY evaluation_id ORDER BY created_at DESC, id DESC) AS headline_rank"
-      )
-      newest = EvaluationRun.from(ranked, :ranked).where("headline_rank = 1").select("ranked.id")
-      runs = EvaluationRun.where(id: newest).includes(:agent_version).index_by(&:evaluation_id)
+      complete = EvaluationRun.complete.where(evaluation_id: evaluations.map(&:id))
+      latest = complete.group(:evaluation_id).maximum(:created_at)
+      runs = complete.where(created_at: latest.values.uniq).includes(:agent_version).to_a
+        .select { |run| run.created_at == latest[run.evaluation_id] }
+        .group_by(&:evaluation_id).transform_values { |tied| tied.max_by(&:id) }
       EvaluationStanding.preload(evaluations)
 
       evaluations.group_by(&:agent_id).to_h do |agent_id, mine|

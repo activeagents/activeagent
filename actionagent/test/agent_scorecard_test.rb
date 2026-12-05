@@ -66,14 +66,28 @@ class ActionAgentAgentScorecardTest < ActiveSupport::TestCase
     assert_equal 0, stats[:eval_samples_evaluated]
   end
 
-  test "scorecard agrees with headline when insert order differs" do
+  # An imported report keeps its own finish time as created_at, so an older
+  # run can be inserted after a newer one.
+  test "the tile reads each evaluation's headline run, not the run inserted last" do
     agent = ActionAgent::Agent.create!(name: "Fixture", provider: "mock", model: "fixture")
     suite = evaluation(agent, "Example")
-    timestamp = Time.current
-    complete_run(suite, passed: 1, total: 3, created_at: timestamp)
-    latest = complete_run(suite, passed: 3, total: 3, created_at: timestamp)
+    now = Time.current
+    complete_run(suite, passed: 1, total: 3, created_at: now)
+    latest = complete_run(suite, passed: 3, total: 3, created_at: now)
     complete_run(suite, passed: 0, total: 3, created_at: 1.day.ago)
+
     assert_equal latest.id, suite.headline_run.id
     assert_equal 3, ActionAgent::AgentScorecard.for_agents([ agent ])[agent.id][:eval_samples_passed]
+  end
+
+  test "one evaluation's headline time does not pick another evaluation's older run" do
+    agent = ActionAgent::Agent.create!(name: "Fixture", provider: "mock", model: "fixture")
+    earlier = 1.day.ago
+    complete_run(evaluation(agent, "First"), passed: 2, total: 3, created_at: earlier)
+    second = evaluation(agent, "Second")
+    complete_run(second, passed: 3, total: 3, created_at: Time.current)
+    complete_run(second, passed: 0, total: 3, created_at: earlier)
+
+    assert_equal 5, ActionAgent::AgentScorecard.for_agents([ agent ])[agent.id][:eval_samples_passed]
   end
 end
