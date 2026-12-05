@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **A scoped `after_prompt` callback runs after a tool call** (`activeagent`).
+  Dispatching a tool call goes through `process`, which set `action_name`
+  to the tool's name and left it there, so after a generation that called
+  a tool, callbacks scoped with `only:` or `except:` saw the tool instead
+  of the action and an `after_prompt only: :ask` callback was skipped. The
+  action is now restored once the tool returns or raises.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a
