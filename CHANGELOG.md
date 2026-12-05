@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Daily analytics count in the application's time zone** (`actionagent`).
+  The dashboard and per-agent charts label days by `Time.zone`, but grouped
+  runs, traces and tokens with SQL `DATE()` on UTC timestamps. With any
+  other zone, work done near local midnight was counted on the wrong day
+  and could fall off the end of the series while the summary still counted
+  it. Days are now bucketed by the application's local midnights, also
+  across daylight saving changes.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a
