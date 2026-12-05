@@ -24,6 +24,7 @@ class MCPClientDiscoveryTest < ActiveSupport::TestCase
     end
     error = assert_raises(ActionAgent::MCPClient::Error) { client.list_tools }
     assert_match(/-32603/, error.message)
+    assert_includes error.message, "Fixture problem"
     refute_includes error.message, "private detail"
 
     client = client_with_server { |rpc| { body: { id: rpc["id"], result: { tools: [] } }.to_json } }
@@ -33,5 +34,22 @@ class MCPClientDiscoveryTest < ActiveSupport::TestCase
   test "a missing result list is reported as an invalid discovery reply" do
     client = client_with_server { |rpc| { body: { id: rpc["id"], result: {} }.to_json } }
     assert_raises(ActionAgent::MCPClient::Error) { client.list_tools }
+  end
+
+  # #425: a run whose every server failed discovery fails loudly rather than
+  # letting the model answer without its tools. A JSON-RPC error must count.
+  test "a server answering tools/list with a JSON-RPC error has failed discovery" do
+    catalog = ActionAgent.mcp_catalog
+    ActionAgent.mcp_catalog = [ { key: "tickets", name: "Tickets", transport: "http", url: "http://127.0.0.1:18191/mcp" } ]
+    client_with_server { |rpc| { body: { id: rpc["id"], error: { code: -32001, message: "Unauthorized" } }.to_json } }
+    agent = ActionAgent::Agent.new(name: "Probe", status: :draft, provider: "openai", model: "gpt-4o-mini",
+                                   mcp_servers: [ { "key" => "tickets", "name" => "Tickets" } ])
+    dispatcher = ActionAgent::MCPToolDispatcher.new(agent)
+
+    assert_empty dispatcher.tool_definitions
+    assert dispatcher.all_servers_failed?
+    assert_includes dispatcher.discovery_errors["tickets"], "Unauthorized"
+  ensure
+    ActionAgent.mcp_catalog = catalog
   end
 end
