@@ -104,6 +104,7 @@ module ActiveAgent
   autoload :InputRequests, "active_agent/concerns/input_requests"
   autoload :Queueing, "active_agent/concerns/queueing"
   autoload :Parameterized, "active_agent/concerns/parameterized"
+  autoload :PromptCaching
   autoload :Preview, "active_agent/concerns/preview"
   autoload :Previews, "active_agent/concerns/preview"
   autoload :GenerationJob

@@ -75,12 +75,14 @@ module ActiveAgent
     # Supported formats:
     # - `String`: returned as-is
     # - `Symbol`: invokes method with that name (like ActiveRecord callbacks)
-    # - `Array<String>`: returned as-is if all elements are strings
+    # - `Array<String, Hash>`: returned as-is if every element is a string or
+    #   a text block (`{ type: "text", text: "..." }`, optionally with
+    #   `cache_control`, as ActiveAgent::PromptCaching.blocks returns them)
     # - `Hash`: requires `:template` key, optional `:locals`
     # - `nil` or `true`: renders default "instructions" template
     #
-    # @param value [Hash, String, Symbol, Array<String>, Boolean, nil]
-    # @return [String, Array<String>, nil] nil if template not found
+    # @param value [Hash, String, Symbol, Array<String, Hash>, Boolean, nil]
+    # @return [String, Array<String, Hash>, nil] nil if template not found
     # @raise [ArgumentError] if format is invalid or Hash missing :template key
     def prompt_view_instructions(value)
       case value
@@ -91,7 +93,9 @@ module ActiveAgent
         send(value)
 
       when Array
-        raise ArgumentError, "Instructions array must contain only strings" unless value.all?(String)
+        unless value.all? { |item| item.is_a?(String) || instruction_text_block?(item) }
+          raise ArgumentError, "Instructions array must contain only strings or text blocks"
+        end
         value.presence
 
       when Hash
@@ -146,6 +150,12 @@ module ActiveAgent
     end
 
     private
+
+    # A content block holding instruction text, the one block form
+    # instructions take besides a String.
+    def instruction_text_block?(item)
+      item.is_a?(Hash) && (item[:type] || item["type"]).to_s == "text" && (item[:text] || item["text"]).is_a?(String)
+    end
 
     ##### Shared Helpers ####################################################
 
