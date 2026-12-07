@@ -999,6 +999,24 @@ class RubyLLMProviderTest < ActiveSupport::TestCase
     end
   end
 
+  # --- temperature pass-through ---
+
+  # Zero is a real setting, not an unset one.
+  [ 0.7, 0.0 ].each do |temperature|
+    test "temperature #{temperature} is passed to RubyLLM" do
+      provider = ActiveAgent::Providers::RubyLLMProvider.new(
+        service: "RubyLLM",
+        model: "gpt-4o-mini",
+        temperature: temperature,
+        messages: [ { role: "user", content: "hello" } ]
+      )
+
+      provider.prompt
+
+      assert_equal temperature, @fake_provider.last_kwargs[:temperature]
+    end
+  end
+
   # --- max_tokens pass-through ---
 
   test "max_tokens is passed through the installed RubyLLM API" do
