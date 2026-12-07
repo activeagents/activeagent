@@ -24,8 +24,8 @@ class JudgeCalibrationTest < ActionDispatch::IntegrationTest
 
   # A trace of the agent with its prompt and answer captured, rated by +ratings+
   # (source => rating, or => [rating, comment]).
-  def rated_trace(prompt, answer, ratings, captured: true, timestamp: Time.current)
-    attributes = captured ? { "prompt.input.messages" => [ { role: "user", content: prompt } ].to_json } : {}
+  def rated_trace(prompt, answer, ratings, captured: true, timestamp: Time.current, history: [])
+    attributes = captured ? { "prompt.input.messages" => (history + [ { role: "user", content: prompt } ]).to_json } : {}
     trace = ActionAgent::TelemetryTrace.create_from_payload({
       "trace_id" => SecureRandom.hex(16), "service_name" => "support-app", "timestamp" => timestamp.iso8601(6),
       "spans" => [
@@ -94,6 +94,68 @@ class JudgeCalibrationTest < ActionDispatch::IntegrationTest
     assert_equal 1, state["labelled"]
     assert_equal 1, state["without_content"]
     assert_nil state["judge_usage"]
+  end
+
+  test "only grades and previews the current captured exchange" do
+    history = [ { role: "user", content: "First question" }, { role: "assistant", content: "First answer" } ]
+    trace = rated_trace("Second question", "Second answer", { reviewer: "negative" }, history: history)
+    rated_trace("Missing completion", nil, { reviewer: "negative" }, history: history)
+
+    state = run_check
+    assert_equal [ 1, 1 ], state.values_at("examples", "without_content")
+    get "/activeagents/api/evaluations/#{@evaluation.id}/calibration"
+    row = response.parsed_body.dig("calibration", "disagreements").sole
+    assert_equal trace.trace_id, row["trace_id"]
+    assert_equal({ "input" => "Second question", "output" => "Second answer" }, row["preview"])
+  end
+
+  test "a missing final generation cannot borrow an earlier generation's completion" do
+    trace = rated_trace("Final question", nil, { reviewer: "negative" })
+    earlier = { "type" => "llm", "start_time" => 1.minute.ago.iso8601(6),
+                "attributes" => { "llm.prompt" => "Earlier question", "llm.completion" => "Earlier answer" } }
+    trace.update!(spans: trace.spans + [ earlier ])
+    assert_nil Calibration.exchange(trace)
+  end
+
+  test "refuses a host adapter's suite before enqueue and rechecks the adapter on the worker" do
+    @evaluation.scenarios.create!(key: "sample", prompt: "Sample question")
+    token = Calibration.start!(@evaluation)["token"]
+    resolver = ->(_evaluation) { ->(**) { flunk "Calibration must not replay the suite" } }
+
+    ActionAgent.stub(:scenario_evaluation_adapter_resolver, -> { resolver }) do
+      assert_no_enqueued_jobs do
+        post "/activeagents/api/evaluations/#{@evaluation.id}/calibration", as: :json
+        assert_response :unprocessable_entity
+        assert_match(/host adapter/, response.parsed_body.fetch("errors").first)
+      end
+      assert_raises(Calibration::Refused) { Calibration.call(@evaluation, token) }
+      assert_equal "failed", @evaluation.reload.config.dig(Calibration::CONFIG_KEY, "status")
+    end
+  end
+
+  test "a framework without calibration returns upgrade guidance before enqueueing" do
+    stub_const(ActiveAgent, :Evals, Module.new) do
+      assert_no_enqueued_jobs do
+        assert_match(/Upgrade the activeagent gem/, assert_raises(Calibration::Refused) { Calibration.start!(@evaluation) }.message)
+      end
+    end
+    assert_nil @evaluation.reload.config[Calibration::CONFIG_KEY]
+  end
+
+  test "the API exposes an expired check and accepts its replacement" do
+    old_token = Calibration.start!(@evaluation)["token"]
+    get "/activeagents/api/evaluations/#{@evaluation.id}/calibration"
+    assert_equal false, response.parsed_body.dig("calibration", "retryable")
+
+    travel 31.minutes do
+      get "/activeagents/api/evaluations/#{@evaluation.id}/calibration"
+      assert_equal true, response.parsed_body.dig("calibration", "retryable")
+      post "/activeagents/api/evaluations/#{@evaluation.id}/calibration", as: :json
+      assert_response :accepted
+      assert_equal false, response.parsed_body.dig("calibration", "retryable")
+      assert_nil Calibration.call(@evaluation, old_token)
+      assert_equal "pending", @evaluation.reload.config.dig(Calibration::CONFIG_KEY, "status")
+    end
   end
 
   test "takes the newest of each rating before filling the limit" do

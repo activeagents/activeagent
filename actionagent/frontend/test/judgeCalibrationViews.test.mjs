@@ -88,3 +88,19 @@ test('applies a suggested wording and tells the page its criteria changed', asyn
   assert.match(container.textContent, /Applied/);
   await view.act(async () => root.unmount());
 });
+
+test('an expired running check can be restarted from the dashboard', async () => {
+  calibration = { status: 'running', retryable: true };
+  await view.act(async () => { root = view.mount(container); });
+  try {
+    await view.act(async () => button('Judge vs. people').click());
+    await settle();
+    assert.equal(button('Restart check').disabled, false);
+    await view.act(async () => button('Restart check').click());
+    await settle();
+    assert.equal(calls.at(-1).method, 'POST');
+    assert.match(container.textContent, /judge-model agreed with people/);
+  } finally {
+    await view.act(async () => root.unmount());
+  }
+});

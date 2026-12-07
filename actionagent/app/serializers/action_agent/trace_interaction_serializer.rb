@@ -64,7 +64,26 @@ module ActionAgent
       )
     end
 
+    # Pair the current prompt with the captured completion. Outbound history
+    # can contain earlier assistant answers even when this turn failed.
+    def captured_exchange
+      span = llm_spans.reverse_each.max_by { |generation| parse_time(generation["start_time"]) || @trace.timestamp }
+      attributes = span&.dig("attributes") || {}
+      answer = attributes["llm.completion"].presence || attributes["llm.output.message"].presence
+      return unless answer
+
+      prompt = attributes["llm.prompt"].presence || last_user_input
+      return if prompt.blank?
+
+      [ prompt, answer ].map { |content| content.is_a?(String) ? content : content.to_json }
+    end
+
     private
+
+    def last_user_input
+      message = outbound_messages.reverse_each.find { |entry| entry["role"].blank? || entry["role"] == "user" }
+      message&.fetch("content")
+    end
 
     # What the run was asked and what it answered — the opening prompt and the
     # final assistant turn, since the middle of a stream is tool traffic.

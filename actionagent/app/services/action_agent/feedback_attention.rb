@@ -52,13 +52,13 @@ module ActionAgent
     # first and newest first within a score.
     def ranked_entries
       tallies = tally_candidates
-      records = @traces.where(id: tallies.keys).index_by(&:id)
-      entries = tallies.filter_map { |id, tally| entry_for(records[id], tally) if records[id] }
+      candidates = @traces.where(id: tallies.keys).reorder(nil)
+      entries = candidates.find_each(batch_size: 100).map { |trace| entry_for(trace, tallies.fetch(trace.id)) }
       entries.sort_by { |entry| [ -entry[:score], -entry[:timestamp].to_f ] }
     end
 
     # trace id => what was observed about it, for the traces that have
-    # negative feedback or failed. MAX_LIMIT of them, by score, are kept.
+    # negative feedback or failed. The display limit applies after grouping and ranking.
     def tally_candidates
       tallies = Hash.new { |hash, id| hash[id] = { score: 0, negative: Hash.new(0), signals: [], users: [], comment: nil, error: false } }
 
@@ -80,7 +80,7 @@ module ActionAgent
       end
 
       dismissed = feedback_scope.from_source("reviewer").where(rating: "positive", telemetry_trace_id: tallies.keys).pluck(:telemetry_trace_id)
-      tallies.except(*dismissed).sort_by { |_id, tally| -tally[:score] }.first(MAX_LIMIT).to_h
+      tallies.except(*dismissed)
     end
 
     def feedback_scope
