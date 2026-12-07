@@ -57,7 +57,7 @@ module ActiveAgent
         kwargs = {
           model: @ruby_llm_model,
           tools: tools || {},
-          temperature: parameters[:temperature]
+          temperature: parameters[:temperature] || options.temperature
         }
         schema = ruby_llm_schema(parameters[:response_format])
         kwargs[:schema] = schema if schema
