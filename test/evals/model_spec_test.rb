@@ -34,6 +34,14 @@ class EvalsModelSpecTest < ActiveSupport::TestCase
     assert_equal "openrouter", specs.first.provider
   end
 
+  def test_an_anthropic_model_is_one_on_anthropics_api_or_through_openrouter
+    anthropic = %w[anthropic/claude-sonnet-5 claude-haiku-4-5 openrouter/anthropic/claude-sonnet-5]
+    others = %w[gpt-5-mini meta-llama/llama-3.3-70b qwen3:8b openrouter/openai/gpt-5-mini]
+
+    assert_equal [ true ] * anthropic.size, anthropic.map { |name| parse(name).anthropic_model? }
+    assert_equal [ false ] * others.size, others.map { |name| parse(name).anthropic_model? }
+  end
+
   def test_a_provider_prefix_names_the_provider
     spec = parse("anthropic/claude-sonnet-5")
 

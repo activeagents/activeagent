@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "../prompt_caching"
+
 module ActiveAgent
   module Evals
     # A candidate model for a comparison run, resolved from the string a user
@@ -95,6 +97,15 @@ module ActiveAgent
         @label = label
         @provider = provider.to_s
         @model = model
+      end
+
+      # Whether the run is an Anthropic model that takes prompt cache
+      # breakpoints, on Anthropic's API or through OpenRouter.
+      #
+      # @return [Boolean]
+      # @see ActiveAgent::PromptCaching.anthropic_model?
+      def anthropic_model?
+        PromptCaching.anthropic_model?(provider: provider, model: model)
       end
 
       def to_h
