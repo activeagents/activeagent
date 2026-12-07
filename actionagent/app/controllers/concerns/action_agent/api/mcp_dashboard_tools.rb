@@ -37,8 +37,9 @@ module ActionAgent
 
       NAMES = %w[
         evaluations_list evaluations_get evaluations_create scenarios_merge explorations_submit evaluations_run
-        evaluation_runs_get evaluation_runs_compare traces_search traces_get traces_export input_requests_list
-        input_requests_answer catalogs_list catalogs_import catalogs_preview catalogs_export catalog_set_run agents_versions
+        evaluation_runs_get evaluation_runs_compare evaluations_calibration evaluations_calibrate
+        traces_search traces_get traces_export traces_attention
+        input_requests_list input_requests_answer catalogs_list catalogs_import catalogs_preview catalogs_export catalog_set_run agents_versions
       ].freeze
 
       # The kinds input_requests_answer answers. An approval and a secret are
@@ -261,6 +262,40 @@ module ActionAgent
           }
         },
         {
+          name: "evaluations_calibration",
+          description: "The last check of an evaluation's judge against the people who rated its agent's traces: how " \
+                       "often the judge agreed with them, each criterion's own agreement, the traces where they " \
+                       "part (lenient: the judge passed what a person rated bad; strict: the reverse) and a proposed " \
+                       "rewording for each criterion that sided with the judge. Status none before the first check.",
+          inputSchema: {
+            type: "object",
+            properties: { evaluation_id: { type: "integer", description: "The evaluation's id" } },
+            required: [ "evaluation_id" ]
+          }
+        },
+        {
+          name: "evaluations_calibrate",
+          description: "Start a check of an evaluation's judge against rated traces. It runs in the background and " \
+                       "spends the owner's provider credits on judge calls, so poll evaluations_calibration until " \
+                       "its status is complete or failed. Only traces with a reviewer's or an end user's rating and " \
+                       "a captured prompt and answer are judged.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              evaluation_id: { type: "integer", description: "The evaluation's id" },
+              limit: {
+                type: "integer",
+                description: "At most this many rated traces (default #{JudgeCalibration::DEFAULT_LIMIT}, max #{JudgeCalibration::MAX_LIMIT})"
+              },
+              days: {
+                type: "integer",
+                description: "How far back to read (default #{JudgeCalibration::DEFAULT_WINDOW_DAYS}, max #{JudgeCalibration::MAX_WINDOW_DAYS})"
+              }
+            },
+            required: [ "evaluation_id" ]
+          }
+        },
+        {
           name: "evaluation_runs_get",
           description: "One evaluation run: status, scores, usage, its fix items (what to change, and where) and its " \
                        "per-scenario, per-model results, each naming its telemetry trace (for traces_get) when one " \
@@ -440,6 +475,25 @@ module ActionAgent
           }
         },
         {
+          name: "traces_attention",
+          description: "The traces that most need a person to look at them, worst first: those with negative " \
+                       "feedback (an end user's thumbs down, an implicit signal such as a regenerated answer, a " \
+                       "reviewer's bad mark) or that failed, each with its score and reasons, plus the end users and " \
+                       "sessions they belong to. Traces a reviewer marked good are left out.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              agent: { type: "string", description: "A dashboard agent's slug" },
+              since_minutes: {
+                type: "integer",
+                description: "How far back to look (default #{FeedbacksController::DEFAULT_ATTENTION_MINUTES}, " \
+                             "max #{FeedbacksController::MAX_ATTENTION_MINUTES})"
+              },
+              limit: { type: "integer", description: "At most this many traces (default #{TRACE_LIMIT}, max #{MAX_TRACE_LIMIT})" }
+            }
+          }
+        },
+        {
           name: "agents_versions",
           description: "An agent's versions, newest first: each with its number, what it changed from the version " \
                        "before (diff), who made it, whether it is the agent's current version, and whether it was cut " \
@@ -473,7 +527,7 @@ module ActionAgent
 
       def dashboard_tool_call(name)
         dashboard_tool_result(dispatch_dashboard_tool(name))
-      rescue ToolError, RunSandbox::Refused => e
+      rescue ToolError, RunSandbox::Refused, LocalEvaluationRunner::Unavailable => e
         message = SecretScrubber.scrub(e.message, dashboard_tool_secrets)
         { content: [ { type: "text", text: message } ], structuredContent: { error: message }, isError: true }
       end
@@ -488,9 +542,12 @@ module ActionAgent
         when "evaluations_run" then evaluations_run_tool
         when "evaluation_runs_get" then evaluation_runs_get_tool
         when "evaluation_runs_compare" then evaluation_runs_compare_tool
+        when "evaluations_calibration" then evaluations_calibration_tool
+        when "evaluations_calibrate" then evaluations_calibrate_tool
         when "traces_search" then traces_search_tool
         when "traces_get" then traces_get_tool
         when "traces_export" then traces_export_tool
+        when "traces_attention" then traces_attention_tool
         when "input_requests_list" then input_requests_list_tool
         when "input_requests_answer" then input_requests_answer_tool
         when "catalogs_list" then catalogs_list_tool
@@ -887,6 +944,39 @@ module ActionAgent
           truncated: traces.size > limit,
           window_minutes: window
         }
+      end
+
+      def evaluations_calibration_tool
+        evaluation = find_tool_evaluation!
+        report = JudgeCalibration.report(evaluation, owned_traces)
+        { evaluation: { id: evaluation.id, name: evaluation.name }, calibration: PayloadBounds.bound(report, max_string: MAX_STRING) }
+      end
+
+      def evaluations_calibrate_tool
+        evaluation = find_tool_evaluation!
+        JudgeCalibration.start!(
+          evaluation,
+          limit: integer_argument(:limit, default: JudgeCalibration::DEFAULT_LIMIT, min: 1, max: JudgeCalibration::MAX_LIMIT),
+          days: integer_argument(:days, default: JudgeCalibration::DEFAULT_WINDOW_DAYS, min: 1, max: JudgeCalibration::MAX_WINDOW_DAYS)
+        )
+        { evaluation: { id: evaluation.id, name: evaluation.name }, calibration: JudgeCalibration.report(evaluation.reload, owned_traces) }
+      rescue JudgeCalibration::Refused => e
+        raise ToolError, e.message
+      end
+
+      def traces_attention_tool
+        window = integer_argument(:since_minutes, default: FeedbacksController::DEFAULT_ATTENTION_MINUTES, min: 1,
+          max: FeedbacksController::MAX_ATTENTION_MINUTES)
+        limit = integer_argument(:limit, default: TRACE_LIMIT, min: 1, max: MAX_TRACE_LIMIT)
+        scope = owned_traces
+        if (slug = tool_argument(:agent).presence)
+          agent = owner_agents.find_by(slug: slug.to_s) or raise ToolError, "No agent #{slug.to_s.truncate(64)} was found"
+          scope = agent.telemetry_traces(scope)
+        end
+
+        to = Time.current
+        report = FeedbackAttention.new(scope, from: to - window.minutes, to: to, limit: limit).as_json
+        PayloadBounds.bound(report, max_string: MAX_STRING).merge(window_minutes: window)
       end
 
       def traces_get_tool

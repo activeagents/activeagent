@@ -44,6 +44,8 @@ use the trace ID and span ID recorded by your application's telemetry.
 | `comment` | Optional text, at most 5,000 characters. |
 | `span_id` | Optional recorded span ID within this trace, at most 128 characters. |
 | `user_reference` | Optional opaque end-user identifier, at most 255 characters. Avoid email addresses and unnecessary personal data. |
+| `source` | Optional `end_user` (the default) or `implicit`. `reviewer` is reserved for marks made in the dashboard. |
+| `signal` | Optional name for an implicit signal, such as `regenerated` or `abandoned`: lowercase letters, digits, `_`, `.` and `-`, at most 64 characters. Only with `source: "implicit"`. |
 
 Use one stable `feedback_id` per end user and target response/interaction. Retries
 with the same trace and feedback ID update that vote rather than adding another.
@@ -78,10 +80,157 @@ an empty state rather than a zero satisfaction score. These are user votes,
 separate from automated evaluations.
 
 The dashboard reads `GET <mount>/api/feedback` using the dashboard session.
-Optional query parameters are `agent_id`, `rating`, `from`, `to` and `page`.
+Optional query parameters are `agent_id`, `rating`, `source`, `trace` (a
+trace's record id or trace ID), `from`, `to` and `page`.
 Dates use `YYYY-MM-DD`. Response fields include `feedback`, `total`, `positive`,
 `negative`, `positive_percentage` and `page`. Reads and submissions both scope
 feedback through the associated workspace's traces.
+
+## Implicit signals
+
+Not every unhappy user presses thumbs down. When your application sees a user
+regenerate an answer, abandon a reply or rephrase the same question, report it
+as implicit feedback on the trace:
+
+```sh
+curl "$DASHBOARD_URL/api/feedback" \
+  -H "Authorization: Bearer $TELEMETRY_API_KEY" \
+  -H 'Content-Type: application/json' \
+  --data '{"feedback":{"trace_id":"trace-example","feedback_id":"regenerated-example","rating":"negative","source":"implicit","signal":"regenerated","user_reference":"user-example"}}'
+```
+
+The signal names are yours to choose. The dashboard shows them and counts
+them; it does not interpret them.
+
+## Review a trace in the dashboard
+
+Open a trace on the **Traces** page. Under its spans, **Your review** marks the
+trace good or bad with an optional note. Each dashboard user holds one review
+per trace: marking again replaces it and **Clear** removes it. The same panel
+lists every piece of feedback the trace holds, with its source.
+
+The dashboard writes reviews with `PUT <mount>/api/traces/:id/review`
+(`rating`, optional `comment`) and `DELETE <mount>/api/traces/:id/review`,
+using the dashboard session. The ingest key cannot create or overwrite a
+review.
+
+## Needs attention
+
+The **Needs attention** panel at the top of the Traces page ranks the traces
+most worth a person's time, over the last 24 hours, 7 days or 30 days. On an
+agent's own Traces tab it covers that agent only.
+
+A trace scores:
+
+| Observation | Points |
+| --- | --- |
+| Each end-user thumbs down | 3 |
+| A reviewer's bad mark | 3 |
+| Each negative implicit signal | 2 |
+| The trace failed | 2 |
+
+A trace a reviewer marked good leaves the list, whatever else it holds: someone
+has looked at it and judged it fine.
+
+The panel also groups the listed traces by end user and by session. To make
+that possible, set two attributes on the trace's root span, using the
+OpenTelemetry names:
+
+| Attribute | Meaning |
+| --- | --- |
+| `user.id` | An opaque identifier for the end user. Avoid email addresses. |
+| `session.id` | The conversation or session the interaction belongs to. |
+
+Feedback's own `user_reference` names the user when the trace does not carry
+`user.id`. Each report reads the 1,000 most recent negative feedback rows and
+the 1,000 most recent failed traces in its window. User and session totals
+include all qualifying candidates, even when the displayed list is shorter.
+
+The same ranking is available outside the browser: `GET
+<mount>/api/feedback/attention` (`minutes`, `agent_id`, `limit`) with the
+dashboard session, the `traces_attention` MCP tool, and `activeagent traces
+attention`.
+
+## Check the judge against people
+
+An evaluation's judge is only useful while it scores answers the way the
+people reading them would. Once traces carry human ratings, the dashboard can
+measure that. Open an evaluation, expand **Judge vs. people** and choose
+**Check the judge**. Dashboard calibration requires activeagent 1.10.0 or
+later. For a suite evaluated by a host adapter, [run calibration in the host
+application](#in-your-own-application) with its own judge. If a pending or
+running check reaches 30 minutes, choose **Restart check** to replace it.
+
+The check reads the agent's traces from the last 30 days that hold a human
+label and a captured prompt and answer, up to 20 of them: half from the newest
+rated bad and half from the newest rated good, then the newest of whichever
+remain. It asks the evaluation's judge to score each against the evaluation's
+`llm_judge` criteria, and compares the judge's verdict with the person's.
+
+| A trace's label | Comes from |
+| --- | --- |
+| The reviewers' majority | Any dashboard user's review of the trace |
+| The end users' majority | End-user votes, when no reviewer marked the trace |
+| None | A tie, or only implicit signals |
+
+Implicit signals are not labels. They say something went wrong in the
+interaction, not that the answer was bad.
+
+The result shows:
+
+- **Agreement**: the share of judged traces where the judge passed what the
+  person rated good, or failed what the person rated bad. The judge passes
+  an answer whose mean criterion score reaches 0.7.
+- **Lenient** and **strict** disagreements: the judge passed an answer a
+  person rated bad, or failed one a person rated good. Each links to its
+  trace, with the person's comment.
+- **Each criterion's own agreement**, which shows the criterion that is out
+  of step when the others are not.
+- **A suggested rewording** for each criterion that sided with the judge in
+  a disagreement, written by the judge from those traces and the people's
+  comments. When the people relied on something the judge is never shown,
+  the suggestion says what. The judge reads only the user's message and the
+  agent's answer.
+
+**Use this wording** writes a suggestion into the evaluation's criteria. The
+criterion keeps what it replaced under `revised`, and runs from then on are
+judged by the new wording, so compare runs across the change with that in
+mind. An evaluation with no `llm_judge` criterion is checked on whether the
+task was done, and its suggestion is a criterion to add.
+
+A check spends the evaluation owner's provider credits: one judge call per
+trace and criterion, and one per suggestion. It needs content capture, since
+a trace reported without its prompt and answer gives the judge nothing to
+score; the result says how many rated traces were left out for that.
+
+The same check is `GET` and `POST <mount>/api/evaluations/:id/calibration`
+(`limit`, at most 50, and `days`, at most 90), `POST
+<mount>/api/evaluations/:id/calibration/apply` (`key`), the
+`evaluations_calibration` and `evaluations_calibrate` MCP tools, and
+`activeagent evals calibration`.
+
+### In your own application
+
+An application that judges its own evaluation runs, or that keeps prompts and
+answers out of its telemetry, can run the same check where the content lives.
+`ActiveAgent::Evals::Calibration` takes the rated answers and the judge:
+
+```ruby
+examples = rated_messages.map do |message|
+  { id: message.id, prompt: message.question, answer: message.answer,
+    rating: message.rating, comment: message.comment }
+end
+
+report = ActiveAgent::Evals::Calibration.new(judge: judge, criteria: suite.criteria, examples: examples).call
+
+report["agreement"]      # => 0.8
+report["disagreements"]  # => [{ "id" => "42", "kind" => "lenient", "score" => 0.9, ... }]
+report["suggestions"]    # => [{ "key" => "resolves_request", "prompt" => "...", "rationale" => "..." }]
+```
+
+`rating` is `"positive"` or `"negative"`. Pass `call(suggest: false)` to
+measure agreement without asking the judge for rewordings. The judge's block
+is told a rewording request is `kind: :revise`.
 
 Feedback currently attaches to ingested telemetry traces; a conversation that
 has not produced an ingested trace cannot receive feedback through this endpoint.

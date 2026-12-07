@@ -40,9 +40,17 @@ module ActionAgent
     def pull_request_body(mount:, limit: DraftPullRequest::MAX_BODY_CHARACTERS)
       base = @session.evaluation_run
       title = @session.fix_item["quote"].presence || @session.fix_item["fault"].to_s.humanize
+      verification = @session.verification_run
+      verification_link = if verification
+        "[Verification run](#{mount}/evaluations/#{base.evaluation_id}/runs/#{verification.id}) · #{verification.status}"
+      elsif @session.verification_error.present?
+        "Verification could not start. See the original run for details."
+      else
+        "Verification is pending. Follow this fix on the original run."
+      end
       lines = [ "## Evaluation fix", title, "",
         "[Original run](#{mount}/evaluations/#{base.evaluation_id}/runs/#{base.id})",
-        "[Verification run](#{mount}/evaluations/#{base.evaluation_id}/runs/#{@session.verification_run_id})", "",
+        verification_link, "",
         "| Scenario / model | Before | After | Score change | Fault |", "| --- | --- | --- | --- | --- |" ]
       rows.each do |row|
         trial = " (trial #{row[:trial]})" if row[:trial] > 1

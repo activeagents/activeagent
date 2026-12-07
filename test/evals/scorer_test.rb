@@ -44,6 +44,17 @@ class EvalsScorerTest < ActiveSupport::TestCase
     assert_equal 0.5, scores["token_budget"]
   end
 
+  def test_a_negative_budget_scores_zero_instead_of_below_zero
+    criteria = [
+      { "key" => "latency", "type" => "max_latency_ms", "config" => { "ms" => -100 } },
+      { "key" => "token_budget", "type" => "token_budget", "config" => { "output_tokens" => -1 } }
+    ]
+    scores = scorer(criteria: criteria).score(scenario, replay(answer: "Done.", duration_ms: 500, output_tokens: 2))
+
+    assert_equal 0.0, scores["latency"]
+    assert_equal 0.0, scores["token_budget"]
+  end
+
   def test_an_empty_answer_scores_zero_on_every_criterion
     scores = scorer.score(scenario, replay(answer: ""))
 

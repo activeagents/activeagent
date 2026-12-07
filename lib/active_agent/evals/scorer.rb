@@ -131,11 +131,11 @@ module ActiveAgent
           min = config.fetch("chars", 40).to_i
           [ answer.length.to_f / [ min, 1 ].max, 1.0 ].min
         when "max_latency_ms"
-          budget = config.fetch("ms", 5_000).to_f
+          budget = [ config.fetch("ms", 5_000).to_f, 0.0 ].max
           duration = replay.duration_ms.to_f
           duration.zero? || duration <= budget ? 1.0 : [ budget / duration, 1.0 ].min
         when "token_budget"
-          budget = config.fetch("output_tokens", 1_000).to_f
+          budget = [ config.fetch("output_tokens", 1_000).to_f, 0.0 ].max
           tokens = replay.output_tokens.to_f
           tokens <= budget ? 1.0 : [ budget / tokens, 1.0 ].min
         when "contains"

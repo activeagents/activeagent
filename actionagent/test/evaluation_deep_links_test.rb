@@ -41,6 +41,7 @@ class EvaluationDeepLinksTest < ActionDispatch::IntegrationTest
 
     [
       "/activeagents/evaluations/#{first[:evaluation_id]}/runs/#{second[:run_id]}",
+      "/activeagents/evaluations/#{first[:evaluation_id]}/runs/#{second[:run_id]}/report",
       "/activeagents/evaluations/#{first[:evaluation_id]}/runs/#{first[:run_id]}/results/#{second[:result_id]}",
       "/activeagents/evaluations/#{ActionAgent::Evaluation.maximum(:id) + 1}"
     ].each do |path|
@@ -52,7 +53,7 @@ class EvaluationDeepLinksTest < ActionDispatch::IntegrationTest
     end
   end
 
-  test "the run report page keeps its own client-side route" do
+  test "a saved report link opens the scoped run dashboard" do
     links = suite_links(ActionAgent::Agent.create!(name: "Support", provider: "openai", model: "gpt-4o-mini"))
 
     get "#{links[:run]}/report", headers: { "Accept" => "text/html" }

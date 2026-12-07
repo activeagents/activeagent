@@ -18,13 +18,7 @@ import { judgeCallsText, judgeSourceText, plural, spendTotalLabel } from '../../
 // A figure estimated from tokens × model rates reads "~$0.0243"; the strip
 // carries the legend once when any of its figures does.
 //
-// The strip is the sampling run page's (EvaluationRunDetail). The suite's
-// RunHeader shows the two cost cells among its own stats instead of a
-// second strip, so the cells are exported — the same labels, titles and
-// sub-lines wherever a run's cost is read — with the two states a header
-// has before a figure exists: `pending` while the run goes, `failed` for a
-// run that ended before it replayed anything. StatCell is the tile itself,
-// which the header also uses for PASSED, MODELS and TO FIX.
+
 
 const AGENT_TITLE = "What the agent spent answering — the operating cost of these interactions, and of one on average";
 const JUDGE_TITLE = "What the judge model spent scoring, recommending and ruling — the evaluation's own offline cost";

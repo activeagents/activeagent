@@ -497,6 +497,71 @@ class ActionAgentInstallGeneratorTest < Rails::Generators::TestCase
     connection&.drop_table("#{prefix}draft_pull_requests", if_exists: true)
   end
 
+  test "upgrading links only identifiable old fix drafts to their original attempt" do
+    run_generator [ "--skip-routes" ]
+    prefix = "fix_drafts_probe_"
+    connection = ActiveRecord::Base.connection
+    ActionAgent.table_name_prefix = prefix
+    connection.create_table("#{prefix}draft_pull_requests") do |t|
+      t.integer :sandbox_session_id
+      t.text :body
+    end
+    connection.create_table("#{prefix}evaluation_runs") { |t| t.integer :evaluation_id }
+    connection.create_table("#{prefix}code_sessions") do |t|
+      t.integer :sandbox_session_id, :evaluation_run_id, :verification_run_id, :previous_code_session_id
+      t.json :fix_item
+    end
+    table = ->(name) { Class.new(ActiveRecord::Base).tap { |model| model.table_name = "#{prefix}#{name}" } }
+    runs, sessions, requests = %w[evaluation_runs code_sessions draft_pull_requests].map(&table)
+    original, verified = 2.times.map { runs.create!(evaluation_id: 42) }
+    session = sessions.create!(sandbox_session_id: 1, evaluation_run_id: original.id, verification_run_id: verified.id, fix_item: { "fault" => "lookup" })
+    retry_session = sessions.create!(session.attributes.except("id").merge(previous_code_session_id: session.id))
+    dangling = sessions.create!(retry_session.attributes.except("id").merge(previous_code_session_id: 9999))
+    draft = ->(body, sandbox = 1) { requests.create!(sandbox_session_id: sandbox, body: body) }
+
+    # Historical format from EvaluationFixComparison, including a reviewer description.
+    base = "https://dashboard.example/activeagents/evaluations/42/runs"
+    body = <<~MARKDOWN.chomp
+      Explain the change to the reviewer.
+
+      ## Evaluation fix
+      Look up the answer.
+
+      [Original run](#{base}/#{original.id})
+      [Verification run](#{base}/#{verified.id})
+
+      | Scenario / model | Before | After | Score change | Fault |
+      | --- | --- | --- | --- | --- |
+
+      ## Session summary
+      Updated the lookup.
+
+      Code session ##{retry_session.id}. Review the diff and full-suite regressions before merging.
+    MARKDOWN
+    child = draft.call(body)
+    direct = draft.call(body.sub("Code session ##{retry_session.id}.", "Code session ##{session.id}."))
+    unrelated = [
+      draft.call("General sandbox change mentioning code session ##{retry_session.id}."),
+      draft.call(body.lines.last), draft.call(body, 2), draft.call(body.truncate(body.size - 25)),
+      draft.call(body.sub("[Verification run](#{base}/#{verified.id})", "[Verification run](#{base}/999)")),
+      draft.call(body.gsub("evaluations/42", "evaluations/999")),
+      draft.call(body.sub("Code session ##{retry_session.id}.", "Code session ##{dangling.id}."))
+    ]
+
+    run_migration("link_draft_pull_requests_to_code_sessions", :LinkDraftPullRequestsToCodeSessions)
+    requests.reset_column_information
+    assert_equal [ session.id, session.id ], [ child.reload.code_session_id, direct.reload.code_session_id ]
+    assert unrelated.all? { |pr| pr.reload.code_session_id.nil? }
+    assert connection.index_exists?("#{prefix}draft_pull_requests", :code_session_id)
+
+    run_migration("link_draft_pull_requests_to_code_sessions", :LinkDraftPullRequestsToCodeSessions, :down)
+    assert_not connection.column_exists?("#{prefix}draft_pull_requests", :code_session_id)
+    assert_equal body, child.reload.body
+  ensure
+    ActionAgent.table_name_prefix = "active_agent_"
+    %w[draft_pull_requests code_sessions evaluation_runs].each { |name| connection&.drop_table("#{prefix}#{name}", if_exists: true) }
+  end
+
   # Under a probe prefix, so the result can be compared with the dummy's own
   # table.
   test "the webhook deliveries migration builds the table the dummy schema has, with a unique delivery id" do

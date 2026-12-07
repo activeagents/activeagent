@@ -5,6 +5,16 @@ import { judgeInfo, judgeTitle } from '../../../utils/evaluationJudge.mjs';
 
 const SETTINGS_KEYS_PATH = '/settings?tab=api-keys';
 
+export async function saveJudgeModel(evaluationId, judgeModel) {
+  const response = await fetch(`/api/evaluations/${evaluationId}`, {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ evaluation: { judge_model: judgeModel } }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error((data.errors || [data.error]).filter(Boolean).join(', ') || `Saving the judge failed (HTTP ${response.status})`);
+  return data.evaluation;
+}
+
 const mono = (size = 11) => ({ fontFamily: MONO, fontSize: size, color: 'var(--color-text-secondary)' });
 
 // "judged by <model>" for a run, opening the judge's configuration: the
@@ -28,17 +38,10 @@ export default function JudgeChip({ evaluation, run, label, onChanged, testId = 
     setSaving(true);
     setError(null);
     try {
-      const response = await fetch(`/api/evaluations/${evaluation.id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ evaluation: { judge_model: judgeModel } }),
-      });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok) {
-        setError((data.errors || [data.error]).filter(Boolean).join(', ') || `Saving the judge failed (HTTP ${response.status})`);
-        return;
-      }
+      await saveJudgeModel(evaluation.id, judgeModel);
       await onChanged?.();
+    } catch (e) {
+      setError(e.message);
     } finally {
       setSaving(false);
     }

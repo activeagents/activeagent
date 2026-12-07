@@ -22,6 +22,7 @@ module ActiveAgent
       }.freeze
 
       RUN_FINISHED = %w[complete failed].freeze
+      CALIBRATION_UNDER_WAY = %w[pending running].freeze
       DEFAULT_WAIT_TIMEOUT = 30 * 60
       DEFAULT_POLL_INTERVAL = 5
       FAILURES_SHOWN = 20
@@ -182,6 +183,90 @@ module ActiveAgent
         else
           raise Error.new("#{matches.size} evaluations are named #{value.inspect} (ids #{matches.map { |e| e["id"] }.join(", ")}); " \
                           "pass the id", exit_code: EXIT_USAGE)
+        end
+      end
+
+      # The check of an evaluation's judge against the people who rated its
+      # agent's traces (evaluations_calibration). --run starts a new check
+      # first (evaluations_calibrate), and --wait follows one to its end.
+      def evals_calibration(argv)
+        arguments = {}
+        run = wait = false
+        timeout = DEFAULT_WAIT_TIMEOUT
+        interval = DEFAULT_POLL_INTERVAL
+        usage = "evals calibration EVALUATION [--run] [--wait] [--limit N] [--days N]"
+        argv = parse(argv, usage) do |p|
+          p.on("--run", "Start a new check, which spends provider credits on judge calls") { run = true }
+          p.on("--wait", "Wait for the check under way to finish") { wait = true }
+          p.on("--limit N", "With --run: judge at most N rated traces (max 50)") { |v| arguments[:limit] = positive_integer(v, "--limit") }
+          p.on("--days N", "With --run: read this many days back (default 30)") { |v| arguments[:days] = positive_integer(v, "--days") }
+          p.on("--timeout SECONDS", "Give up waiting after this long (default #{DEFAULT_WAIT_TIMEOUT})") { |v| timeout = positive_integer(v, "--timeout") }
+          p.on("--interval SECONDS", "Poll this often (default #{DEFAULT_POLL_INTERVAL})") { |v| interval = positive_integer(v, "--interval") }
+        end
+        return EXIT_SUCCESS unless argv
+
+        evaluation_id = resolve_evaluation(require_argument(argv, "EVALUATION (an id or name)", usage))
+        tool = run ? "evaluations_calibrate" : "evaluations_calibration"
+        payload = client.tool(tool, run ? arguments.merge(evaluation_id: evaluation_id) : { evaluation_id: evaluation_id })
+        payload = wait_for_calibration(evaluation_id, payload, timeout: timeout, interval: interval) if wait
+
+        emit(payload) { print_calibration(evaluation_id, payload) }
+      end
+
+      def wait_for_calibration(evaluation_id, payload, timeout:, interval:)
+        deadline = @clock.call + timeout
+        while CALIBRATION_UNDER_WAY.include?(payload.dig("calibration", "status"))
+          if @clock.call >= deadline
+            raise Error, "The check is still #{payload.dig("calibration", "status")} after #{timeout}s; " \
+                         "raise --timeout or read it later with `activeagent evals calibration #{evaluation_id}`"
+          end
+          @sleeper.call(interval)
+          payload = client.tool("evaluations_calibration", evaluation_id: evaluation_id)
+        end
+        payload
+      end
+
+      def print_calibration(evaluation_id, payload)
+        report = payload.fetch("calibration", {})
+        @out.puts "#{payload.dig("evaluation", "name")} (evaluation #{evaluation_id})"
+        case report["status"]
+        when "none"
+          return @out.puts "The judge has not been checked. Start a check with `activeagent evals calibration #{evaluation_id} --run`."
+        when "pending", "running"
+          return @out.puts "A check is #{report["status"]}. Follow it with `activeagent evals calibration #{evaluation_id} --wait`."
+        when "failed"
+          return @out.puts "The check failed: #{report["error"]}"
+        end
+        if report["examples"].to_i.zero?
+          return @out.puts "No rated trace with a captured prompt and answer in the last #{report["window_days"]} days " \
+                           "(#{report["labelled"].to_i} rated, #{report["without_content"].to_i} without content)."
+        end
+
+        agreement = report["agreement"] && "#{(report["agreement"] * 100).round}%"
+        @out.puts "Judge #{report["judge"]} agreed with people on #{agreement || "none"} of #{report["scored"]} rated traces " \
+                  "(lenient #{report.dig("matrix", "lenient").to_i}, strict #{report.dig("matrix", "strict").to_i})."
+        table(report.fetch("criteria", []), {
+          "CRITERION" => ->(c) { c["key"] },
+          "AGREEMENT" => ->(c) { c["agreement"] && "#{(c["agreement"] * 100).round}%" },
+          "SCORED" => ->(c) { c["scored"] }
+        }, empty: "No criteria were checked.")
+        disagreements = report.fetch("disagreements", [])
+        if disagreements.any?
+          @out.puts
+          table(disagreements, {
+            "TRACE" => ->(d) { d["trace_id"] || d["id"] },
+            "KIND" => ->(d) { d["kind"] },
+            "PERSON" => ->(d) { d["rating"] },
+            "JUDGE" => ->(d) { d["score"] },
+            "COMMENT" => ->(d) { d["comment"] }
+          })
+        end
+        report.fetch("suggestions", []).each do |suggestion|
+          @out.puts
+          @out.puts "#{suggestion["new"] ? "Add criterion" : "Reword"} #{suggestion["key"]}#{" (applied)" if suggestion["applied_at"]}:"
+          @out.puts "  #{suggestion["prompt"]}"
+          @out.puts "  Why: #{suggestion["rationale"]}" if suggestion["rationale"]
+          @out.puts "  The judge is not shown: #{suggestion["missing_evidence"]}" if suggestion["missing_evidence"]
         end
       end
 

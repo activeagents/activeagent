@@ -1,33 +1,29 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Badge, Button, Card, Chip, Empty, Glyph, MicroLabel, MonoLink, MONO, PassBar } from './primitives';
+import { Badge, Card, Empty, Glyph, MicroLabel, MonoLink, MONO, PassBar } from './primitives';
 import { fmtK, fmtMs, fmtTokenIO, splitModelLabel } from '../../utils/format';
 import { COST_LEGEND, costTitle, fmtPasses, fmtScore, fmtSpend } from '../../utils/evalFormat.mjs';
 import {
-  RUNS_PAGE, columnTotals, comparisonPlot, costPer, cursorScrollTop, fixItemCountsByModel, fixItemsForModel, fmtSpan, groupStep, groupTime,
-  isEstimated, modelComparisonRows, openRowScrollTop, plural, pricedCount, resultMetrics, runScenarioKeys, runSpend, runTotalOf, runnableKeys,
+  RUNS_PAGE, columnTotals, comparisonPlot, costPer, cursorScrollTop, fmtSpan, groupStep, groupTime,
+  isEstimated, modelComparisonRows, openRowScrollTop, plural, pricedCount, resultMetrics, runScenarioKeys, runSpend, runTotalOf,
   runsMeta, scenarioStep, scenarioTime, scenarioTokens, selectionModelLabels, selectionOf, stepsMinWidth, sumTokens, toolsMinWidth,
-  withModelBreakdown,
 } from '../../utils/evaluationRuns.mjs';
 import useMeasuredWidth, { useIsoLayoutEffect } from '../../hooks/useMeasuredWidth';
 import ModelScorecard from './evaluations/ModelScorecard';
 import ModelComparisonTable from './evaluations/ModelComparisonTable';
 import ComparisonIntervals from './evaluations/ComparisonIntervals';
 import JudgeChip from './evaluations/JudgeChip';
-import CopyFixPromptButton, { dashboardUrl } from './evaluations/CopyFixPromptButton';
+import ScenarioTranscript from './evaluations/ScenarioTranscript';
+import { ScenarioChange } from './evaluations/ScenarioChange';
 import CopyMarkdownButton from './evaluations/CopyMarkdownButton';
 import CopyLinkButton from './evaluations/CopyLinkButton';
 import { markdownPartUrl } from '../../utils/reportExport.mjs';
-import ImplementFixButton from './evaluations/ImplementFixButton';
 import ReplayLink from './replay/ReplayLink';
 import ValuePill from './ValuePill';
 import MetricStrip from './MetricStrip';
-import { fixPromptMarkdown } from '../../utils/fixPrompt.mjs';
 
 // The panels a scenario suite's expanded body is built from — Models, the
 // step box (the scenario × model matrix read like a build's steps) and a
-// scenario's drill-down, What to fix — plus the derivations they share. The
-// runs rail is evaluations/RunsList, shared with the sampling evaluations;
-// the run's header card is evaluations/RunHeader. Everything here is
+// scenario's drill-down — plus the derivations they share. Everything here is
 // presentational: state, fetching and mutations live in ScenarioSuitePanel.
 
 // The run-history helpers and a run's selection readers moved to the shared
@@ -1251,10 +1247,10 @@ function resultMeta(result) {
 
 // `evaluationId` lets a settled result offer a link to itself; `linked`
 // marks the result a shared link named.
-function ResultCard({ label, run, result, expects, running, evaluationId = null, linked = false }) {
+function ResultCard({ label, run, result, expects, running, evaluationId = null, linked = false, repeat = false }) {
   const { short } = describeModel(run, label);
   const header = (
-    <span style={{ fontFamily: MONO, fontSize: 12, fontWeight: 600, color: 'var(--color-text-primary)' }} title={label}>{short}</span>
+    <span style={{ fontFamily: MONO, fontSize: 12, fontWeight: 600, color: 'var(--color-text-primary)' }} title={label}>{short}{repeat && ` · Trial ${result?.trial || 1}`}</span>
   );
   const shell = (children, extra) => (
     <div
@@ -1296,11 +1292,13 @@ function ResultCard({ label, run, result, expects, running, evaluationId = null,
     { key: 'score', label: 'Score', unit: pass ? 'passed' : 'failed', value: result.score == null ? null : fmtScore(result.score), rank: pass ? 'good' : 'poor' },
     { key: 'time', label: 'Time', unit: 'to answer', value: result.duration_ms == null ? null : fmtMs(result.duration_ms) },
     { key: 'tokens', label: 'Tokens', unit: tokens == null ? null : `${fmtK(result.input_tokens || 0)}→${fmtK(result.output_tokens || 0)}`, value: tokens == null ? null : fmtK(tokens) },
-    { key: 'cost', label: 'Cost', unit: result.judge_usage?.cost != null ? `judge ${fmtSpend(result.judge_usage.cost, { estimated: resultJudgeEstimated(result) })}` : 'agent', value: result.cost == null ? null : fmtSpend(result.cost, { estimated: resultEstimated(result) }), title: resultCostTitle(result) },
+    { key: 'cost', label: 'Answer cost', value: result.cost == null ? 'Unpriced' : fmtSpend(result.cost, { estimated: resultEstimated(result) }), title: resultCostTitle(result) },
+    { key: 'judge', label: 'Judge cost', value: result.judge_usage ? (result.judge_usage.cost == null ? 'Unpriced' : fmtSpend(result.judge_usage.cost, { estimated: resultJudgeEstimated(result) })) : null },
   ];
 
   return shell(
     <>
+      <ScenarioChange comparison={run?.comparison?.results?.[result.id]} evaluationId={evaluationId} />
       <MetricStrip items={metrics} testId="scenario-result-metrics" />
       <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, flexWrap: 'wrap', fontFamily: MONO, fontSize: 11 }}>
         <MicroLabel size={10} color="var(--color-text-muted)">tools</MicroLabel>
@@ -1320,13 +1318,7 @@ function ResultCard({ label, run, result, expects, running, evaluationId = null,
           )}
         </div>
       )}
-      {result.output ? (
-        <div style={{ fontFamily: 'var(--font-text)', fontSize: 13, lineHeight: '19px', color: 'var(--color-text-cell)', maxHeight: 190, overflow: 'auto', whiteSpace: 'pre-wrap', textWrap: 'pretty' }}>
-          {result.output}
-        </div>
-      ) : (
-        <div style={mono(11)}>answer not retained for this run</div>
-      )}
+      <ScenarioTranscript key={result.id} evaluationId={evaluationId} runId={run?.id} result={result} />
       {criteria.length > 0 && (
         <div style={{ ...mono(11), display: 'flex', flexWrap: 'wrap', gap: '2px 10px' }} title="score per criterion">
           {criteria.map(([key, value]) => (
@@ -1406,197 +1398,17 @@ export function ScenarioDetail({
         <div style={mono(11)}>Not part of this run — use “re-run scenario” to replay it.</div>
       ) : (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: 12 }}>
-          {columns.map((label) => (
-            <ResultCard
-              key={label}
-              label={label}
-              run={run}
-              result={results[label]}
-              expects={expects}
-              running={running}
-              evaluationId={evaluationId}
-              linked={linkedResultId != null && results[label]?.id === linkedResultId}
-            />
-          ))}
+          {columns.flatMap((label) => {
+            const matches = (run.results || []).filter((result) => result.scenario_key === scenario.key && labelForResult(run, result) === label);
+            const replays = matches.length ? matches : [results[label]];
+            return replays.map((result, index) => (
+              <ResultCard key={result?.id || `${label}-${index}`} label={label} run={run} result={result}
+                expects={expects} running={running} evaluationId={evaluationId} repeat={replays.length > 1}
+                linked={linkedResultId != null && result?.id === linkedResultId} />
+            ));
+          })}
         </div>
       )}
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// WHAT TO FIX
-
-// `onRerun(item, runnable)`, when given, puts a `re-run n scenarios ->` link
-// on each card for the scenarios it names that can still be replayed —
-// `runnable` is `runnableFor(item)`'s { keys, dropped } (by default,
-// runnableKeys over the suite's catalog), so a disabled or removed scenario
-// is never posted and a card with none left says so.
-export function FixList({
-  items, columns = [], agentName, onNavigate, onOpenScenario, run = null, results = [], evaluation = null, runNumber = null, scenarios = [],
-  onRerun = null, runnableFor = null, markdownUrl = null,
-}) {
-  const runnable = (item) => (runnableFor ? runnableFor(item) : runnableKeys(item.scenario_keys || [], scenarios));
-  // Which model cohort the list is read for. A fault one model keeps
-  // making is that model's to fix — more instruction, a different tool —
-  // so the list narrows to what the runner attributed to it, counted for
-  // that model alone.
-  const [model, setModel] = useState('all');
-  const filterable = columns.length > 1;
-  const selected = filterable ? model : 'all';
-  const attributed = filterable ? withModelBreakdown(items, results, (result) => labelForResult(run, result)) : items;
-  const visible = fixItemsForModel(attributed, selected);
-  const counts = filterable ? fixItemCountsByModel(attributed, columns) : {};
-
-  // The Markdown brief a card copies for a coding harness: the card as
-  // shown (so a model-scoped card briefs that model alone), the scenarios
-  // it names with their prompts, expectations and results, and the MCP
-  // calls that prove the fix.
-  const promptFor = (item) => fixPromptMarkdown({
-    item, evaluation, run, runNumber, results, scenarios, agentName,
-    dashboardUrl: dashboardUrl(), labelFor: (result) => labelForResult(run, result),
-  });
-
-  const scopeFor = (item) => {
-    const scenarios = plural((item.scenario_keys || []).length, 'scenario');
-    if (item.kind === 'instruction') return `${(item.scenario_keys || []).join(', ')} · judge suggestion`;
-    const models = uniq(item.models || []);
-    if (columns.length <= 1 || models.length === 0) return scenarios;
-    const all = models.length >= columns.length;
-    const label = all ? (columns.length === 2 ? 'both models' : 'all models') : models.map((m) => splitModelLabel(m).short).join(', ');
-    return `${scenarios} · ${label}`;
-  };
-
-  return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }} data-testid="fix-list">
-      <CopyMarkdownButton
-        url={markdownPartUrl(markdownUrl, { part: 'fix_items', model: selected })}
-        label={selected === 'all' ? 'Copy What to fix as Markdown' : `Copy What to fix for ${splitModelLabel(selected).short} as Markdown`}
-        testId="copy-fixes-markdown"
-        title="Copy What to fix as Markdown, for the model the filter shows"
-        style={{ alignSelf: 'flex-end' }}
-      />
-      {filterable && (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }} data-testid="fix-list-model-filter">
-          <span style={mono(11)}>for</span>
-          <Chip square mono selected={selected === 'all'} onClick={() => setModel('all')} testId="fix-filter-all">{`all models ${items.length}`}</Chip>
-          {columns.map((label) => (
-            <Chip
-              key={label}
-              square
-              mono
-              selected={selected === label}
-              onClick={() => setModel(label)}
-              title={`Only what ${label} needs fixed`}
-              testId="fix-filter-model"
-            >
-              {`${splitModelLabel(label).short} ${counts[label] ?? 0}`}
-            </Chip>
-          ))}
-        </div>
-      )}
-      {visible.length === 0 && (
-        <Empty style={{ border: '1px solid var(--color-border-light)', borderRadius: 10, padding: '14px 12px' }}>
-          {`[+] nothing to fix for ${splitModelLabel(selected).short}`}
-        </Empty>
-      )}
-    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: 12 }}>
-      {visible.map((item, index) => {
-        const info = item.kind === 'instruction';
-        const tone = info ? 'info' : 'error';
-        const tools = [];
-        const seen = new Set();
-        (item.tools || []).forEach((tool) => {
-          const name = typeof tool === 'string' ? tool : tool?.name;
-          if (!name || seen.has(name)) return;
-          seen.add(name);
-          tools.push({ name, note: (typeof tool === 'object' && (tool.note || tool.server?.name)) || null });
-        });
-        const server = item.server;
-        const enabled = server?.status === 'enabled';
-        const agent = agentName || 'the agent';
-        const rerun = onRerun ? runnable(item) : null;
-        return (
-          <div
-            key={`${item.fault}-${index}`}
-            data-testid="scenario-recommendation"
-            style={{ border: '1px solid var(--color-border)', borderRadius: 10, padding: '12px 14px', display: 'flex', flexDirection: 'column', gap: 10, minWidth: 0 }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <Glyph kind={info ? 'info' : 'fault'} />
-              <Badge tone={tone}>{`${faultName(item.fault)}${item.count > 1 ? ` ×${item.count}` : ''}`}</Badge>
-              {onOpenScenario && (item.scenario_keys || []).length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => onOpenScenario(item.scenario_keys)}
-                  title={`Show ${(item.scenario_keys || []).join(', ')} — the question, the answer and the tools it called`}
-                  style={{ ...mono(11), background: 'none', border: 0, padding: 0, cursor: 'pointer', color: 'var(--color-text-link, var(--color-text-primary))', textDecoration: 'underline', textUnderlineOffset: 2 }}
-                >
-                  {scopeFor(item)}
-                </button>
-              ) : (
-                <span style={mono(11)}>{scopeFor(item)}</span>
-              )}
-            </div>
-            {item.recommendation && (
-              <p style={{ margin: 0, fontSize: 13, lineHeight: '19px', color: 'var(--color-text-cell)', textWrap: 'pretty' }}>{item.recommendation}</p>
-            )}
-            {item.quote && (
-              <div style={{ background: 'var(--color-muted)', borderRadius: 8, padding: '8px 10px', fontSize: 12, lineHeight: '18px', color: 'var(--color-text-cell)', fontStyle: 'italic' }}>
-                “{item.quote}”
-              </div>
-            )}
-            {tools.length > 0 && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <MicroLabel size={10} color="var(--color-text-muted)">{item.tools_label || 'tools'}</MicroLabel>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
-                  {tools.map((tool) => (
-                    <span key={tool.name} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, padding: '3px 8px', borderRadius: 6, border: '1px solid var(--color-border)', fontFamily: MONO, fontSize: 11, maxWidth: '100%' }}>
-                      <span style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>{tool.name}</span>
-                      {tool.note && <span style={{ color: 'var(--color-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }} title={tool.note}>{tool.note}</span>}
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-            {server && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', fontSize: 12, color: 'var(--color-text-cell)' }}>
-                <span>served by</span>
-                <span style={{ fontWeight: 600, color: 'var(--color-text-primary)' }}>{server.name || server.key}</span>
-                <Badge tone={enabled ? 'success' : 'warning'} size={10} style={{ padding: '1px 6px' }}>
-                  {enabled ? `enabled for ${agent}` : `${server.status || 'unknown'} · not enabled for ${agent}`}
-                </Badge>
-              </div>
-            )}
-            {item.note && (
-              <div style={{ fontSize: 12, lineHeight: '18px', color: 'var(--color-text-secondary)', textWrap: 'pretty' }}>{item.note}</div>
-            )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 'auto', paddingTop: 2, flexWrap: 'wrap' }}>
-              {item.action?.path && (
-                <Button size="sm" onClick={() => onNavigate?.(item.action.path)}>{item.action.label}</Button>
-              )}
-              {item.action?.hint && <span style={{ ...mono(11), whiteSpace: 'nowrap' }}>{item.action.hint}</span>}
-              {rerun && (rerun.keys.length ? (
-                <MonoLink onClick={() => onRerun(item, rerun)} title="Replay these scenarios under the models in the picker" testId="fix-item-rerun">
-                  {`re-run ${plural(rerun.keys.length, 'scenario')}`}
-                </MonoLink>
-              ) : (
-                <span
-                  style={{ ...mono(11), whiteSpace: 'nowrap' }}
-                  title={`${rerun.dropped.join(', ')} · disabled or no longer in the suite`}
-                  data-testid="fix-item-rerun-none"
-                >
-                  re-run · none enabled
-                </span>
-              ))}
-              <CopyFixPromptButton build={() => promptFor(item)} style={{ marginLeft: 'auto' }} />
-              <CopyMarkdownButton text={item.markdown} testId="copy-fix-markdown" title="Copy this fix as Markdown, for an issue or a pull request" />
-              <ImplementFixButton item={item} evaluation={evaluation} run={run} />
-            </div>
-          </div>
-        );
-      })}
-    </div>
     </div>
   );
 }

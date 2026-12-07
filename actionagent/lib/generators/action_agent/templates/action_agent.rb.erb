@@ -299,7 +299,7 @@ ActionAgent.configure do |config|
   # config.claude_code_permission_mode = "acceptEdits"
   # config.claude_code_max_turns = nil        # Claude Code's own default
   # config.claude_code_timeout = 1800         # seconds
-  # Codex uses a separate API-key connection in Settings -> Integrations.
+  # Codex uses its own connection in Settings -> Integrations.
   # config.codex_command = "codex"
   # config.codex_timeout = 1800               # seconds
   #
@@ -312,6 +312,12 @@ ActionAgent.configure do |config|
   # to hold Claude.ai credentials.
   #
   # config.claude_code_auth = :local_login
+  # config.codex_auth = :local_login
+  #
+  # In single-user development, select the local sandbox backend and either
+  # local_login setting to use that CLI for replay or judging. Include the
+  # openai gem for chat message types. Sign in with `codex login` or
+  # `claude auth login` as the OS user who runs Rails and its jobs.
   #
   # :sandbox_login adds the same subscription sign-in flow to Settings ->
   # Integrations and evaluation fix cards. Requires current_user_resolver

@@ -41,8 +41,9 @@ module ActionAgent
         traces = scope.recent.limit(limit).to_a
         report = TraceWindowReport.new(scope, from: from, to: to, bucket_seconds: integer_param(:bucket_seconds, default: 60)).as_json
 
+        feedback = feedback_counts(traces.map(&:id))
         render json: {
-          traces: traces.map { |trace| TelemetryTraceSerializer.summary(trace) },
+          traces: traces.map { |trace| TelemetryTraceSerializer.summary(trace).merge(feedback: feedback[trace.id]) },
           agents: window_scope.distinct.pluck(:agent_class).compact.sort,
           # agent_class => platform Agent id, so the Traces view can link a
           # trace back to the agent it belongs to (AgentRegistrar attributes
@@ -60,10 +61,23 @@ module ActionAgent
         trace = traces_scope.find_by(trace_id: params[:id]) ||
           traces_scope.where("trace_id LIKE ?", "#{ActionAgent.trace_model.sanitize_sql_like(params[:id].to_s)}%").first ||
           traces_scope.find(params[:id])
-        render json: { trace: TelemetryTraceSerializer.detail(trace) }
+        render json: { trace: TelemetryTraceSerializer.detail(trace).merge(feedback: feedback_counts([ trace.id ])[trace.id]) }
       end
 
       private
+
+      # trace id => { positive:, negative: }, the feedback each trace holds
+      # from every source. Empty on an install that has not migrated the
+      # feedback table.
+      def feedback_counts(trace_ids)
+        counts = Hash.new { |hash, id| hash[id] = { positive: 0, negative: 0 } }
+        return counts unless InteractionFeedback.table_exists?
+
+        InteractionFeedback.where(telemetry_trace_id: trace_ids).group(:telemetry_trace_id, :rating).count.each do |(id, rating), count|
+          counts[id][rating.to_sym] = count
+        end
+        counts
+      end
 
       def traces_scope
         ActionAgent.trace_model.for_account(current_account)

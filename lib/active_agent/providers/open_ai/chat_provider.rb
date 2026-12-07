@@ -267,32 +267,37 @@ module ActiveAgent
           message_stack.last
         end
 
-        # Finds the streamed tool call an unindexed delta continues
+        # Finds the streamed tool call a delta continues
         #
-        # OpenAI-compatible servers (Gemini's compatibility endpoint, some Ollama
-        # and OpenRouter backends) omit the `index` that ties argument fragments
-        # to their call. A delta carrying an `id` continues the call with that
-        # id; one without an id or a function name continues the last call;
-        # anything else starts a new call.
+        # Standard OpenAI streams identify each tool call by `index`. Some
+        # OpenAI-compatible servers (Ollama, Groq, Mistral, vLLM, Gemini,
+        # OpenRouter) omit `index`, reuse `index: 0` across parallel calls with
+        # distinct `id`s, or repeat `id`/`type`/`function.name` on every chunk.
+        # A delta carrying an `id` continues the call with that id (or starts a
+        # new call when unseen); one with an `index` continues the most recent
+        # call at that index; one without an id, index, or function name
+        # continues the last call; anything else starts a new call.
         #
         # @param tool_calls [Array<Hash>] calls accumulated so far
-        # @param delta_item [Hash] unindexed tool call delta
+        # @param delta_item [Hash] tool call delta
         # @return [Hash, nil] the call to merge into, or nil for a new call
-        def unindexed_tool_call_target(tool_calls, delta_item)
+        def tool_call_target(tool_calls, delta_item)
           if delta_item[:id].present?
             tool_calls.find { _1[:id] == delta_item[:id] }
+          elsif delta_item[:index]
+            tool_calls.reverse_each.find { _1[:index] == delta_item[:index] }
           elsif delta_item.dig(:function, :name).blank?
             tool_calls.last
           end
         end
 
-        # Strips the fields a server repeats on every fragment (`id`, `type`,
-        # the function name), so merging does not concatenate them.
+        # Strips the fields a server repeats on continuation fragments (`id`,
+        # `type`, the function name), so merging does not concatenate them.
         #
         # @param hash_item [Hash] the call the fragment continues
-        # @param delta_item [Hash] unindexed tool call delta
+        # @param delta_item [Hash] tool call delta
         # @return [Hash] the fragment to merge
-        def unindexed_tool_call_fragment(hash_item, delta_item)
+        def tool_call_fragment(hash_item, delta_item)
           fragment = delta_item.except(:id, :type)
           if fragment[:function].is_a?(Hash) && fragment.dig(:function, :name) == hash_item.dig(:function, :name)
             fragment = fragment.merge(function: fragment[:function].except(:name))
@@ -315,15 +320,19 @@ module ActiveAgent
               hash[key] = hash_merge_delta(hash[key], value)
             when Array
               value.each do |delta_item|
-                if delta_item.is_a?(Hash) && delta_item[:index]
+                if key == :tool_calls && delta_item.is_a?(Hash)
+                  if (hash_item = tool_call_target(hash[key], delta_item))
+                    hash_merge_delta(hash_item, tool_call_fragment(hash_item, delta_item))
+                  else
+                    hash[key] << delta_item
+                  end
+                elsif delta_item.is_a?(Hash) && delta_item[:index]
                   hash_item = hash[key].find { _1[:index] == delta_item[:index] }
                   if hash_item
                     hash_merge_delta(hash_item, delta_item)
                   else
                     hash[key] << delta_item
                   end
-                elsif key == :tool_calls && delta_item.is_a?(Hash) && (hash_item = unindexed_tool_call_target(hash[key], delta_item))
-                  hash_merge_delta(hash_item, unindexed_tool_call_fragment(hash_item, delta_item))
                 else
                   hash[key] << delta_item
                 end
