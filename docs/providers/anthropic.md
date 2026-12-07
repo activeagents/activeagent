@@ -87,6 +87,8 @@ Anthropic provides access to the Claude model family. For the complete list of a
 - **`system`** - System message to guide Claude's behavior
 - **`instructions`** - Alias for `system` (for common format compatibility)
 
+Either takes an Array of text blocks, and a block's `cache_control` marks the prompt for Anthropic's cache up to that block. `ActiveAgent::PromptCaching.blocks(parts, provider: :anthropic, model: model)` builds such blocks from an ordered list of parts; see [Prompt Caching](/providers/ruby_llm#prompt-caching) for how the parts are marked and the limits that apply.
+
 ### Tools & Functions
 
 - **`tools`** - Array of tool definitions for function calling

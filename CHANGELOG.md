@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **A prompt caching helper for Anthropic models** (`activeagent`).
+  `ActiveAgent::PromptCaching` turns an ordered list of instruction parts
+  into the form the model it runs under caches. For the `anthropic`
+  provider, and for an `anthropic/...` model through `openrouter`,
+  `blocks(parts, provider:, model:)` returns text blocks that each end in
+  `cache_control: { type: "ephemeral" }`; for any other model it returns the
+  parts joined by a blank line, since those models cache a repeated start
+  on their own. For an application that drives RubyLLM chats itself,
+  `instruct(chat, parts, provider:, model:)` sets a chat's instructions in
+  the form the loaded ruby_llm takes, `instructions` returns a
+  `RubyLLM::Content::Raw` on ruby_llm 1.x, and `params(provider:)` returns
+  the request-level `cache_control` Anthropic's own API takes. Anthropic
+  accepts four breakpoints per request: the helper marks the last three
+  parts by default (`breakpoints:` changes that, up to four) and sends
+  earlier parts unmarked. `Evals::ModelSpec#anthropic_model?` answers from
+  the same rule. The helper loads without ruby_llm. That OpenRouter honours
+  the breakpoint is not verified against a live request.
+- **The RubyLLM provider carries cache breakpoints on instructions**
+  (`activeagent`). `instructions:` takes text blocks (`{ type: "text",
+  text:, cache_control: }`) beside Strings, in an agent's `prompt` as well.
+  On ruby_llm 2.x a block's breakpoint becomes `cache_until_here` on that
+  instruction; on 1.x it is sent as raw content to an Anthropic model, on
+  Anthropic's API or through OpenRouter, and as its text to any other. A
+  String instruction is sent as before. Previews and telemetry record a
+  block's text.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a
