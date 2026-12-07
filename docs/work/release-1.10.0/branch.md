@@ -1,7 +1,9 @@
 # Release 1.10.0 branch
 
 - Branch: `release/1.10.0`
+- Pull request: [#759](https://github.com/activeagents/activeagent/pull/759)
 - Base: main commit `b1927fc9` (the #746 merge, tagged `v1.9.10`)
+- Tag: `v1.10.0` on the merge commit of #759
 - Ships: `activeagent` 1.10.0, `actionagent` 1.10.0 and
   `@activeagents/browser-sidecar` 1.10.0 from one tag
 
@@ -74,3 +76,9 @@ Calibration checks framework support and host judge routing before enqueue
 and again on the worker. It pairs the current user input with the captured
 completion and exposes an expired check for retry. The attention report ranks
 and groups eligible traces before applying the display limit.
+
+## After merge
+
+Tag `v1.10.0` on the merge commit of #759. `release.yml` runs the
+solid_agent integration, then publishes both gems, the npm package and the
+sidecar image.
