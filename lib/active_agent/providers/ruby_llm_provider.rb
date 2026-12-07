@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "_base_provider"
+require_relative "../prompt_caching"
 
 require_gem!(:ruby_llm, __FILE__)
 
@@ -377,13 +378,10 @@ module ActiveAgent
       def build_ruby_llm_messages(parameters)
         messages = []
 
-        # Add system instructions, one message each: RubyLLM takes only a
-        # String as content, and instructions may be an Array
-        Array(parameters[:instructions]).compact_blank.each do |instruction|
-          messages << ::RubyLLM::Message.new(
-            role: :system,
-            content: instruction
-          )
+        # Add system instructions, one message each: instructions may be an
+        # Array, and a text block among them keeps its cache breakpoint
+        Array.wrap(parameters[:instructions]).compact_blank.each do |instruction|
+          messages << ::RubyLLM::Message.new(role: :system, **ruby_llm_instruction(instruction))
         end
 
         # Convert each message
@@ -407,6 +405,51 @@ module ActiveAgent
         end
 
         messages
+      end
+
+      # The Message keywords for one instruction. A String is sent as it is.
+      # A text block (`{ type: "text", text:, cache_control: }`, as
+      # ActiveAgent::PromptCaching.blocks returns them) keeps its breakpoint:
+      #
+      # - ruby_llm 2.x content is always a String, so the block becomes its
+      #   text with `cache_until_here`, which ruby_llm renders as the
+      #   backend's own cache boundary;
+      # - ruby_llm 1.x sends an Anthropic model, on Anthropic's API or
+      #   through OpenRouter, the block itself as raw content. Its other
+      #   backends have no shape for a breakpoint and get the text.
+      #
+      # @param instruction [String, Hash]
+      # @return [Hash]
+      # @raise [Errors::InvalidRequest] for a block that is not text
+      def ruby_llm_instruction(instruction)
+        return { content: instruction } unless instruction.is_a?(Hash)
+
+        block = instruction.deep_symbolize_keys
+        unless block[:type].to_s == "text" && block[:text].is_a?(String)
+          raise Errors::InvalidRequest.new(
+            "The RubyLLM provider takes instructions as Strings or text blocks ({ type: \"text\", text: ... }), " \
+            "not #{block[:type].inspect} content.",
+            provider_tag: "RubyLLM"
+          )
+        end
+
+        cache_control = block[:cache_control]
+        if cache_control.blank?
+          { content: block[:text] }
+        elsif ruby_llm_v2?
+          { content: block[:text], cache_until_here: true, cache_ttl: cache_control[:ttl] }.compact
+        elsif ruby_llm_anthropic_model?
+          { content: ::RubyLLM::Content::Raw.new([ block ]) }
+        else
+          { content: block[:text] }
+        end
+      end
+
+      # Whether the resolved model takes Anthropic's cache_control blocks.
+      def ruby_llm_anthropic_model?
+        slug = @ruby_llm_provider.slug if @ruby_llm_provider.respond_to?(:slug)
+
+        ActiveAgent::PromptCaching.anthropic_model?(provider: slug || options.platform, model: @resolved_model_id)
       end
 
       # Extracts plain text from various content formats.
