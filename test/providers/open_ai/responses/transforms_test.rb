@@ -82,6 +82,27 @@ module Providers
           assert_equal "hello", result
         end
 
+        # normalize_tools tests
+        test "normalize_tools keeps strict from nested and common formats" do
+          [ true, false ].each do |strict|
+            function = { name: "lookup", parameters: { type: "object" }, strict: strict }
+
+            nested, common = transforms.normalize_tools([ { type: "function", function: function }, function ])
+
+            assert_equal strict, nested[:strict]
+            assert_equal strict, common[:strict]
+          end
+        end
+
+        test "normalize_tools omits strict when it was not set" do
+          function = { name: "lookup", parameters: { type: "object" } }
+
+          nested, common = transforms.normalize_tools([ { type: "function", function: function }, function ])
+
+          assert_not nested.key?(:strict)
+          assert_not common.key?(:strict)
+        end
+
         # normalize_response_format tests
         test "normalize_response_format converts symbol to ResponseTextConfig" do
           result =  transforms.normalize_response_format(:json_object)
