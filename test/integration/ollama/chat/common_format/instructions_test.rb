@@ -35,7 +35,7 @@ module Integration
               model: "deepseek-r1:latest",
               messages: [
                 {
-                  role: "developer",
+                  role: "system",
                   content: "You are an overridden assistant."
                 },
                 {
@@ -63,7 +63,7 @@ module Integration
               model: "deepseek-r1:latest",
               messages: [
                 {
-                  role: "developer",
+                  role: "system",
                   content: "Default auto-loaded instructions for testing."
                 },
                 {
@@ -85,7 +85,7 @@ module Integration
               model: "deepseek-r1:latest",
               messages: [
                 {
-                  role: "developer",
+                  role: "system",
                   content: "You are an overridden assistant."
                 },
                 {
@@ -115,7 +115,7 @@ module Integration
               model: "deepseek-r1:latest",
               messages: [
                 {
-                  role: "developer",
+                  role: "system",
                   content: "You are a configured assistant with default instructions."
                 },
                 {
@@ -137,7 +137,7 @@ module Integration
               model: "deepseek-r1:latest",
               messages: [
                 {
-                  role: "developer",
+                  role: "system",
                   content: "You are an overridden assistant."
                 },
                 {
@@ -167,7 +167,7 @@ module Integration
               model: "deepseek-r1:latest",
               messages: [
                 {
-                  role: "developer",
+                  role: "system",
                   content:  [
                     {
                       type: "text",
@@ -198,7 +198,7 @@ module Integration
               model: "deepseek-r1:latest",
               messages: [
                 {
-                  role: "developer",
+                  role: "system",
                   content: [
                     {
                       type: "text",

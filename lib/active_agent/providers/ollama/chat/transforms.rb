@@ -41,6 +41,13 @@ module ActiveAgent
               ollama_params[:keep_alive] = params.delete(:keep_alive) if params.key?(:keep_alive)
               ollama_params[:raw] = params.delete(:raw) if params.key?(:raw)
 
+              # Map instructions here so they get the "system" role; the OpenAI
+              # transforms below would send them as "developer"
+              if params.key?(:instructions)
+                instructions_messages = normalize_instructions(params.delete(:instructions))
+                params[:messages] = instructions_messages + Array(params[:messages] || [])
+              end
+
               # Use OpenAI transforms for the base parameters
               openai_params = OpenAI::Chat::Transforms.normalize_params(params)
 
