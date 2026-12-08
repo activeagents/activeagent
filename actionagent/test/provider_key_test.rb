@@ -154,6 +154,29 @@ class ProviderKeyTest < ActiveSupport::TestCase
     assert_empty config.applied
   end
 
+  test "an ollama host pasted without a scheme is read as the ollama command reads it" do
+    {
+      "localhost:11434" => "http://localhost:11434/v1",
+      "mini.local" => "http://mini.local:11434/v1",
+      "10.0.0.5:8080/" => "http://10.0.0.5:8080/v1",
+      "mini.local/ollama/v1" => "http://mini.local:11434/ollama/v1",
+      "ollama.com" => "https://ollama.com/v1"
+    }.each do |pasted, expected|
+      assert_equal expected, ActionAgent::ProviderKey.normalize_host(pasted), pasted
+    end
+
+    assert_equal "http://localhost:11434/v1", create_key("ollama", "localhost:11434", owner: @owner).credential
+  end
+
+  test "an ollama host that is not an address is still rejected" do
+    [ "localhost:port", "not a host", "ftp://mini.local" ].each do |pasted|
+      key = ActionAgent::ProviderKey.new(provider: "ollama", credential: pasted, owner: @owner)
+
+      assert_not key.valid?, pasted
+      assert_includes key.errors[:credential], "must be an http(s):// URL"
+    end
+  end
+
   private
 
   def create_key(provider, credential, owner:)
