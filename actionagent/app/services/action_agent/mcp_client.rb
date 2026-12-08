@@ -15,6 +15,8 @@ module ActionAgent
   class MCPClient
     OPEN_TIMEOUT_SECONDS = 5
     READ_TIMEOUT_SECONDS = 60
+    # The most tools/list pages read from one server.
+    MAX_TOOL_PAGES = 100
 
     class Error < StandardError; end
 
@@ -45,8 +47,7 @@ module ActionAgent
     # rather than a copy kept in the dashboard.
     def list_tools
       ensure_session!
-      response = post({ jsonrpc: "2.0", id: next_id, method: "tools/list", params: {} }, session: @session_id)
-      Array(response.dig("result", "tools")).map do |tool|
+      listed_tools.map do |tool|
         {
           name: tool["name"],
           description: tool["description"].to_s,
@@ -83,6 +84,26 @@ module ActionAgent
     end
 
     private
+
+    # Every page of tools/list: a result with a nextCursor has more behind it.
+    # A cursor already followed ends the listing, as does MAX_TOOL_PAGES, so a
+    # server cannot keep the client asking.
+    def listed_tools
+      tools = []
+      followed = Set.new
+      params = {}
+
+      MAX_TOOL_PAGES.times do
+        response = post({ jsonrpc: "2.0", id: next_id, method: "tools/list", params: params }, session: @session_id)
+        tools.concat(Array(response.dig("result", "tools")))
+        cursor = response.dig("result", "nextCursor").presence
+        break unless cursor && followed.add?(cursor)
+
+        params = { cursor: cursor }
+      end
+
+      tools.uniq { |tool| tool["name"] }
+    end
 
     # Opens the session once. A server that keeps per-session state answers
     # initialize with an Mcp-Session-Id and expects it on every later request;
