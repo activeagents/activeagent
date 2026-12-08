@@ -193,6 +193,9 @@ module ActionAgent
             total_tokens: usage&.total_tokens || input + output + thinking
           }
         }
+        if LocalEvaluationRunner::LABELS.key?(provider.to_s) && (reported = response.raw_response&.dig(:model)).present?
+          result[:metadata][:last_turn_model] = reported
+        end
         result.merge!(input_requests: response.input_requests, checkpoint: response.checkpoint) if paused
         result
       rescue StandardError => e
@@ -327,7 +330,9 @@ module ActionAgent
     # credentials are missing.
     def provider
       @provider ||= begin
-        unless provider_available?(requested_provider)
+        if LocalEvaluationRunner::LABELS.key?(requested_provider)
+          LocalEvaluationRunner.ensure_available!(requested_provider)
+        elsif !provider_available?(requested_provider)
           raise ProviderNotConfiguredError,
             "No credentials configured for provider '#{requested_provider}' — " \
             "add an API key in Settings -> Provider API Keys, or configure platform credentials"
@@ -845,7 +850,8 @@ module ActionAgent
       model_options.except!(:temperature, :top_p) if provider_model.to_s.match?(SAMPLING_UNSUPPORTED_MODELS)
       # The owner's own credential (API key, or host URL for ollama)
       # overrides the host app's config/active_agent.yml settings.
-      model_options.merge!(owner_provider_options(effective_provider))
+      local_cli = LocalEvaluationRunner::LABELS.key?(effective_provider.to_s)
+      model_options.merge!(owner_provider_options(effective_provider)) unless local_cli
       klass_name = agent_class_name
       agent_record = @agent_record
       # Pinned, or the default stream resolved here rather than left to
@@ -871,6 +877,12 @@ module ActionAgent
       # lookalike. Both runtimes stay; which one applies is decided by whether
       # the class resolves.
       if (host_class = resolved_host_class)
+        if local_cli
+          name = host_class.name
+          host_class = Class.new(host_class)
+          host_class.define_singleton_method(:name) { name }
+          LocalEvaluationRunner.configure(host_class, effective_provider)
+        end
         return run_host_class(host_class, actor: actor, action: action, run_trace_id: run_trace_id)
       end
       resume = @resume
@@ -903,7 +915,9 @@ module ActionAgent
           generation_class: "ActionAgent::AgentGeneration"
         )
 
-        if effective_provider == :mock
+        if local_cli
+          LocalEvaluationRunner.configure(self, effective_provider, **extra_options)
+        elsif effective_provider == :mock
           # Test environment only (see #provider_available?).
           generate_with :mock, **extra_options
         else

@@ -9,8 +9,15 @@ test('reads an evaluation, a run and a scenario result from the path', () => {
   assert.deepEqual(evaluationLinkFromPath('/evaluations/3/runs/12/results/40'), { evaluationId: 3, runId: 12, resultId: 40 });
 });
 
+test('older report and query bookmarks open the same run', () => {
+  const run = evaluationLinkFromPath('/evaluations/3/runs/12');
+  assert.deepEqual(evaluationLinkFromPath('/evaluations/3/runs/12/report'), run);
+  assert.deepEqual(evaluationLinkFromPath('/evaluations', '?evaluation=3&run=12'), run);
+  assert.deepEqual(evaluationLinkFromPath('/evaluations', '?evaluation=3'), evaluationLinkFromPath('/evaluations/3'));
+});
+
 test('leaves other evaluation paths to their own routes', () => {
-  for (const path of ['/evaluations', '/evaluations/3/runs/12/report', '/evaluations/0', '/evaluations/3/results/40',
+  for (const path of ['/evaluations', '/evaluations/3/runs/12/report/extra', '/evaluations/0', '/evaluations/3/results/40',
     '/evaluations/abc', '/evaluations/3/runs/12/results/', '/traces/3', '', null]) {
     assert.equal(evaluationLinkFromPath(path), null, String(path));
   }

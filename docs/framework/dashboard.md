@@ -88,7 +88,7 @@ agents point telemetry at an `endpoint:` instead (see below).
 | Evaluations | `/activeagents/evaluations` | Scored agent outputs, and scenario suites replayed across models (see below) |
 | Sessions | `/activeagents/sessions` | Every conversation, evaluation replay and agent browser recording, newest first, each one a click from its replay (see below) |
 | Console | `/activeagents/console/traces` | The same traces and metrics server-rendered, without JavaScript; span waterfall per trace at `/activeagents/console/traces/:id` |
-| Ingest API | `POST /activeagents/api/traces` | JSON trace ingestion from other apps and SDKs (`local_storage` writes through the model instead, no HTTP) |
+| Ingest API | `POST /activeagents/api/traces` | Trace ingestion from other apps and SDKs, in the gem's JSON format or OpenTelemetry's OTLP over HTTP (`local_storage` writes through the model instead, no HTTP) |
 
 ## Testing an agent as a user
 
@@ -229,6 +229,43 @@ Time-series charts on the console's metrics page use the optional
 [groupdate](https://github.com/ankane/groupdate) gem when present and
 degrade gracefully without it; the React metrics page reads buckets the
 API already aggregated and needs nothing extra.
+
+### When a run's worker is lost
+
+A run goes `pending`, then `running` once one worker claims it, then
+`complete`, `failed`, `awaiting_input` (see [Input requests](#input-requests))
+or `cancelled`. A job delivered twice runs the run once. A worker that dies
+after its claim (a kill, an out-of-memory error, a deploy that does not wait
+for jobs) leaves no result, so each claim takes a lease:
+
+- The claim writes a token and an expiry `config.run_lease_duration` ahead
+  (30 minutes by default). Each LLM or tool call the run makes moves the
+  expiry out again. A resumed run takes a new lease under a new token.
+- A running run whose lease ran out is failed as lost: `error_class` is
+  `ActionAgent::AgentRun::WorkerLost` and the message says so. That happens
+  when the run's page or the run list is read, or when
+  `ActionAgent::AgentRunExpiryJob` runs. The job is not scheduled by default:
+
+```yaml
+# config/recurring.yml
+agent_run_expiry:
+  class: ActionAgent::AgentRunExpiryJob
+  schedule: every 5 minutes
+```
+
+- A lost run is not executed again. Its provider calls may have been billed
+  and its tools may have acted before the worker stopped; run the prompt
+  again as a new run once you have checked. A worker that was only slow,
+  and finishes after its run was failed as lost or cancelled, has its result
+  discarded and a line in the run's log saying so.
+- One provider call longer than the lease, with no other call in between,
+  looks like a lost worker. Raise `config.run_lease_duration` for agents
+  that wait that long; `nil` takes no leases.
+- Cancelling a run does not stop a provider call already in flight; it
+  keeps that call's result from being recorded.
+- A run already running when migration 036 was installed has no lease and
+  is never failed as lost. Cancel it if its worker is gone. Without the
+  migration, runs take no leases and behave as before.
 
 ## Input requests
 
@@ -599,97 +636,77 @@ finishes. Each replay runs as the evaluation's owner when agents are owned
 per user, so a tool scoped to its caller sees that user's rows; a
 multi-tenant install replays unattributed unless a host adapter
 (`ActionAgent.scenario_evaluation_adapter_resolver`) runs the suite itself.
-The suite card reads top to bottom: is it getting better (Runs), which
-model (Models), the evidence per scenario (Scenarios), and then what to fix
-(What to fix).
 
-**Runs** lists the suite's history, newest first, numbered `#n` from the
-oldest so a number keeps naming the same run once the list is capped. A row
-carries when the run finished, a pass bar per model, and its delta against
-the previous complete run — `+3 passed vs #7`, green when it moved up, red
-when it moved down. A run over a different number of scenarios or models
-reads `partial run` instead: those two totals are not comparable and a
-delta would lie about it. Selecting an older run re-derives everything below —
-models, the matrix, the drill-downs, what to fix — so the whole card
-describes the run you are reading, while the collapsed header keeps
-reporting the latest.
+The run report opens with the pass rate, how many replays passed, elapsed
+time and cost. **Run comparison** shows the selected run beside the run its
+change was measured against, with their dates and agent versions. Pick an
+earlier run from **Run history** to read that report or use **Copy link** to
+share it.
 
-**Pass gates.** A run held to pass bars (a published report's
-`pass_thresholds`, or the `pass` blocks of the catalog set a run started
-here replays) shows a **Pass rate by group** table under the run header:
-one row per group and model, then the whole run's per model, each with
-passed of total, the bar, and `met`, `not met`, or `reported only` for a
-`gated: false` group. The run's badge, in the list and the header, adds
-`gate missed` when any gate was not met, whatever the pass rate reads, and
-its tooltip names each gate missed; otherwise `gates met`. A missed gate is
-a verdict on a complete run, not a failed one. The bars are recorded with
-the run when it starts or is imported, so changing the catalog later does
-not regrade it, and the gates are worked out from the stored results rather
-than taken from the report. The run's JSON carries them as `gates` (each
-`group`, `name`, `label`, `passed`, `total`, `pass_rate`, `min_pass_rate`,
-`gated` and `met`) and `gates_met`, both `null` for a run without bars,
-which reads as it always did.
+A targeted rerun might cover only one scenario from a much larger suite.
+For each scenario the report looks back to the most recent completed run of
+that evaluation that included it, then pairs the same provider, model and
+trial. The change in pass rate uses those matched replays. For example, if
+five more of twenty matched replays now pass, the report shows an
+improvement of 25 percentage points. Green and red indicators distinguish
+improvements and regressions, and the counts of newly passing and newly
+failing replays show changes in either direction even when the overall rate
+stays level. The report identifies how many replays it could match and the
+run they were matched in. After a targeted rerun, a full run compares some
+scenarios with the rerun and the rest with the run before it: the report
+then lists each of those runs with its number of replays instead of showing
+one of them as the previous run. A first run, a changed question, a changed
+judging setup or list of criteria, a replay stored without its scenario
+definition, or a replay without a pass/fail outcome has no comparable
+change. A finding's card counts how many of its scenarios are newly failing,
+apart from the ones that were already failing.
 
-**Models** gives each candidate its pass bar and `k/n`, mean score, mean
-latency with its P50 and P95, input and output tokens, estimated cost, and
-the faults it hit as badges (or `[+] no faults`). When the run compared
-models, a plot under the comparison table shows each one's pass rate as a
-dot inside its 95% interval, best first, on a fixed 0 to 100% axis, with the
-run's conclusion under it: which pairs differ by more than the noise of the
-scenario sample, or that none does (see
-[Is the gap real?](/framework/evaluations#is-the-gap-real)). The intervals
-are the ones the run recorded when it completed; a run recorded before has
-no plot. The model that did best carries an
-info-toned `judge's pick` badge — never a green *winner*, because losing a
-comparison by one scenario is not a failing grade — and the **verdict**
-line under the panel is the rationale for the pick. The panel says who made
-it: the judge model, or `rules` when the run was scored without one and the
-ranking is pass rate alone.
+**What we found** groups failures with the suggested fix and the scenarios
+and models it affects. Open a suggested fix in a checkout sandbox to try it
+in the app and rerun the affected scenarios there. The finding also offers
+a copyable fix brief and a link to affected scenario evidence.
+[Implement an evaluation fix](#implement-an-evaluation-fix)
 
-**Scenarios** is the matrix: one row per scenario, one column per model,
-filtered by group chips or `[ ] failed only`. Each row shows the tools the
-scenario expects as chips, and each cell the `[+]`/`[!]` glyph, the score,
-the fault, and the tools that model actually called — coloured against the
-expectation, so a call that satisfies it reads green, one that errored red
-with `✗`, and anything else stays muted (`no tools called` when there were
-none). Group rows carry `k/n passed` per model. Opening a row drills into
-it: each model's answer, its tool calls, its timing, tokens and cost, and
-the diagnosis behind its fault, with `re-run scenario ->` to replay that
-one on its own and a `[x] enabled` toggle to keep it out of later runs.
+**Scenario by scenario** lists what the user asked, what a pass requires,
+and each model's outcome. Filter the list to failed, newly failing or newly
+passing scenarios, or choose a scenario group. Select a scenario to open
+its own page. Each replay shows its outcome, score, answer, diagnosis,
+tool calls and recorded timing and cost. Repeated trials under one model
+remain separate. Where there is a comparable earlier replay, follow the run
+link beside the change to inspect the earlier evidence.
 
-**What to fix** turns the faults into work. One card per fault, plus one
-per instruction change the judge proposed, each naming the scope it speaks
-for (`3 scenarios · both models`), the fix it calls for, and the tools
-involved — deduplicated to one chip per tool, whatever the number of
-scenarios that hit it: the missing tools a scenario expected, the tools
-that errored, or the tools the judge suggested adding. When every missing
-tool resolves to the same MCP server the card names it (`served by
-Playwright`) and says whether this agent has it enabled or merely has it
-available, which is usually the whole diagnosis. The action follows from
-that: **Enable *server* for *Agent*** deep-links to MCP Services, failing
-or suggested tools to Tools, an instruction change to the agent's
-instructions — in-app, with the run still open behind it.
+Expand **Transcript and annotations** on a replay to read its conversation
+or trace. When neither was captured, the panel labels the available evidence
+from the scenario prompt and recorded replay. Choose **Add annotation** to
+attach a note to one message or the whole replay, then choose **Training**
+or **Judging** to record what the note is about. The saved note stays with
+that replay and appears under it in the run's HTML and Markdown exports;
+**Delete** removes it. Notes are for the people reviewing a run: the judge
+does not read them and no training set is built from them. **Copy link** on
+a replay opens the same scenario and highlights that trial.
 
-The footer states the run's terms — the judge, the criteria it scored on,
-what it cost — and links to `run report ->`: the same self-contained page
-`Report#to_html` writes for a CLI run, framed in the dashboard's own theme
-so it does not flash white inside a dark console. *Open standalone* opens
-the unframed page, which is the copy to archive next to a CI run, and
-*Download HTML*, *Download JSON* and *Download Markdown* beside it save the
-page, the run as the evaluation report envelope another install imports
-(see [Exporting a stored run](/evals/publication#exporting-a-stored-run)),
-and the report as GitHub-flavored Markdown. The suite's run header carries
-the same downloads, and `activeagent evals report RUN --format html|json|md`
-writes the same three from a terminal, by the run's `run_id` (see
-[Command Line](/framework/cli#reports)).
+While a run is in progress, the live matrix follows the scenario being
+replayed. Expand a row to see the results already recorded, or turn on the
+tools option to inspect timing, token use and cost. A suite awaiting its
+first run shows the scenario catalog.
 
-**Copy as Markdown** puts a piece of the run on the clipboard for an issue
-or a pull request: the whole report (the run report view and the run
-header), the verdict with the model comparison (Models), What to fix for the
-model its filter shows, one fix card, and one scenario's result (its
-drill-down). Each copies the Markdown `Report#to_markdown` writes for that
-piece, so a piece pasted alone reads as it does in the whole report.
-`Delete suite`, on the right, takes the suite and its runs with it.
+**Model and judge diagnostics** expands the completed report with per-model
+pass counts, mean score, latency, token use, cost and the judge's verdict.
+A run that recorded model comparisons also shows pass rates with their
+95% intervals and the conclusion about the differences. When a suite defines
+pass gates, **Pass rate by group** shows each group's required rate and
+whether each model met it. The gates use the thresholds stored with the run.
+The run JSON exposes them as `gates` and `gates_met`.
+[Model comparisons](/framework/evaluations#is-the-gap-real)
+
+**Download report** saves standalone HTML, GitHub-flavored Markdown, or the
+JSON envelope another install can import. **Copy as Markdown** copies the
+whole report. Findings, individual fixes, model diagnostics and scenario
+results also have Markdown copies for an issue or pull request. Existing
+`/evaluations/:id/runs/:run_id/report` bookmarks open the run report.
+The CLI can export the same run by its `run_id` with
+`activeagent evals report RUN --format html|json|md`.
+[Exporting a stored run](/evals/publication#exporting-a-stored-run) · [CLI reports](/framework/cli#reports)
 
 **Costs** are never blank where tokens exist. Each result is priced down a
 chain (`ActionAgent::EvaluationRunCost`): the cost the publishing
@@ -737,10 +754,12 @@ without one. A newer run still pending or failed shows beside the
 headline run, never in its place. Archive an evaluation nobody maintains
 from its card: it keeps its history but leaves the index and the pooled
 figures until *Show archived*; a new run or a published report brings it
-back. The agent cards' **Eval** tile is the same pooled pass rate.
+back. The agent cards' **Eval** tile is the same pooled pass rate. A card
+whose suites were all left out says so, with how many and the date of the
+latest one, instead of reading as an agent that was never evaluated.
 
-A scenario passes when the run completed, met its expectations, and scored
-at least 0.7 across the evaluation's criteria. Anything else carries exactly
+A replay passes when it completes, meets its expectations and reaches the
+configured score threshold (0.7 by default). Anything else carries exactly
 one fault, assigned from the evidence in this order:
 
 | Fault | Meaning | Typical fix |
@@ -751,7 +770,7 @@ one fault, assigned from the evidence in this order:
 | `expected_tool_not_called` | The scenario expects a tool the agent did not call | Enable the tool, or sharpen its description / the instructions |
 | `ungrounded_answer` | The agent had tools, called none, and still stated specifics — a count, an id, a date — nothing supplied | Instruct it to answer only from tool results; add the tool that returns this data |
 | `forbidden_content` / `missing_content` | A content expectation failed | Instructions, or the tool's output |
-| `low_quality` | Criteria scored the answer below 0.7 | Read the answer against the weakest criterion |
+| `low_quality` | The answer scored below the run's threshold | Read the answer against the weakest criterion |
 
 `missing_capability`, `expected_tool_not_called` and `ungrounded_answer` are
 the faults that turn a pasted list of new tasks into a backlog: they say which
@@ -761,8 +780,8 @@ tell an honest gap from an invented answer: `expected_tool_not_called` carries
 supplied, and `ungrounded_answer` is the same finding for a scenario that
 names no expected tool.
 
-**Copy fix prompt.** Every What-to-fix card, on a scenario suite's run and
-on a sampling run's, has a *Copy fix prompt* button that puts a Markdown
+**Copy fix prompt.** Each finding in a scenario report and each fix on a
+sampling run has a *Copy fix prompt* button that puts a Markdown
 brief on the clipboard, ready to paste into Claude Code, Codex, Cursor or
 any other coding harness. The brief is built from what the card shows and
 nothing else: the agent and evaluation by name and id with a link to the
@@ -787,7 +806,8 @@ evaluations against its own agent from Ruby with that module alone.
 The API: `POST /api/evaluations` with `scenarios_text`;
 `POST /api/evaluations/:id/run` with `group`, `keys[]`, `scenario_ids[]`
 and `models[]`; `GET /api/evaluations/:id/runs/:run_id` for the results,
-which carry the same `fix_items` the What-to-fix cards are built from,
+which include each replay's `trial`, the report's matched-replay `comparison`,
+and the `fix_items` used to build the findings,
 server resolution included, each result's `cost` (effective),
 `reported_cost`, `cost_source`, `cost_rate` and `judge_usage`, and the
 run's `costs` (`scenarios` keyed by scenario, each with `cost`,
@@ -1099,9 +1119,12 @@ calls.
 | `evaluations_run` | Starts a run. Takes the same selection as `POST /api/evaluations/:id/run`: `scenario_ids`, `keys`, `group`, `models` and `sandbox_id`. A scenario suite runs in the background and comes back `pending` with its run id; a sampling evaluation finishes before the call returns |
 | `evaluation_runs_get` | One run (the latest by default): status, scores, usage, fix items and per-scenario, per-model results, each naming its telemetry trace when one was recorded. `failed_only` and `limit` narrow the results |
 | `evaluation_runs_compare` | Two runs of one evaluation, result by result: fixed, regressed, still failing, added, removed. Defaults to the latest run against the one before it |
+| `evaluations_calibration` | The last [check of an evaluation's judge against people](/framework/feedback#check-the-judge-against-people): the agreement rate, each criterion's own agreement, the traces where the judge and the people part, and the proposed rewordings. Status `none` before the first check |
+| `evaluations_calibrate` | Starts that check in the background, over at most `limit` rated traces (default 20, max 50) from the last `days` (default 30, max 90). It spends the owner's provider credits on judge calls; poll `evaluations_calibration` for the result |
 | `traces_search` | Summary rows of traces, newest first, filtered by `agent` (class name or dashboard slug), `status` (`error` or `ok`), `service`, `since_minutes`, `min_tokens` and `min_duration_ms`; at most 100 |
 | `traces_get` | One trace by id, OpenTelemetry trace id or its first 8 characters: spans, tool calls with their arguments and results, tokens, estimated cost and failed spans |
 | `traces_export` | The same trace whole, as the payload `POST <mount>/api/traces` ingests (`{ traces: [trace], sdk }`), its spans untruncated and the owner's credentials masked, so it can be sent to another dashboard with that dashboard's ingest key |
+| `traces_attention` | The traces that most need a look, worst first: those with negative [feedback](/framework/feedback#needs-attention) or a failure, each with its score and reasons, plus the end users and sessions they belong to. Filtered by `agent` (dashboard slug) and `since_minutes`; at most 100 |
 | `input_requests_list` | The pending [input requests](#input-requests) of the key's runs, newest first, in the API's shape; `run_id` filters to one run |
 | `input_requests_answer` | Answers a `text` or `choice` request as the key's caller, under the same permission check as the API. A `confirm` or `secret` request is refused with an error that points to the dashboard |
 | `catalogs_list` | The owner's [scenario catalogs](#scenario-catalogs): each with its products, sets, scenario count, digest and whether its document is in Active Storage |
@@ -1651,11 +1674,17 @@ sandboxes or accept `claude setup-token` as a dashboard credential.
 
 ### Implement an evaluation fix
 
-On a completed scenario run, **Implement with Claude Code** selects a ready
-checkout of the evaluation's project (or links to Projects to start one),
-connects Claude inline when needed, and launches a bounded server-built brief.
-The brief points to the agent and prompt files, includes the failure evidence,
-and asks for agent changes without editing scenarios or their expectations.
+On a completed scenario run, choose **Draft PR** on a finding. Select a
+ready checkout or start one from the linked project. Pick **OpenAI Codex**
+or **Claude Code** under **Coding agent** and start the fix. The coding
+session receives the recommendation, the failures and the expectations
+for the affected scenarios.
+
+On a backend with browser support you can watch the checkout, take control
+to test the user experience, then hand it back to the agent in the same
+browser session. **Reevaluate current checkout** runs the affected scenarios
+and models against the checkout in its current state. A backend with a
+runtime server can support this reevaluation independently of a live browser.
 
 A successful session with a diff queues `VerifyEvaluationFixJob`. The backend
 must implement `refresh_runtime`; the local backend restarts the app and
@@ -1665,12 +1694,19 @@ are refused, rather than silently changing the test. Further edits in that
 checkout wait for verification. Failures are shown on the card and session.
 
 The review panel compares pass/fail, scores and faults, with fixed and regressed
-counts and links to both runs. **Re-run the full suite** is explicit.
-**Try again** creates a new session using the original brief, previous diff
-and verification results; no persistent CLI process is required. **Open draft
-PR** uses the existing permission and diff-review gates and includes both run
-links, the comparison table and session summary. Verification never publishes
-a PR automatically.
+counts and links to both runs. **Try again** passes the original brief,
+previous diff and verification results into the next coding session.
+Once the agent finishes editing, **Review and draft PR** lets you choose
+the changed files and publish a draft, including while verification runs.
+The PR description links back to the evaluation evidence. From the
+finding, **Track fix** shows the coding session, latest verification
+results and linked GitHub PR, including its merged or closed state.
+If the checkout ends before publication, choose **Start in another checkout**
+to select a sandbox for a fresh attempt. The earlier transcript and verification results
+remain available in the attempt selector. A finding is published once:
+after one attempt has a published branch, publishing another attempt at the
+same finding, from this checkout or another, answers `already_published`
+with the existing pull request.
 
 API additions (under the engine mount):
 
@@ -1680,7 +1716,7 @@ API additions (under the engine mount):
 | `POST /api/sandboxes/:id/claude_login/code` | Submit `claude_login_code` once; parameters are filtered |
 | `GET /api/evaluations/:id/runs/:run_id/fixes` | Owned project checkouts, authentication state and linked sessions |
 | `POST /api/sandboxes/:id/code_sessions` | Optional `evaluation_run_id`, `fix_item` and `previous_code_session_id`; the server builds the prompt |
-| `POST /api/sandboxes/:id/pull_request` | Optional verified `code_session_id` adds evaluation evidence to the draft description |
+| `POST /api/sandboxes/:id/pull_request` | A completed fix's `code_session_id` links the draft to its root attempt and adds evaluation evidence to the description |
 
 
 ::: warning Claude subscription tokens are not accepted
@@ -2305,6 +2341,44 @@ ActionAgent.configure do |config|
   config.codex_auth = :local_login
 end
 ```
+
+### Use a CLI login for development evaluations
+
+On a single-user development install, the scenario suite's **Replay with**
+menu offers **OpenAI via Codex** and **Claude Code**. Install the CLI you
+intend to use. Include the `openai` gem in the host bundle for the message
+and tool types used by both runners. Choose the local backend and enable
+the login you want in the host app's initializer.
+
+```ruby
+if Rails.env.development?
+  ActionAgent.configure do |config|
+    config.sandbox_service = :local
+    config.codex_auth = :local_login
+    config.claude_code_auth = :local_login
+  end
+end
+```
+
+Restart Rails and its job worker. As the OS user running both, use
+`codex login` to sign in with ChatGPT or `claude auth login` to sign in
+with Claude. The menu reports each CLI's readiness and offers a status
+refresh after sign-in. Each scenario runs with the selected CLI and the
+evaluated agent's instructions and tools. To score the answer with an
+independent CLI session, open **Judge for next run**, choose a runner, and
+save. For example, Codex can answer and Claude Code can judge the answer
+against an LLM criterion. Choose **Configured judge** to restore the suite's
+usual judge. Rule-based criteria keep their existing scoring. The report
+records measured tokens and leaves the dollar cost unknown when the login
+supplies no per-call charge.
+
+The **Draft PR** action on a suggested fix has its own coding-agent choice.
+Choose a project checkout and a coding agent to work on the fix, then
+review the changed files before publishing the draft. Reopen the suggestion
+to inspect the sandbox, follow the affected scenarios' verification run
+and see when the linked pull request is ready for review, merged or closed.
+
+### Codex checkout sessions
 
 Codex runs with `codex exec --json --sandbox workspace-write --config
 'approval_policy="never"' --color never -`; a later turn of a conversation

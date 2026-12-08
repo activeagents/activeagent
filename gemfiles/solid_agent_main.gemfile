@@ -38,3 +38,9 @@ else
     github: "activeagents/solid_agent",
     ref: ENV.fetch("SOLID_AGENT_REF", "main")
 end
+
+# activeagents-telemetry from source too, for what the dashboard does with a
+# telemetry gem newer than the released one.
+gem "activeagents-telemetry",
+  github: "activeagents/activeagents-telemetry",
+  ref: ENV.fetch("ACTIVEAGENTS_TELEMETRY_REF", "main")

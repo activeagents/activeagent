@@ -25,7 +25,7 @@ Add your provider gem:
 ::: code-group
 
 ```bash [OpenAI]
-bundle add openai --version "~> 0.34"
+bundle add openai
 ```
 
 ```bash [Anthropic]

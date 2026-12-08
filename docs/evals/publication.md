@@ -89,6 +89,12 @@ tokens, else from the trace its `trace_id` names, and shows it as an
 estimate; where no `judge_usage` is reported, the judge traces named by
 `judge_trace_ids` are priced instead.
 
+For a session billed through a subscription, set `result.metadata.estimate_cost`
+to `false` to keep its per-answer cost unpriced. The result still shows its
+measured tokens and any dollar amount you report, including zero. A judge
+has its own pricing policy. Set `estimate_cost: false` in `result.judge_usage`
+or `report.judge_usage.run` for the corresponding judge calls.
+
 Delivery is synchronous. A valid receipt has HTTP 201 (new) or 200 (identical
 retry), the same `run_id`, `status: "complete"`, `id`, and `evaluation_id`.
 Anything else raises `Publisher::Error` (see [Errors and retries](#errors-and-retries)).

@@ -61,6 +61,7 @@ function useClasses() {
 // download when publishing is not available.
 export default function DraftPullRequestPanel({ sandbox, codeSession = null }) {
   const base = `/api/sandboxes/${encodeURIComponent(sandbox.session_id)}/pull_request`;
+  const sessionId = codeSession?.id;
   const [status, setStatus] = useState(null); // { pull_request, publishing }
   const [error, setError] = useState(null);
   const [dialog, setDialog] = useState(null); // { mode: 'create' | 'update' | 'patch' } while the dialog is open
@@ -68,11 +69,11 @@ export default function DraftPullRequestPanel({ sandbox, codeSession = null }) {
   const [opening, setOpening] = useState(false);
 
   const load = useCallback(async () => {
-    const res = await fetch(base);
+    const res = await fetch(sessionId ? `${base}?code_session_id=${encodeURIComponent(sessionId)}` : base);
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(apiErrorMessage(data, `Could not load the pull request (HTTP ${res.status}).`));
     return data;
-  }, [base]);
+  }, [base, sessionId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -84,13 +85,14 @@ export default function DraftPullRequestPanel({ sandbox, codeSession = null }) {
         setStatus(data);
         setError(null);
         if (isPublishInProgress(data.pull_request)) timer = setTimeout(poll, PULL_REQUEST_POLL_INTERVAL_MS);
+        else if (sessionId && data.pull_request?.number && !['closed', 'merged'].includes(data.pull_request.state)) timer = setTimeout(poll, 60_000);
       } catch (e) {
         if (!cancelled) setError(e.message);
       }
     };
     poll();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [load, tick]);
+  }, [load, tick, sessionId]);
 
   // Opens a pull request for a branch that was published without one: a
   // draft, or a regular one after GitHub refused the draft.
@@ -101,7 +103,7 @@ export default function DraftPullRequestPanel({ sandbox, codeSession = null }) {
       const res = await fetch(base, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(regular ? { regular: true } : { open: true }),
+        body: JSON.stringify({ ...(regular ? { regular: true } : { open: true }), ...(sessionId && { code_session_id: sessionId }) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(apiErrorMessage(data, `Could not open the pull request (HTTP ${res.status}).`));
@@ -113,14 +115,15 @@ export default function DraftPullRequestPanel({ sandbox, codeSession = null }) {
     }
   };
 
-  const pullRequest = status?.pull_request || null;
+  const pullRequest = status ? status.pull_request : codeSession?.pull_request;
   const publishing = status?.publishing || null;
-  if (publishing && !publishing.supported) return null;
+  if (publishing && !publishing.supported && !sessionId) return null;
 
   return (
     <>
       <PullRequestCard
         pullRequest={pullRequest}
+        single={Boolean(sessionId)}
         publishing={publishing}
         error={error}
         opening={opening}
@@ -143,7 +146,7 @@ export default function DraftPullRequestPanel({ sandbox, codeSession = null }) {
 }
 
 // The pull request this sandbox opened, if any, and what can be done next.
-export function PullRequestCard({ pullRequest, publishing, error, opening, onOpenDialog, onOpenBranch }) {
+export function PullRequestCard({ pullRequest, publishing, error, opening, onOpenDialog, onOpenBranch, single = false }) {
   const classes = useClasses();
   const { muted, strong, border, link, secondaryButton, primaryButton, errorBox } = classes;
   const { label, tone } = pullRequestStatus(pullRequest);
@@ -154,9 +157,9 @@ export function PullRequestCard({ pullRequest, publishing, error, opening, onOpe
 
   return (
     <div className={`mt-2 p-3 rounded-lg border space-y-2 ${border}`}>
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <p className={`text-sm font-medium ${strong}`}>Pull request</p>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {publishing?.patch_available && !available && (
             <button type="button" onClick={() => onOpenDialog('patch')} className={secondaryButton}>Download patch…</button>
           )}
@@ -165,9 +168,9 @@ export function PullRequestCard({ pullRequest, publishing, error, opening, onOpe
               Update draft PR
             </button>
           )}
-          {available && (
+          {available && (!single || !pullRequest || (pullRequest.status === 'failed' && !pullRequest.head_commit)) && (
             <button type="button" onClick={() => onOpenDialog('create')} disabled={inProgress} className={primaryButton}>
-              Open draft PR
+              {single ? 'Review and draft PR' : 'Open draft PR'}
             </button>
           )}
         </div>
@@ -235,7 +238,8 @@ function DraftPullRequestDialog({ sandbox, pullRequest, publishing, mode, onClos
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selection, setSelection] = useState(new Set());
-  const [title, setTitle] = useState(update ? pullRequest?.title || '' : defaultTitle(sandbox));
+  const fixTitle = codeSession?.fix_item?.quote || codeSession?.fix_item?.recommendation;
+  const [title, setTitle] = useState(update ? pullRequest?.title || '' : fixTitle?.slice(0, 256) || defaultTitle(sandbox));
   const [body, setBody] = useState('');
   const [branch, setBranch] = useState(update ? pullRequest?.branch || '' : '');
   const [message, setMessage] = useState(DEFAULT_UPDATE_MESSAGE);
@@ -252,7 +256,7 @@ function DraftPullRequestDialog({ sandbox, pullRequest, publishing, mode, onClos
         const res = await fetch(`${base}/preview`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(allowlist ? { allowlist } : {}),
+          body: JSON.stringify({ ...(allowlist && { allowlist }), ...(codeSession && { code_session_id: codeSession.id }) }),
         });
         const data = await res.json().catch(() => ({}));
         if (cancelled) return;
@@ -267,7 +271,7 @@ function DraftPullRequestDialog({ sandbox, pullRequest, publishing, mode, onClos
       }
     })();
     return () => { cancelled = true; };
-  }, [base, reloadTick, allowlist]);
+  }, [base, reloadTick, allowlist, codeSession?.id]);
 
   const submit = async () => {
     setSubmitting(true);
@@ -276,7 +280,7 @@ function DraftPullRequestDialog({ sandbox, pullRequest, publishing, mode, onClos
       const res = await fetch(base, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...publishRequestBody({ files: preview?.files, selection, title, body, branch, message, allowlist, update }), ...(codeSession && !update ? { code_session_id: codeSession.id } : {}) }),
+        body: JSON.stringify({ ...publishRequestBody({ files: preview?.files, selection, title, body, branch, message, allowlist, update }), ...(codeSession && { code_session_id: codeSession.id }) }),
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) {

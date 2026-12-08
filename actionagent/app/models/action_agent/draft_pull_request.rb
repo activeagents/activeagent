@@ -38,6 +38,7 @@ module ActionAgent
     MAX_BODY_CHARACTERS = 20_000
 
     belongs_to :sandbox_session
+    belongs_to :code_session, optional: true
 
     validates :repository, :branch, :base_commit, :title, presence: true
     validates :title, length: { maximum: MAX_TITLE_CHARACTERS }
@@ -104,6 +105,7 @@ module ActionAgent
       {
         id: id,
         sandbox_session_id: sandbox_session&.session_id,
+        code_session_id: code_session_id,
         repository: repository,
         base_branch: base_branch,
         branch: branch,

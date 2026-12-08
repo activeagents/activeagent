@@ -107,6 +107,84 @@ class DraftPullRequestsTest < ActionDispatch::IntegrationTest
     assert_not_includes response.body, WRITE_TOKEN
   end
 
+  test "a fix publishes its reviewed diff while verification is pending and tracks only its own PR across retries" do
+    sandbox = app_sandbox!
+    stage!(sandbox)
+    agent = ActionAgent::Agent.create!(name: "Fixture agent", provider: "mock", model: "mock")
+    suite = agent.evaluations.new(name: "Fixture suite", judge_kind: "rules", criteria: [])
+    suite.scenarios.build(key: "lookup", prompt: "Look up an order")
+    suite.save!
+    baseline = suite.evaluation_runs.create!(status: :complete)
+    attrs = { sandbox_session: sandbox, prompt: "Fix the fixture", evaluation_run: baseline,
+      fix_item: { "fault" => "missing_lookup" }, status: :succeeded, finished_at: Time.current, diff: "diff --git a/README.md b/README.md" }
+    fix = ActionAgent::CodeSession.create!(attrs)
+    other = ActionAgent::CodeSession.create!(attrs)
+    path = "#{BASE_PATH}/#{sandbox.session_id}/pull_request"
+
+    post "#{path}/preview", params: { code_session_id: fix.id }, as: :json
+    assert_response :success
+    preview = response.parsed_body.fetch("preview")
+    branch = preview.fetch("suggested_branch")
+    assert_equal "activeagent/eval-#{baseline.id}-fix-#{fix.id}", branch
+    stub_github!(branch: branch)
+    publish = { code_session_id: fix.id, title: "Fix the lookup", branch: branch, files: selection(preview, "README.md") }
+    post path, params: publish, as: :json
+    assert_response :accepted, response.body
+    record = ActionAgent::DraftPullRequest.find(response.parsed_body.dig("pull_request", "id"))
+    assert_equal fix, record.code_session
+    assert_includes record.body, "Verification is pending"
+    ActionAgent::DraftPullRequestJob.perform_now(record.id)
+    assert_equal [ "published", "open", true ], record.reload.attributes.values_at("status", "state", "draft")
+
+    post path, params: publish, as: :json
+    assert_response :conflict
+    assert_equal record.id, response.parsed_body.dig("pull_request", "id")
+    get path, params: { code_session_id: other.id }
+    assert_response :success
+    assert_nil response.parsed_body["pull_request"]
+    post path, params: { code_session_id: other.id, update: true }, as: :json
+    assert_response :unprocessable_entity
+
+    # Another attempt at the same finding, started without naming the first,
+    # is still that finding: it does not open a second pull request, from
+    # this checkout or from another one of the project.
+    elsewhere = app_sandbox!
+    moved = ActionAgent::CodeSession.create!(attrs.merge(sandbox_session: elsewhere))
+    [ [ sandbox, other ], [ elsewhere, moved ] ].each do |checkout, attempt|
+      stage!(checkout) unless checkout == sandbox
+      attempt_path = "#{BASE_PATH}/#{checkout.session_id}/pull_request"
+      post "#{attempt_path}/preview", params: { code_session_id: attempt.id }, as: :json
+      again = response.parsed_body.fetch("preview")
+      assert_no_difference -> { ActionAgent::DraftPullRequest.count } do
+        post attempt_path, params: { code_session_id: attempt.id, title: "Fix the lookup again", branch: again.fetch("suggested_branch"),
+          files: selection(again, "README.md") }, as: :json
+      end
+      assert_response :conflict, response.body
+      assert_equal [ "already_published", record.id ], [ response.parsed_body["code"], response.parsed_body.dig("pull_request", "id") ]
+    end
+    # A corrupt chain of retries ends instead of spinning the request.
+    looped = ActionAgent::CodeSession.create!(attrs.merge(fix_item: { "fault" => "looped" }))
+    looped.update_columns(previous_code_session_id: looped.id)
+    assert_equal looped, looped.fix_root
+    # A different finding of the same run publishes on its own.
+    unrelated = ActionAgent::CodeSession.create!(attrs.merge(fix_item: { "fault" => "missing_refund" }))
+    post "#{path}/preview", params: { code_session_id: unrelated.id }, as: :json
+    separate = response.parsed_body.fetch("preview")
+    stub_github!(branch: separate.fetch("suggested_branch"))
+    post path, params: { code_session_id: unrelated.id, title: "Fix refunds", branch: separate.fetch("suggested_branch"), files: selection(separate, "README.md") }, as: :json
+    assert_response :accepted, response.body
+    ActionAgent::DraftPullRequest.find(response.parsed_body.dig("pull_request", "id")).update!(status: "failed")
+
+    retry_session = ActionAgent::CodeSession.create!(attrs.merge(previous_code_session: fix))
+    record.update!(last_checked_at: nil)
+    stub_mint(token: STATUS_TOKEN)
+    stub_request(:get, "#{GithubAppTestHelper::API}/repos/#{REPO}/pulls/12").to_return(
+      status: 200, body: { state: "closed", merged: true, draft: false }.to_json)
+    get path, params: { code_session_id: retry_session.id }
+    assert_response :success
+    assert_equal [ record.id, "merged", false ], response.parsed_body.fetch("pull_request").values_at("id", "state", "draft")
+  end
+
   test "the preview shows each file's diff and refuses what is never published" do
     sandbox = app_sandbox!
     stage!(sandbox, working: {

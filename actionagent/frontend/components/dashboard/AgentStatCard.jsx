@@ -28,6 +28,9 @@ export default function AgentStatCard({
   badge,
   accentColor,
   stats = [],
+  summary,
+  statsHeading,
+  statsFootnote,
   footer,
   onClick,
   actions,
@@ -130,6 +133,8 @@ export default function AgentStatCard({
         {badge && <div style={{ flexShrink: 0 }}>{badge}</div>}
       </div>
 
+      {summary}
+      {statsHeading && <div style={{ fontSize: 12, color: palette.textSecondary, marginBottom: -6 }}>{statsHeading}</div>}
       {stats.length > 0 && (
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px' }}>
           {stats.map((stat) => (
@@ -156,6 +161,8 @@ export default function AgentStatCard({
           ))}
         </div>
       )}
+
+      {statsFootnote && <div style={{ fontSize: 12, color: palette.textSecondary }}>{statsFootnote}</div>}
 
       {footer && (
         <div

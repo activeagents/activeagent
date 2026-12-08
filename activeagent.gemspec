@@ -37,7 +37,7 @@ Gem::Specification.new do |spec|
   spec.add_dependency "railties", ">= 7.2", "<= 9.0"
   # Shared tracing core (Configuration, Span, Trace, Reporter) — the
   # framework's Telemetry module is a thin layer over this gem.
-  spec.add_dependency "activeagents-telemetry", "~> 0.1"
+  spec.add_dependency "activeagents-telemetry", "~> 0.4"
 
   spec.add_development_dependency "jbuilder", "~> 2.14"
 
@@ -46,7 +46,7 @@ Gem::Specification.new do |spec|
   # The MCP client used by MCPBridge, only for tests: the bridge is opt-in and
   # loads the gem lazily, so it stays optional for users.
   spec.add_development_dependency "mcp", ">= 1.6"
-  spec.add_development_dependency "openai", "~> 0.34"
+  spec.add_development_dependency "openai", ">= 0.34", "< 2"
   spec.add_development_dependency "ruby_llm", ">= 1.16", "< 3"
 
   spec.add_development_dependency "capybara", "~> 3.40"

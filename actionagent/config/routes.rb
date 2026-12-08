@@ -27,6 +27,11 @@ ActionAgent::Engine.routes.draw do
     # Authenticated with a bearer token, not a session.
     resources :traces, only: [ :create ]
 
+    # The same ingest for OpenTelemetry exporters given a base endpoint
+    # (OTEL_EXPORTER_OTLP_ENDPOINT=<mount>/api/otlp), which append
+    # /v1/traces to it. The controller reads OTLP at either path.
+    post "otlp/v1/traces", to: "traces#create"
+
     # The collector for evaluation reports an application ran itself
     # (ActiveAgent::Evals::Publisher), at <mount>/api/evaluation_reports.
     # Authenticated like trace ingest, with a bearer token. GET
@@ -39,6 +44,7 @@ ActionAgent::Engine.routes.draw do
 
     post "feedback", to: "feedback_ingest#create"
     get "feedback", to: "feedbacks#index"
+    get "feedback/attention", to: "feedbacks#attention"
 
     # A JSON API has no :new or :edit forms to serve.
     resources :agents, except: [ :new, :edit ] do
@@ -126,6 +132,11 @@ ActionAgent::Engine.routes.draw do
         post :preview
         get :patch
       end
+    end
+    scope "evaluations/:evaluation_id/runs/:run_id/results/:result_id" do
+      get :transcript, to: "evaluation_annotations#index"
+      post :annotations, to: "evaluation_annotations#create"
+      delete "annotations/:id", to: "evaluation_annotations#destroy"
     end
     get "evaluations/:evaluation_id/runs/:run_id/fixes", to: "evaluation_fixes#index"
 
@@ -244,6 +255,9 @@ ActionAgent::Engine.routes.draw do
     # POST is the SDK's authenticated-by-token ingest above, GET is the
     # dashboard's session-authenticated read.
     resources :traces, only: [ :index, :show ], controller: "trace_reports", as: :trace_reports
+    # The signed-in user's own good/bad mark on a trace.
+    put "traces/:trace_id/review", to: "trace_reviews#update", as: :trace_review
+    delete "traces/:trace_id/review", to: "trace_reviews#destroy"
     resource :metrics, only: [ :show ], controller: "metrics"
 
     # Conversations (contexts, messages, generations) behind Interactions.
@@ -266,6 +280,12 @@ ActionAgent::Engine.routes.draw do
         delete "scenarios/:scenario_id", action: :destroy_scenario
       end
     end
+
+    # An evaluation's judge checked against the people who rated its agent's
+    # traces, and the reworded criteria that check proposes.
+    get "evaluations/:evaluation_id/calibration", to: "evaluation_calibrations#show", as: :evaluation_calibration
+    post "evaluations/:evaluation_id/calibration", to: "evaluation_calibrations#create"
+    post "evaluations/:evaluation_id/calibration/apply", to: "evaluation_calibrations#apply"
 
     # Scenario catalogs: YAML catalogs of scenarios (products, sets), imported
     # from a document, a file or a connected repository, exported as YAML,
@@ -385,6 +405,10 @@ ActionAgent::Engine.routes.draw do
   get "evaluations/:evaluation_id(/runs/:run_id(/results/:result_id))", to: "dashboard#evaluation",
     as: :evaluation_link, format: false,
     constraints: { evaluation_id: /\d+/, run_id: /\d+/, result_id: /\d+/ }
+
+  # Older report bookmarks open the same scoped run.
+  get "evaluations/:evaluation_id/runs/:run_id/report", to: "dashboard#evaluation", format: false,
+    constraints: { evaluation_id: /\d+/, run_id: /\d+/ }
 
   # Everything else under the mount is a client-side route: render the
   # dashboard and let the browser resolve it. Anchored last so it can only

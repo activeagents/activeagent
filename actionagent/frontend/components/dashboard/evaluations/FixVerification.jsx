@@ -23,7 +23,7 @@ export default function FixVerification({ session, evaluationId, sandboxId, onRe
   return <section data-testid="fix-verification" style={{ display: 'flex', flexDirection: 'column', gap: 12, minWidth: 0 }}>
     <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}><strong style={{ fontSize: 13 }}>Before & after</strong><Badge tone={complete ? 'info' : 'muted'}>{verification?.status || (session.status === 'succeeded' ? session.diff ? 'Preparing verification' : 'No changes to verify' : session.status)}</Badge></div>
     {verification?.error && <p role="alert" style={{ color: 'var(--color-error-text)', margin: 0, fontSize: 13 }}>{verification.error}</p>}
-    <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+    {rows.length > 0 && <div style={{ overflowX: 'auto' }}><table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
       <thead><tr>{['Scenario / model', 'Before', 'After', 'Score Δ', 'Fault'].map((title) => <th key={title} style={{ textAlign: 'left', padding: '8px 10px', borderBottom: '1px solid var(--color-border)', color: 'var(--color-text-muted)', whiteSpace: 'nowrap' }}>{title}</th>)}</tr></thead>
       <tbody>{rows.map((row) => <tr key={`${row.scenario_key}/${row.model}/${row.trial ?? 1}`}>
         <td style={{ padding: 10, fontFamily: 'var(--font-mono)' }}>{row.scenario_key}<div style={{ color: 'var(--color-text-muted)', fontSize: 10, marginTop: 4 }}>{row.model}{row.trial > 1 ? ` · trial ${row.trial}` : ''}</div></td>
@@ -32,11 +32,11 @@ export default function FixVerification({ session, evaluationId, sandboxId, onRe
         <td style={{ padding: 10, fontFamily: 'var(--font-mono)' }}>{row.score_change == null ? '—' : `${row.score_change > 0 ? '+' : ''}${score(row.score_change)}`}</td>
         <td style={{ padding: 10 }}>{row.fault || (row.after ? 'none' : row.before_fault) || '—'}</td>
       </tr>)}</tbody>
-    </table></div>
+    </table></div>}
     <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', fontSize: 12 }}>
       <a href={dashboardPath(`/evaluations/${evaluationId}/runs/${session.evaluation_run_id}`)}>Original run</a>
       {verification?.run_id && <a href={dashboardPath(`/evaluations/${evaluationId}/runs/${verification.run_id}`)}>Verification run</a>}
-      {complete && <Button size="sm" onClick={fullSuite} disabled={running}>{running ? 'Starting…' : 'Re-run the full suite'}</Button>}
+      {complete && sandboxId && <Button size="sm" onClick={fullSuite} disabled={running}>{running ? 'Starting…' : 'Re-run the full suite'}</Button>}
       {onRetry && ['succeeded', 'failed', 'cancelled'].includes(session.status) && (complete || verification?.error || session.status !== 'succeeded' || !session.diff) && <Button size="sm" onClick={onRetry}>Try again</Button>}
     </div>
     {message?.run && <a style={{ fontSize: 12 }} href={dashboardPath(`/evaluations/${evaluationId}/runs/${message.run}`)}>Full suite queued — open run →</a>}

@@ -20,7 +20,7 @@ module ActionAgent
 
     # @param agents [Enumerable<Agent>]
     # @return [Hash{Integer => Hash}] agent_id => stats
-    def self.for_agents(agents)
+    def self.for_agents(agents, traces: ActionAgent.trace_model.all)
       ids = agents.map(&:id)
       return {} if ids.empty?
 
@@ -28,22 +28,29 @@ module ActionAgent
       windowed = AgentRun.where(agent_id: ids, created_at: window_start..)
 
       run_counts = windowed.group(:agent_id).count
-      completed_counts = windowed.where(status: :complete).group(:agent_id).count
-      avg_durations = windowed.where.not(duration_ms: nil).group(:agent_id).average(:duration_ms)
+      outcomes = windowed.where(status: %i[complete failed]).group(:agent_id, :status).count
+      durations = windowed.group(:agent_id).pluck(:agent_id, Arel.sql("SUM(duration_ms)"), Arel.sql("COUNT(duration_ms)"))
+        .to_h { |id, sum, count| [ id, [ sum.to_f, count ] ] }
       token_sums = windowed.group(:agent_id).sum("COALESCE(total_tokens, 0)")
       last_runs = AgentRun.where(agent_id: ids).group(:agent_id).maximum(:created_at)
       evals = evaluation_tiles(ids)
 
-      trace_stats = telemetry_stats(ids, window_start)
-      trace_last = unclaimed_traces(ids, nil).group(:agent_id).maximum(:timestamp)
-      costs = estimated_costs(ids, windowed, window_start)
+      unclaimed = AgentExecutions.unclaimed_traces(ids).merge(traces)
+      windowed_traces = unclaimed.where(timestamp: window_start..)
+      trace_stats = telemetry_stats(windowed_traces)
+      trace_last = unclaimed.group(:agent_id).maximum(:timestamp)
+      costs = estimated_costs(ids, windowed, windowed_traces)
 
       ids.index_with do |id|
         runs = run_counts[id].to_i
         stats = trace_stats[id] || {}
         traced = stats[:count].to_i
         total = runs + traced
-        succeeded = completed_counts[id].to_i + stats[:ok].to_i
+        completed = outcomes.fetch([ id, "complete" ], 0)
+        failed = outcomes.fetch([ id, "failed" ], 0)
+        succeeded = completed + stats[:ok].to_i
+        duration_sum, duration_count = durations.fetch(id, [ 0, 0 ])
+        measured = duration_count + stats[:duration_count].to_i
         eval_tile = evals[id] || {}
 
         {
@@ -52,7 +59,9 @@ module ActionAgent
           # Which sources contributed, so the UI can say where numbers came from.
           run_sources: run_sources(runs, traced),
           success_rate: total.positive? ? (succeeded * 100.0 / total).round(1) : nil,
-          avg_duration_ms: blended_duration(avg_durations[id], runs, stats[:avg_duration], traced),
+          run_errors: failed + stats[:errors].to_i,
+          settled_runs: completed + failed + traced,
+          avg_duration_ms: measured.positive? ? ((duration_sum + stats[:duration_sum].to_f) / measured).round : nil,
           tokens: token_sums[id].to_i + stats[:tokens].to_i,
           cost: costs[id],
           # The evaluation tile: the pass rate pooled over the headline runs
@@ -62,6 +71,8 @@ module ActionAgent
           eval_samples_evaluated: eval_tile[:evaluated],
           eval_runs: eval_tile[:runs],
           eval_not_counted: eval_tile[:not_counted],
+          eval_last_run_at: eval_tile[:latest_at]&.iso8601,
+          eval_not_counted_last_run_at: eval_tile[:not_counted_latest_at]&.iso8601,
           last_run_at: [ last_runs[id], trace_last[id] ].compact.max&.iso8601
         }
       end
@@ -70,24 +81,26 @@ module ActionAgent
     # Count, success, latency and tokens for SDK-reported executions, in one
     # grouped query. The success count uses SUM(CASE ...) rather than the
     # tidier COUNT(*) FILTER so the same statement runs on SQLite and MySQL.
-    def self.telemetry_stats(agent_ids, window_start)
+    def self.telemetry_stats(windowed_traces)
       traces = ActionAgent.trace_model.table_name
 
-      rows = unclaimed_traces(agent_ids, window_start)
+      rows = windowed_traces
         .group("#{traces}.agent_id")
         .pluck(
           Arel.sql("#{traces}.agent_id"),
           Arel.sql("COUNT(*)"),
           Arel.sql("SUM(CASE WHEN #{traces}.status <> 'ERROR' THEN 1 ELSE 0 END)"),
-          Arel.sql("AVG(#{traces}.total_duration_ms)"),
+          Arel.sql("SUM(CASE WHEN #{traces}.status = 'ERROR' THEN 1 ELSE 0 END)"),
+          Arel.sql("SUM(#{traces}.total_duration_ms)"),
+          Arel.sql("COUNT(#{traces}.total_duration_ms)"),
           Arel.sql(
             "SUM(COALESCE(total_input_tokens, 0) + COALESCE(total_output_tokens, 0) + " \
             "COALESCE(total_thinking_tokens, 0))"
           )
         )
 
-      rows.to_h do |agent_id, count, ok, avg_duration, tokens|
-        [ agent_id, { count: count, ok: ok.to_i, avg_duration: avg_duration, tokens: tokens } ]
+      rows.to_h do |agent_id, count, ok, errors, duration_sum, duration_count, tokens|
+        [ agent_id, { count: count, ok: ok.to_i, errors: errors, duration_sum: duration_sum, duration_count: duration_count, tokens: tokens } ]
       end
     end
     private_class_method :telemetry_stats
@@ -97,7 +110,7 @@ module ActionAgent
     # alongside the model rather than summed in SQL — two queries, no payload
     # loading: the trace's model lives in the spans jsonb and is extracted
     # there, the run's in output_metadata.
-    def self.estimated_costs(agent_ids, windowed_runs, window_start)
+    def self.estimated_costs(agent_ids, windowed_runs, windowed_traces)
       costs = Hash.new(0.0)
       priced = Set.new
 
@@ -109,7 +122,7 @@ module ActionAgent
         priced << agent_id
       end
 
-      trace_models(unclaimed_traces(agent_ids, window_start)).each do |agent_id, model, provider, input, output|
+      trace_models(windowed_traces).each do |agent_id, model, provider, input, output|
         cost = ModelPricing.estimate(model: model, provider: provider, input_tokens: input, output_tokens: output)
         next unless cost
 
@@ -151,14 +164,6 @@ module ActionAgent
     end
     private_class_method :trace_models
 
-    # Traces attributed to these agents that no AgentRun already accounts for.
-    # window_start nil scans all time (used for "last activity"). Shared with
-    # AgentExecutions so the cards, the list and the counts never disagree.
-    def self.unclaimed_traces(agent_ids, window_start)
-      AgentExecutions.unclaimed_traces(agent_ids, since: window_start)
-    end
-    private_class_method :unclaimed_traces
-
     def self.run_sources(runs, traced)
       sources = []
       sources << "platform" if runs.positive?
@@ -167,17 +172,6 @@ module ActionAgent
     end
     private_class_method :run_sources
 
-    # Duration averages weight by how many executions each source contributed,
-    # so a blend of platform runs and traces isn't skewed by the smaller set.
-    def self.blended_duration(run_avg, runs, trace_avg, traced)
-      weighted = (run_avg.to_f * runs) + (trace_avg.to_f * traced)
-      counted = (run_avg ? runs : 0) + (trace_avg ? traced : 0)
-      return nil if counted.zero?
-
-      (weighted / counted).round
-    end
-    private_class_method :blended_duration
-
     # The evaluation tile per agent: passes pooled over the headline runs
     # (newest complete run) of its evaluations that are current against the
     # agent's version or unrecorded, as the Evaluations page pools them —
@@ -185,7 +179,8 @@ module ActionAgent
     # — so the tile is the pass rate of the agent as it is now, not a mean
     # of criterion scores over whatever ran last.
     #
-    #   { agent_id => { score:, passed:, evaluated:, runs:, not_counted: } }
+    #   { agent_id => { score:, passed:, evaluated:, runs:, not_counted:,
+    #                   latest_at:, not_counted_latest_at: } }
     #
     # `score` is the pooled pass rate 0..1 (nil with nothing to count),
     # `runs` the headline runs pooled and `not_counted` the evaluations
@@ -208,10 +203,14 @@ module ActionAgent
 
           unless evaluation.standing_info.with_headline(run).counted?
             tile[:not_counted] += 1
+            # A result left out of the pass rate still happened: the card
+            # says when, instead of reading as an agent never evaluated.
+            tile[:not_counted_latest_at] = [ tile[:not_counted_latest_at], run.completed_at || run.created_at ].compact.max
             next
           end
 
           tile[:runs] += 1
+          tile[:latest_at] = [ tile[:latest_at], run.completed_at || run.created_at ].compact.max
           tile[:passed] += run.samples_passed.to_i
           tile[:evaluated] += run.samples_evaluated.to_i
         end

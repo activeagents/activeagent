@@ -87,6 +87,7 @@ prints it, or writes it to `-o FILE` and says so on standard error.
 ```bash
 activeagent evals list [--agent SLUG] [--limit N]
 activeagent evals runs EVALUATION
+activeagent evals calibration EVALUATION [--run] [--wait] [--limit N] [--days N]
 activeagent evals run EVALUATION [--models a,b] [--keys k1,k2] [--group G] [--sandbox ID]
                                  [--wait] [--min-pass-rate 0.8] [--timeout 1800] [--interval 5]
 activeagent evals report RUN [--format json|html|md] [-o FILE]
@@ -99,6 +100,12 @@ an application published keeps its own `run_id`, and a run the dashboard
 executed is `dashboard-run-<id>-<created_at>`.
 
 ### Gating CI on a pass rate
+
+`evals calibration` shows the last check of the evaluation's judge
+[against the people who rated its agent's traces](/framework/feedback#check-the-judge-against-people):
+how often they agreed, where they parted and the rewordings it proposed.
+`--run` starts a new check, which spends provider credits on judge calls, and
+`--wait` follows the check under way to its end.
 
 `evals run --min-pass-rate` starts the run, waits for it (polling every
 `--interval` seconds, up to `--timeout`), prints the failed results with
@@ -217,6 +224,7 @@ revision) or edited on the dashboard, and which fields it changed
 
 ```bash
 activeagent traces list [--agent NAME] [--since 24h] [--status error|ok] [--service NAME] [--limit N]
+activeagent traces attention [--agent SLUG] [--since 7d] [--limit N]
 activeagent traces get TRACE
 activeagent traces export TRACE [-o FILE]
 activeagent traces import FILE
@@ -225,6 +233,10 @@ activeagent traces import FILE
 `--since` takes minutes or a duration such as `30m`, `6h` or `7d` (at most
 the dashboard's trace window). `TRACE` is a trace's id, its OpenTelemetry
 trace id, or that id's first 8 characters, as `traces list` shows it.
+
+`traces attention` lists the traces that most need a look, worst first:
+those with negative [feedback](/framework/feedback#needs-attention) or a
+failure, with each one's score, reasons and end user.
 
 `traces get` shows a trace as the dashboard's trace page does: its spans,
 tool calls and errors, with long values cut. `traces export` writes the trace
@@ -249,12 +261,13 @@ activeagent traces get 4f1c9b2a --profile local
 | `status` | `POST <mount>/api/evaluation_reports` (empty envelope) | Ingest key |
 | `evals list` | MCP `evaluations_list` | API key |
 | `evals runs` | MCP `evaluations_get` | API key |
+| `evals calibration` | MCP `evaluations_calibration` / `evaluations_calibrate` | API key |
 | `evals run` | MCP `evaluations_run`, then `evaluation_runs_get` | API key |
 | `evals import` | `POST <mount>/api/evaluation_reports` | Ingest key |
 | `evals report` | `GET <mount>/api/evaluation_reports/:run_id` | Ingest key |
 | `catalogs list` / `import` / `import --preview` / `export` | MCP `catalogs_list` / `catalogs_import` / `catalogs_preview` / `catalogs_export` | API key |
 | `agents list` / `versions` | MCP `resources/list` / `agents_versions` | API key |
-| `traces list` / `get` / `export` | MCP `traces_search` / `traces_get` / `traces_export` | API key |
+| `traces list` / `attention` / `get` / `export` | MCP `traces_search` / `traces_attention` / `traces_get` / `traces_export` | API key |
 | `traces import` | `POST <mount>/api/traces` | Ingest key |
 
 The MCP commands use the facade's

@@ -49,6 +49,9 @@ module ActiveAgent
         # Default max_tokens value when not specified
         DEFAULT_MAX_TOKENS = 4096
 
+        # Beta flag sent with MCP servers when anthropic_beta names no mcp-client version
+        MCP_CLIENT_BETA = "mcp-client-2025-04-04"
+
         # Default values for optional parameters
         DEFAULTS = {
           max_tokens: DEFAULT_MAX_TOKENS,
@@ -67,7 +70,7 @@ module ActiveAgent
         # @option params [Array<Hash>] :messages required
         # @option params [Integer] :max_tokens (4096)
         # @option params [Hash] :response_format custom field for JSON mode simulation
-        # @option params [String] :anthropic_beta beta version for features like MCP
+        # @option params [String] :anthropic_beta comma-separated beta flags
         # @raise [ArgumentError] when gem model validation fails
         def initialize(**params)
           # Step 1: Extract custom fields that gem doesn't support
@@ -91,11 +94,14 @@ module ActiveAgent
           # Step 5: Determine if we need beta params (for MCP or other beta features)
           use_beta = anthropic_beta.present? || transformed[:mcp_servers]&.any?
 
-          # Step 6: Add betas parameter if using beta API
+          # Step 6: Add betas parameter if using beta API. MCP servers need an
+          # mcp-client beta, so add the default one unless a version is listed.
           if use_beta
-            # Default to MCP beta version if not specified
-            beta_version = anthropic_beta || "mcp-client-2025-04-04"
-            transformed[:betas] = [ beta_version ]
+            betas = anthropic_beta.to_s.split(",").map(&:strip).reject(&:empty?)
+            if transformed[:mcp_servers]&.any? && betas.none? { |beta| beta.start_with?("mcp-client-") }
+              betas << MCP_CLIENT_BETA
+            end
+            transformed[:betas] = betas
           end
 
           # Step 7: Create gem model - use Beta version if needed

@@ -7,13 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- **OpenRouter embeddings** (`activeagent`). `OpenRouterProvider#embed`
-  raised `NotImplementedError`, though OpenRouter serves an
-  OpenAI-compatible `/embeddings` endpoint. The provider now sends
-  embedding requests there, as the Requesty provider does.
-
 ### Fixed
 
 - **The evaluation judge sees an answer's tool calls** (`activeagent`).
@@ -42,6 +35,240 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `tool_arguments` empty for providers whose tool messages carry no name
   (OpenAI, OpenRouter). The row is now completed from the run's own record
   of the call.
+
+## [1.10.0] - 2026-12-07
+
+The dashboard's evaluation pages are rebuilt around one report: a
+completed scenario run opens on its pass rate, what newly passes and newly
+fails against the last comparable run, and findings that can be taken from
+a suggested fix to a draft pull request. A scenario has its own page, where
+a reviewer can annotate a turn or a whole replay. Feedback becomes a review
+signal: dashboard users mark traces good or bad, a Needs attention panel
+ranks the traces that went badly, and an evaluation's judge can be checked
+against those human ratings. Five fixes round it out, in delegation
+budgets, `anthropic_beta`, rule criteria scores, `embed_with`
+inheritance and streamed parallel tool calls.
+
+Upgrading: three dashboard migrations, 037
+`create_active_agent_evaluation_annotations`, 038
+`link_draft_pull_requests_to_code_sessions` and 039
+`add_interaction_feedback_sources`: run `bin/rails generate
+action_agent:install --skip` and `bin/rails db:migrate`. Feedback ingest
+and the Traces page need 039. Two behaviours change. An agent-wide
+`delegation_budget ... on_exceeded: :raise` now raises where a delegation
+used to return `{ error: "budget_exceeded" }`. In evaluations over sampled
+traffic, `contains` and `not_contains` now try the pattern as literal text
+before trying it as a regex, as scenario evaluations do.
+
+### Added
+
+- Scenario evaluation reports show the overall pass rate, newly passing and
+  newly failing replays, timing, and actionable findings. Scenario pages link
+  each replay to its previous comparable result and support training and
+  judging annotations on a transcript turn or the whole replay. Install
+  ActionAgent migration 037 to store annotations. Annotations appear with
+  their replay in the HTML and Markdown exports and can be deleted.
+- A run compared against more than one earlier run, as a full run after a
+  targeted rerun is, names each of those runs instead of showing the run
+  before it as the baseline. A changed list of criteria, or a replay stored
+  without its scenario definition, measures no change. Finding cards count
+  their newly failing scenarios.
+- A suggested fix publishes one pull request per finding: a second attempt
+  at the same finding, in the same or another checkout, is answered with the
+  existing pull request.
+- Agent cards whose evaluation results are stale or archived say how many
+  suites were left out and when they last ran.
+- Suggested fixes share one checkout sandbox for user testing, agent handoff
+  and reevaluation. Agent cards report evaluation coverage alongside 30-day
+  runtime errors and latency. HTML and Markdown exports use the same report
+  summary and scenario comparisons as the dashboard.
+- Single-user development dashboards can replay and independently judge
+  scenarios through the signed-in Codex and Claude Code CLIs. Suggested
+  fixes offer a coding-agent choice and a Draft PR workflow with checkout, verification and GitHub
+  status. Install ActionAgent migration 038 to link PRs to their fixes.
+
+- **Feedback as a review signal** (`actionagent`). Interaction feedback now
+  has a `source`: an end user's vote, an `implicit` signal the reporting
+  application observed (a regenerated answer, an abandoned reply, named by
+  `signal`), or a dashboard user's own review. A trace's detail lists its
+  feedback and lets the signed-in user mark it good or bad with a note
+  (`PUT`/`DELETE <mount>/api/traces/:id/review`). A **Needs attention** panel
+  on the Traces page ranks traces by negative feedback and failures and groups
+  them by end user and session, read from the root span's `user.id` and
+  `session.id` attributes; the same ranking is `GET
+  <mount>/api/feedback/attention`, the `traces_attention` MCP tool and
+  `activeagent traces attention`. Trace listings carry each trace's feedback
+  counts. See [User feedback](docs/framework/feedback.md).
+
+- **The judge checked against people** (`activeagent`, `actionagent`).
+  `ActiveAgent::Evals::Calibration` scores answers people have rated good or
+  bad with a `Judge`, and reports how often the two agree, the lenient and
+  strict disagreements, each criterion's own agreement, and a reworded
+  criterion for each one that sided with the judge
+  (`Judge#revise_criterion`, a `kind: :revise` call). In the dashboard, an
+  evaluation's **Judge vs. people** panel runs it over the agent's traces
+  that a reviewer or an end user rated and whose content was captured, and
+  **Use this wording** writes a suggestion into the evaluation's criteria.
+  The same check is `GET`/`POST <mount>/api/evaluations/:id/calibration`,
+  `POST <mount>/api/evaluations/:id/calibration/apply`, the
+  `evaluations_calibration` and `evaluations_calibrate` MCP tools and
+  `activeagent evals calibration`. See
+  [User feedback](docs/framework/feedback.md#check-the-judge-against-people).
+
+### Fixed
+
+- **`delegation_budget` applies its rates, timeout and policy**
+  (`activeagent`). The runner read only the delegation's own budget, so an
+  agent-wide `rates:` priced nothing and its `max_cost` never fired, an
+  agent-wide `timeout:` was never enforced, and an agent-wide
+  `on_exceeded: :raise` still stopped quietly when a delegation reached a
+  shared limit, timed out or paused for input. A delegation now uses the
+  agent-wide rates and policy unless its own budget sets them, and a call
+  is cut off at the shorter of the two timeouts.
+
+- **`anthropic_beta` reaches the request** (`activeagent`). The option
+  switched the provider to the beta Messages API but was never passed to
+  the request, so no `anthropic-beta` header was sent, and a request with
+  MCP servers sent only `mcp-client-2025-04-04`. The configured flags,
+  comma-separated if there are several, are now sent, with
+  `mcp-client-2025-04-04` added for MCP servers unless an `mcp-client-`
+  flag is listed. Bedrock reads beta flags from the InvokeModel body
+  rather than a header, so there they go in the body's `anthropic_beta`.
+
+- **Rule criteria score between 0 and 1** (`activeagent`, `actionagent`). In
+  a dashboard evaluation over sampled traffic, `min_length` with
+  `chars: 0` failed the whole run on an empty answer (`ArgumentError:
+  comparison of Float with NaN failed`), and a negative `ms` or
+  `output_tokens` gave `max_latency_ms` or `token_budget` a negative
+  score, as it also did in scenario evaluations. A non-positive threshold
+  now scores like the smallest one that means anything. Sampled
+  `contains` and `not_contains` also match the way scenario evaluations
+  do: as literal text first, then as a regex under the same one-second
+  timeout, so `"v(2)"` finds `v(2)` and a pathological pattern no longer
+  stalls the sampling job.
+
+- **A subclass can switch its embedding provider** (`activeagent`).
+  `embed_with` merged the parent's `embed_options` over the new provider's
+  configuration, so a child that switched services kept the parent's
+  model, dimensions and credentials, and sent them to the new provider.
+  As `generate_with` already does, a child that switches provider now
+  starts from that provider's configuration, and one that names another
+  configuration for the same provider still inherits the parent's
+  options.
+
+- **Parallel streamed tool calls stay separate when a server repeats
+  `index`** (`activeagent`). The OpenAI chat provider, and the Ollama,
+  OpenRouter and Gemini providers built on it, matched a streamed tool
+  call delta to its call by `index` alone. Ollama's OpenAI-compatible
+  endpoint streams parallel calls that all carry `index: 0` with distinct
+  ids, so the second call was merged into the first: ids, function names
+  and arguments were concatenated and one call was lost. A delta with an
+  `id` now continues the call with that id or starts a new one, and a
+  server that repeats `id` or the function name on later chunks no longer
+  has them concatenated.
+
+## [1.9.10] - 2026-12-02
+
+The dashboard takes OpenTelemetry: an application in any language can
+report traces with its own OTLP exporter. An agent run whose worker died
+is now failed as lost instead of staying "running" forever. The rest is
+provider fixes, most of them from the community: the OpenAI providers
+load the `openai` gem 1.x, Anthropic keeps `cache_control` on a
+single-block system prompt (prompt caching was silently lost), OpenRouter
+sends `tool_choice: "required"`, Ollama honours `format` and `options` and
+keeps parallel tool results apart, Azure and OpenRouter serve embeddings,
+and the RubyLLM provider passes `tool_choice`, array instructions, a
+tool's `input_schema` and cache and embedding token counts through.
+
+Upgrading: one dashboard migration, 036 `add_agent_run_execution_leases`:
+run `bin/rails generate action_agent:install --skip` and `bin/rails
+db:migrate`. It is numbered after 1.9.9's 034 and 035 so that a new
+install and an upgraded one run the three in the same order; 033 stays
+unused. Until it runs, agent runs take no leases and a run whose
+worker dies stays running as before; once it has, a run that makes no
+progress for 30 minutes is failed as lost. `activeagent` now requires
+activeagents-telemetry 0.4 or later (it allowed 0.1 and up), which OTLP
+ingest needs: `bundle update activeagent` brings it in. Schema tools now return an error for a
+range filter that cannot apply (an empty range, an unreadable bound, a
+comparison on a string or boolean column) where they used to answer with
+a count of 0. `usage.total_tokens` for a RubyLLM agent rises on cached
+prompts, since cache reads and writes are now counted.
+
+### Added
+
+- **OpenTelemetry ingest** (`actionagent`). The trace ingest endpoint
+  (`POST <mount>/api/traces`, and `<mount>/api/otlp/v1/traces` for exporters
+  given a base endpoint) reads OTLP over HTTP, protobuf or JSON, gzipped or
+  not, so an application in any language can report to the dashboard with
+  its OpenTelemetry exporter. Spans following the OpenTelemetry GenAI
+  semantic conventions become the dashboard's `llm`, `tool` and agent
+  spans; other spans are dropped. Because an exporter sends spans as they
+  end, a trace is stored with its first span and takes the rest as they
+  arrive. activeagents-telemetry 0.4, which `activeagent` now requires,
+  does the decoding. The native format is unchanged.
+
+- **OpenRouter embeddings** (`activeagent`). `OpenRouterProvider#embed`
+  raised `NotImplementedError`, though OpenRouter serves an
+  OpenAI-compatible `/embeddings` endpoint. The provider now sends
+  embedding requests there, as the Requesty provider does.
+- **Azure OpenAI embeddings** (`activeagent`). `AzureProvider#embed` built
+  the request and then raised `NotImplementedError`. It now calls the
+  deployment's `/embeddings` endpoint. The Azure client's `auth_headers`
+  also accepts the options newer `openai` gem versions pass to it.
+
+### Fixed
+
+- **Ollama `format` and `options` take effect** (`activeagent`). Requests
+  go to Ollama's OpenAI-compatible endpoint, which ignores the native
+  `format` and `options` fields, so `format: "json"`, a JSON schema and
+  `options: { num_predict: }` did nothing. They are now also sent as
+  `response_format`, `max_tokens` and the matching sampling parameters. A
+  value given at the top level wins.
+- **OpenRouter accepts a custom base URL** (`activeagent`). `base_url` was
+  read-only on the OpenRouter options, so passing it (or `uri_base`)
+  raised `ArgumentError`. The default endpoint is unchanged.
+- **RubyLLM embeddings report token usage** (`activeagent`).
+  `response.usage` was nil after an embedding even when the provider
+  reported prompt tokens. The input tokens are now summed across the
+  inputs. ruby_llm 1.x reports zero for an omitted count, so only positive
+  counts are kept there.
+- **OpenAI Chat cache writes are reported** (`activeagent`).
+  `prompt_tokens_details.cache_write_tokens` is now mapped to
+  `usage.cache_creation_tokens`, as the Anthropic provider already maps
+  its own field.
+- **Sampling parameters are dropped for prefixed model ids**
+  (`activeagent`). Model capability rules matched only a bare model name,
+  so a Bedrock id such as `eu.anthropic.claude-sonnet-5-v1:0` or a routed
+  `openai/gpt-5` kept `temperature` and `top_p` for a model that rejects
+  them. The region or vendor prefix and the `-vN:M` suffix are now ignored
+  when matching.
+- **The OpenAI providers load the `openai` gem 1.x** (`activeagent`).
+  The `openai` loader pinned the client gem to `~> 0.34`, so a bundle
+  holding openai 1.0 or later raised `LoadError` the moment any
+  OpenAI-family provider (OpenAI, OpenRouter, Ollama and the other
+  OpenAI-compatible providers) loaded. The loader and the gemspec's
+  development dependency now accept openai 0.34 through 1.x, and CI runs
+  the OpenAI, Azure, OpenRouter and Ollama provider tests against 1.3.
+- **Required tool choice works with OpenRouter** (`activeagent`). The
+  adapter now sends `tool_choice: "required"` and clears it after the
+  first tool call so the model can finish its response.
+- **RubyLLM keeps a tool's `input_schema`** (`activeagent`). A tool
+  defined with `input_schema` instead of `parameters` reached ruby_llm with
+  an empty schema, so the model was told the tool takes no arguments. The
+  provider now accepts either key, as the OpenAI providers do.
+- **Array instructions work with RubyLLM** (`activeagent`). An agent whose
+  `instructions` were an array raised `ArgumentError: Message content must
+  be a String` before any request. Each entry is now sent as its own system
+  message.
+- **Anthropic tool choice** (`activeagent`). The common `tool_choice: "none"`
+  option now disables tool use without a conversion error.
+- **Ollama keeps parallel tool results apart** (`activeagent`). Before a
+  request, consecutive same-role messages were merged, and parallel tool
+  calls append one `tool` message per call, so their results were
+  concatenated into a single message holding only the first
+  `tool_call_id`. Tool results and assistant messages with `tool_calls` are
+  no longer merged.
+
 - **RubyLLM totals count cached tokens** (`activeagent`). ruby_llm reports
   input apart from cache reads and writes, and the provider's
   `usage.total_tokens` fell back to input plus output, so a prompt that
@@ -59,6 +286,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   mock emitted `end_turn` in its stream but never recorded it, so
   `response.finish_reason` was `nil` after a streamed prompt, as it was not
   for the real providers. The mock now records it like they do.
+- **A Symbol `tool_choice` is cleared under RubyLLM** (`activeagent`). The
+  provider sends `tool_choice: :required` or `{ name: :get_weather }` to
+  RubyLLM, but the checks that clear a forced choice once the tool has run
+  compared Strings, so a Symbol choice forced every turn into another tool
+  call until `max_tool_turns` stopped it. Both forms are now cleared after
+  the tool is used, as the String forms already were.
+- **Anthropic keeps `cache_control` on a single text block** (`activeagent`).
+  A system prompt or message holding one text block was sent as a bare
+  string, which dropped the block's `cache_control` (or `citations`), so a
+  prompt marked for caching was never cached. Only a block holding nothing
+  but its text is shortened now.
+- **A catalog set run against a project keeps its selection** (`actionagent`).
+  Running a set with `project_id` stored the requested `keys` and `models`,
+  but `ProjectEvaluationJob` did not pass them on, so the run replayed every
+  enabled scenario under the agent's own model. It now replays the ones
+  asked for.
+- **Schema tools refuse a range filter that cannot apply** (`activeagent`).
+  A bound the column cannot read (`{"before" => "yesterday"}`,
+  `{"gt" => "thirty"}`, a blank or `nil` bound), an empty range object, and
+  a comparison on a string or boolean column were each answered as if they
+  had filtered: zero rows, every row, or a comparison with 0. Each now
+  returns the tool's error, as an unknown comparison already did.
+- **A run whose worker died is failed as lost instead of running forever**
+  (`actionagent`). Since a run is claimed once, a worker that died after
+  its claim left the run `running` for good: a redelivered job leaves a
+  running run alone. Each claim (the execution job's, the resume job's,
+  `Agent#test_execute`'s) now takes a lease (migration 036,
+  `config.run_lease_duration`, 30 minutes by default) that each LLM or
+  tool call renews. A running run whose lease ran out is failed with
+  `error_class` `ActionAgent::AgentRun::WorkerLost` when its page or the
+  run list is read, or when `ActionAgent::AgentRunExpiryJob` runs (not
+  scheduled by default). Nothing is executed again: the run's provider and
+  tool calls may already have taken effect. A worker that was only slow
+  has its result discarded, as a cancelled run's is, and a result now
+  only lands while the run holds its worker's lease, so whatever ended
+  the run first is kept. `test_execute` records its result the same way,
+  so a cancel during a synchronous test run is no longer overwritten. A
+  run with no lease, such as one running when the migration is installed,
+  is never failed as lost.
 
 ## [1.9.9] - 2026-11-18
 
