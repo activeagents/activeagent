@@ -316,9 +316,10 @@ module ActiveAgent
         # contract, and what the docs promise), so an app reporting to a
         # remote endpoint ships counts, names and tokens but not content
         # unless it opted in. Configuration turns it on under local_storage,
-        # where bodies never leave the process.
+        # where bodies never leave the process. Telemetry.without_bodies
+        # turns it off for the calls made inside its block.
         def telemetry_capture_bodies?
-          Telemetry.configuration.capture_bodies?
+          Telemetry.configuration.capture_bodies? && !Telemetry.bodies_withheld?
         end
 
         # The turns this generation will actually send, for an agent that

@@ -153,6 +153,23 @@ module ActiveAgent
         tracer.span(name, **attributes)
       end
 
+      # Runs the block with message bodies kept off the spans it records,
+      # whatever capture_bodies says: for a caller that sends content it must
+      # not copy into a new trace, such as a judge re-reading rated answers.
+      # Counts, names, models and tokens are still recorded. Applies to the
+      # current fiber.
+      def without_bodies
+        saved = Fiber[:active_agent_telemetry_without_bodies]
+        Fiber[:active_agent_telemetry_without_bodies] = true
+        yield
+      ensure
+        Fiber[:active_agent_telemetry_without_bodies] = saved
+      end
+
+      def bodies_withheld?
+        Fiber[:active_agent_telemetry_without_bodies] == true
+      end
+
       # Flushes any buffered traces immediately.
       #
       # @return [void]

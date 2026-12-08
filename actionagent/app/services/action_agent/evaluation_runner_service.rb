@@ -10,6 +10,7 @@ module ActionAgent
   # credentials and is skipped — never faked — when none are available.
   class EvaluationRunnerService
     PASS_THRESHOLD = 0.7
+    SAMPLE_SCORE_INSTRUCTIONS = "You are an impartial evaluation judge. Respond ONLY with JSON: {\"score\": <float between 0.0 and 1.0>}"
     # The class name the judge runs as, which its traces and the run record.
     JUDGE_AGENT_NAME = "EvaluationJudgeAgent"
 
@@ -624,7 +625,7 @@ module ActionAgent
       response = judge_generate(
         :score,
         message: judge_prompt(criterion, generation),
-        instructions: "You are an impartial evaluation judge. Respond ONLY with JSON: {\"score\": <float between 0.0 and 1.0>}"
+        instructions: SAMPLE_SCORE_INSTRUCTIONS
       )
 
       parse_judge_score(response.message&.content)

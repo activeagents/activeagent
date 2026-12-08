@@ -31,6 +31,24 @@ module ActionAgent
     scope :negative, -> { where(rating: "negative") }
     scope :from_source, ->(source) { where(source: source) }
 
+    PENDING_MIGRATION = "Run `bin/rails generate action_agent:install --skip` and `bin/rails db:migrate` to add feedback sources"
+
+    # False on an install upgraded from before feedback had sources that has
+    # not run the migration adding them. Every row is then an end user's
+    # vote: ingest keeps accepting votes, and only implicit signals and
+    # dashboard reviews wait for the migration.
+    def self.sources?
+      column_names.include?("source")
+    end
+
+    def source
+      has_attribute?(:source) ? super : "end_user"
+    end
+
+    def signal
+      super if has_attribute?(:signal)
+    end
+
     # The feedback_id of the review +reviewer+ holds on a trace: one per
     # dashboard user, so marking a trace again replaces their earlier mark.
     def self.review_id_for(reviewer)

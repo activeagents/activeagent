@@ -360,8 +360,8 @@ module ActionAgent
           rows.each_with_index { |row, i| per_replay[results[i]] = history[:results].fetch(row.id) }
           # A reviewer's annotations travel with the replay they were
           # written on, so a stakeholder reading the export sees them too.
-          noted = EvaluationAnnotation.where(evaluation_scenario_result_id: rows.map(&:id)).order(:id)
-            .group_by(&:evaluation_scenario_result_id)
+          noted = EvaluationAnnotation.table_exists? ? EvaluationAnnotation.where(evaluation_scenario_result_id: rows.map(&:id)).order(:id) : []
+          noted = noted.group_by(&:evaluation_scenario_result_id)
           notes = {}.compare_by_identity
           rows.each_with_index do |row, i|
             notes[results[i]] = noted.fetch(row.id, []).map { |note| { purpose: note.purpose, label: note.message_label, body: note.body } }

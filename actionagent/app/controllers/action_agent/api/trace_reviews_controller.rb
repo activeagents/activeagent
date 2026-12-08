@@ -7,6 +7,7 @@ module ActionAgent
     # per trace.
     class TraceReviewsController < BaseController
       before_action :require_owner!
+      before_action :require_feedback_sources!
       before_action :set_trace
 
       # PUT /api/traces/:trace_id/review
@@ -33,6 +34,12 @@ module ActionAgent
       end
 
       private
+
+      def require_feedback_sources!
+        return if InteractionFeedback.sources?
+
+        render json: { error: InteractionFeedback::PENDING_MIGRATION }, status: :unprocessable_entity
+      end
 
       def set_trace
         @trace = owned_traces.find_by(trace_id: params[:trace_id].to_s) || owned_traces.find(params[:trace_id])

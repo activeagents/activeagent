@@ -17,8 +17,12 @@ module ActiveAgent
     #   report["disagreements"]  # => [{ "id" => "trace-2", "kind" => "lenient", ... }]
     #   report["suggestions"]    # => [{ "key" => "resolves_request", "prompt" => "...", ... }]
     #
-    # The judge passes an answer whose mean criterion score reaches the pass
-    # threshold. A disagreement is one of two kinds:
+    # The judge passes an answer by the pass rule: with `:mean`, when the mean
+    # of its criterion scores reaches the pass threshold; with `:every`, when
+    # every criterion's score does. Give the rule and threshold the runs being
+    # checked use, or the report describes a judge those runs never apply. An
+    # answer with a criterion the judge could not score is left unscored. A
+    # disagreement is one of two kinds:
     #
     #   lenient  the judge passed an answer the person rated negative
     #   strict   the judge failed an answer the person rated positive
@@ -35,6 +39,7 @@ module ActiveAgent
       # Disagreements quoted to the judge per criterion when it is asked for
       # a revision.
       SUGGESTION_EXAMPLES = 6
+      PASS_RULES = %i[mean every].freeze
 
       # One answer a person rated.
       #
@@ -67,13 +72,17 @@ module ActiveAgent
       # @param criteria [Array<Hash>] the evaluation's criteria (`{ "key", "type", "config" }`)
       # @param notes [String, nil] context the judge reads when it scores the task
       # @param pass_threshold [Float] the score at or above which the judge passes an answer
-      # @raise [ArgumentError] when an example's rating is not one of RATINGS
-      def initialize(judge:, examples:, criteria: [], notes: nil, pass_threshold: PASS_THRESHOLD)
+      # @param pass_rule [Symbol] `:mean` or `:every` (see the class comment)
+      # @raise [ArgumentError] when an example's rating is not one of RATINGS, or the rule not one of PASS_RULES
+      def initialize(judge:, examples:, criteria: [], notes: nil, pass_threshold: PASS_THRESHOLD, pass_rule: :mean)
+        raise ArgumentError, "pass_rule must be #{PASS_RULES.join(' or ')}" unless PASS_RULES.include?(pass_rule)
+
         @judge = judge
         @examples = examples.map { |example| Example.from(example) }
         @criteria = Array(criteria).map { |criterion| criterion.to_h.deep_stringify_keys }.select { |c| c["type"] == "llm_judge" }
         @notes = notes
         @pass_threshold = pass_threshold
+        @pass_rule = pass_rule
 
         invalid = @examples.reject { |example| RATINGS.include?(example.rating) }
         raise ArgumentError, "every example needs a rating of #{RATINGS.join(' or ')}" if invalid.any?
@@ -83,8 +92,11 @@ module ActiveAgent
       #
       #   "judge"          the judge's label
       #   "pass_threshold" the threshold the judge's verdicts used
+      #   "pass_rule"      "mean" or "every"
       #   "examples"       how many examples were given
-      #   "scored"         how many the judge scored; the rest it failed on
+      #   "scored"         how many the judge scored on every criterion
+      #   "unscored"       the rest: the judge failed on one of their criteria,
+      #                    or the answer was blank
       #   "agreement"      the share of scored examples judged as the person
       #                    rated them, 0.0..1.0, or nil when none was scored
       #   "matrix"         counts of "agreed_good", "agreed_bad", "lenient", "strict"
@@ -96,7 +108,8 @@ module ActiveAgent
       #   "suggestions"    with `suggest`, a proposed rewording per criterion
       #                    that sided with the judge in a disagreement: "key",
       #                    "current", "prompt", "rationale", "missing_evidence",
-      #                    "disagreements" and "new" when it is a criterion to add
+      #                    "disagreements", "cases" (how many of them the judge
+      #                    was shown) and "new" when it is a criterion to add
       #
       # @param suggest [Boolean] whether to ask the judge for revised criteria
       def call(suggest: true)
@@ -107,8 +120,10 @@ module ActiveAgent
         report = {
           "judge" => @judge.label,
           "pass_threshold" => @pass_threshold,
+          "pass_rule" => @pass_rule.to_s,
           "examples" => rows.size,
           "scored" => scored.size,
+          "unscored" => rows.size - scored.size,
           "agreement" => rate(scored.count { |row| row[:agrees] }, scored.size),
           "matrix" => matrix(scored),
           "criteria" => checked.map { |criterion| criterion_summary(criterion, rows) },
@@ -127,9 +142,13 @@ module ActiveAgent
 
       def judge_example(example)
         scores = checked.to_h { |criterion| [ criterion["key"], score(criterion, example) ] }
-        mean = Scorer.mean(scores)
-        { example: example, scores: scores, score: mean, passed: mean && mean >= @pass_threshold,
-          agrees: !mean.nil? && (mean >= @pass_threshold) == example.positive? }
+        mean = Scorer.mean(scores) unless scores.value?(nil)
+        passed = mean && passes?(scores, mean)
+        { example: example, scores: scores, score: mean, passed: passed, agrees: !mean.nil? && passed == example.positive? }
+      end
+
+      def passes?(scores, mean)
+        @pass_rule == :every ? scores.values.all? { |value| value >= @pass_threshold } : mean >= @pass_threshold
       end
 
       def score(criterion, example)
@@ -180,7 +199,7 @@ module ActiveAgent
           end
           next if against.empty?
 
-          cases = against.first(SUGGESTION_EXAMPLES).map do |row|
+          cases = both_kinds(against).map do |row|
             { prompt: row[:example].prompt, answer: row[:example].answer, rating: row[:example].rating,
               comment: row[:example].comment, score: row[:scores][criterion["key"]] }
           end
@@ -188,8 +207,16 @@ module ActiveAgent
           next unless revision
 
           revision.merge("key" => criterion["key"], "current" => guidance(criterion), "disagreements" => against.size,
-                         "new" => criterion["task"] == true).compact
+                         "cases" => cases.size, "new" => criterion["task"] == true).compact
         end
+      end
+
+      # Up to SUGGESTION_EXAMPLES rows, alternating lenient and strict, so a
+      # revision is not pulled one way by whichever kind came first.
+      def both_kinds(rows)
+        lenient, strict = rows.partition { |row| row[:passed] }
+        longer, shorter = [ lenient, strict ].sort_by { |kind| -kind.size }
+        longer.zip(shorter).flatten.compact.first(SUGGESTION_EXAMPLES)
       end
 
       def guidance(criterion)
