@@ -114,16 +114,11 @@ module ActiveAgent
     # @example
     #   generate_with :openai, model: "gpt-5"
     def self.generate_with(provider_reference, **agent_options)
+      previous_provider = prompt_provider_klass
       self.prompt_provider = provider_reference
 
       global_options    = provider_config_load(provider_reference)
-      inherited_options = (self.prompt_options || {}).except(:instructions) # Don't inherit instructions from parent
-
-      # Different Service, different APIs — discard all inherited options
-      # to prevent parent provider config (host, api_key, etc.) leaking through
-      if global_options[:service] != inherited_options[:service]
-        inherited_options = {}
-      end
+      inherited_options = previous_provider == prompt_provider_klass ? (prompt_options || {}).except(:instructions) : {}
 
       self.prompt_options = global_options.merge(inherited_options).merge(agent_options)
     end
