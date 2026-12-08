@@ -75,6 +75,35 @@ class EvaluationScenarioHistoryTest < ActionDispatch::IntegrationTest
     assert_equal "checks_changed", judged.call("judge", 0.9)
   end
 
+  test "a run that verified a fix in a sandbox is not the baseline of a later run" do
+    failing = create_run
+    replay(failing, @a, :failed)
+    verification = create_run
+    replay(verification, @a, :passed)
+    sandbox = ActionAgent::SandboxSession.create!(sandbox_type: "playwright_mcp")
+    ActionAgent::CodeSession.create!(sandbox_session: sandbox, prompt: "Fix it", evaluation_run: failing, verification_run: verification)
+    current = create_run
+    result = replay(current, @a, :failed)
+
+    comparison = ActionAgent::EvaluationScenarioHistory.new(current, [ result ]).to_h[:results][result.id]
+
+    assert_equal [ "unchanged", failing.id ], comparison.values_at(:kind, :baseline_run_id), "the unmerged fix's pass read as a regression"
+  end
+
+  test "a pinned judge is the same judge whatever name answered, and an unfinished run measures no change" do
+    previous = create_run
+    previous.update!(scores: { "_judge" => { "model" => "judge", "answered" => { "judge-2026-01" => 2 } }, "_judge_label" => "judge" })
+    replay(previous, @a, :failed)
+    current = create_run
+    current.update!(scores: { "_judge" => { "model" => "judge", "answered" => { "judge-2026-06" => 2 } }, "_judge_label" => "judge" })
+    result = replay(current, @a, :passed)
+    kind = -> { ActionAgent::EvaluationScenarioHistory.new(current.reload, [ result ]).to_h[:results][result.id][:kind] }
+
+    assert_equal "improved", kind.call
+    current.update!(status: :running, scores: nil)
+    assert_equal "unscored", kind.call
+  end
+
   test "a change of criteria or an unrecorded scenario definition measures no change" do
     previous = create_run
     previous.update!(scores: { "_criteria" => [ { "key" => "answer_present" } ] })

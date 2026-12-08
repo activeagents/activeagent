@@ -11,6 +11,15 @@ module ActionAgent
   # tie is no label. Implicit signals are not labels: they say something went
   # wrong, not that the answer was bad.
   #
+  # The judge is asked as the evaluation's own runs ask it. A scenario suite
+  # passes a replay on its mean criterion score, at the suite's threshold. An
+  # evaluation of sampled generations shows the judge the answer alone and
+  # passes a sample only when every criterion does; its rule criteria are not
+  # part of the check. A provider error fails the check, so a report never
+  # rests on the answers the judge happened to reach. Judge calls made here
+  # record no message bodies in telemetry: the rated content stays on its
+  # trace and leaves with it.
+  #
   # The stored result is ActiveAgent::Evals::Calibration#call's report without
   # the people's comments, which stay on the feedback so they leave with the
   # trace, plus:
@@ -200,7 +209,9 @@ module ActionAgent
       report = if examples.empty?
         { "examples" => 0, "scored" => 0, "agreement" => nil, "disagreements" => [], "suggestions" => [] }
       else
-        ActiveAgent::Evals::Calibration.new(judge: evals_judge, criteria: @evaluation.criteria, examples: examples.values).call
+        without_telemetry_bodies do
+          ActiveAgent::Evals::Calibration.new(judge: run_judge, criteria: @evaluation.criteria, examples: examples.values, **pass_rule).call
+        end
       end
       finish!(token, stored(report, examples).merge("status" => "complete"))
     rescue StandardError => e
@@ -293,9 +304,55 @@ module ActionAgent
       ).compact
     end
 
+    # The pass rule and threshold of this evaluation's runs. Empty on a
+    # framework older than the rule, which then checks by the mean at 0.7.
+    def pass_rule
+      parameters = ActiveAgent::Evals::Calibration.instance_method(:initialize).parameters
+      return {} unless parameters.include?([ :key, :pass_rule ])
+      return { pass_rule: :every, pass_threshold: PASS_THRESHOLD } unless @evaluation.scenario_suite?
+
+      { pass_rule: :mean, pass_threshold: ScenarioEvaluationRunner.new(@evaluation).pass_threshold }
+    end
+
+    def without_telemetry_bodies(&block)
+      ActiveAgent::Telemetry.respond_to?(:without_bodies) ? ActiveAgent::Telemetry.without_bodies(&block) : yield
+    end
+
+    def run_judge
+      @evaluation.scenario_suite? ? evals_judge : SampleJudge.new(evals_judge, method(:sample_score))
+    end
+
+    # A failed scoring call raises, which fails the check. A failed revision
+    # only costs its suggestion.
     def evals_judge
-      @evals_judge ||= ActiveAgent::Evals::Judge.new(label: judge_display_label) do |instructions:, prompt:, kind:|
+      @evals_judge ||= ActiveAgent::Evals::Judge.new(label: judge_display_label, strict: true) do |instructions:, prompt:, kind:|
         judge_generate(kind, message: prompt, instructions: instructions).message&.content
+      rescue StandardError => e
+        raise unless kind == :revise
+
+        Rails.logger.warn("[JudgeCalibration] Revision failed: #{e.class} - #{e.message}")
+        nil
+      end
+    end
+
+    # What EvaluationRunnerService#llm_judge_score asks of a sampled
+    # generation, without its rescue.
+    def sample_score(criterion, answer)
+      response = judge_generate(:score, message: judge_prompt(criterion, Sample.new(answer)), instructions: SAMPLE_SCORE_INSTRUCTIONS)
+      parse_judge_score(response.message&.content)
+    end
+
+    Sample = Struct.new(:content)
+
+    # The evals judge, scoring a criterion the way a sample run does.
+    class SampleJudge < SimpleDelegator
+      def initialize(judge, score)
+        super(judge)
+        @score = score
+      end
+
+      def score_criterion(criterion:, answer:, **)
+        @score.call(criterion, answer) if answer.present?
       end
     end
   end

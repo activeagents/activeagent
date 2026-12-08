@@ -3,6 +3,8 @@
 module ActionAgent
   # Compare each replay with the same model and trial in the last completed
   # run that included its scenario. A targeted rerun may skip many scenarios.
+  # A run that verified a fix is never the baseline: it replayed against a
+  # sandbox holding a change the application may not have.
   class EvaluationScenarioHistory
     def initialize(run, results)
       @run = run
@@ -49,7 +51,9 @@ module ActionAgent
       run_table = EvaluationRun.quoted_table_name
       result_table = EvaluationScenarioResult.quoted_table_name
       rank = "DENSE_RANK() OVER (PARTITION BY #{result_table}.evaluation_scenario_id ORDER BY #{run_table}.created_at DESC, #{run_table}.id DESC)"
-      ranked = EvaluationScenarioResult.joins(:evaluation_run).merge(@run.evaluation.evaluation_runs.complete.where(earlier))
+      verifications = CodeSession.where.not(verification_run_id: nil).select(:verification_run_id)
+      candidates = @run.evaluation.evaluation_runs.complete.where(earlier).where.not(id: verifications)
+      ranked = EvaluationScenarioResult.joins(:evaluation_run).merge(candidates)
         .where(evaluation_scenario_id: @results.map(&:evaluation_scenario_id).uniq)
         .select("#{result_table}.id, #{rank} AS recency")
       ids = EvaluationScenarioResult.from(ranked, :prior_results).where("prior_results.recency = 1").select("prior_results.id")
@@ -74,6 +78,8 @@ module ActionAgent
       # A replay stored without its scenario definition cannot be shown to
       # have been asked and scored the same way, so it measures no change.
       return info.merge(kind: "checks_unrecorded") unless [ prior, result ].all? { |row| snapshot(row) }
+      # A run records how it scored only when it completes.
+      return info.merge(kind: "unscored") unless @run.complete?
       return info.merge(kind: "checks_changed") if checks(prior, prior_run) != checks(result, @run) || criteria_changed?(prior_run)
       return info.merge(kind: "unscored") unless [ prior, result ].all? { |row| row.passed? || row.failed? }
 
@@ -105,11 +111,14 @@ module ActionAgent
       scores = run.scores.is_a?(Hash) ? run.scores : {}
       fields = snapshot(result)&.values_at("prompt", "expectations", "notes")
       judge = scores["_judge"].is_a?(Hash) ? scores["_judge"] : {}
-      models = judge["answered"].keys.sort if judge["answered"].is_a?(Hash)
+      # A judge pinned to a model is that model, whatever name the provider
+      # answered under. Only an unpinned judge is known by who answered.
+      unpinned = judge["model"].blank?
+      models = judge["answered"].keys.sort if unpinned && judge["answered"].is_a?(Hash)
       threshold = scores["_pass_thresholds"]["threshold"] if scores["_pass_thresholds"].is_a?(Hash)
       # The judge's call counts and suite-level pass-rate gates can change
       # with sample size without changing how an individual replay is scored.
-      [ fields, scores["_judge_label"], judge.values_at("agent", "provider", "model"), models.presence, threshold ]
+      [ fields, (scores["_judge_label"] if unpinned), judge.values_at("agent", "provider", "model"), models.presence, threshold ]
     end
 
     def run_numbers

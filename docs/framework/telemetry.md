@@ -418,6 +418,17 @@ Evaluations views are built from the bodies, so `capture_bodies` defaults to
 `true` there. Set `capture_bodies: false` explicitly to keep bodies out of
 locally stored traces too.
 
+To keep bodies off the spans of particular calls while capture is on, make
+them inside `ActiveAgent::Telemetry.without_bodies`:
+
+```ruby
+ActiveAgent::Telemetry.without_bodies do
+  ReviewAgent.with(text: sensitive_text).summarize.generate_now
+end
+```
+
+Counts, names, models and tokens are still recorded.
+
 ## Troubleshooting
 
 ### Traces Not Appearing

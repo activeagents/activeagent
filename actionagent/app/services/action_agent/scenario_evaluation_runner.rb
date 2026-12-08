@@ -82,6 +82,12 @@ module ActionAgent
       @run = run
     end
 
+    # The score a replay of this evaluation passes at: its catalog set's
+    # when that declares one, PASS_THRESHOLD otherwise.
+    def pass_threshold
+      catalog_pass_thresholds&.threshold || PASS_THRESHOLD
+    end
+
     def call
       pending = @run || @evaluation.evaluation_runs.create!(status: :pending)
       # Another worker started this run (a job delivered twice, or handed to
