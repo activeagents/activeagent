@@ -176,14 +176,20 @@ module ActionAgent
     # address people naturally paste (http://localhost:11434, a tunnel
     # hostname) and add the path; trailing slashes are dropped so the client
     # can join paths cleanly. An explicit non-root path is left alone, for
-    # servers behind a reverse proxy.
+    # servers behind a reverse proxy. An address pasted without a scheme
+    # ("localhost:11434") is read the way the ollama command reads it
+    # (ActiveAgent::Providers::Ollama::Cloud.normalize_host, kept in step):
+    # http on port 11434 unless it names one, https for Ollama Cloud.
     def self.normalize_host(value)
       host = value.to_s.strip.chomp("/")
       return host if host.blank?
 
-      uri = URI.parse(host)
-      return host unless uri.is_a?(URI::HTTP)
+      scheme_less = !host.match?(%r{\A[a-z][a-z0-9+.-]*://}i)
+      cloud = scheme_less && OllamaHostProbe.cloud_host?("https://#{host}")
+      uri = URI.parse(scheme_less ? "#{cloud ? "https" : "http"}://#{host}" : host)
+      return host unless uri.is_a?(URI::HTTP) && uri.host.present?
 
+      uri.port = 11_434 if scheme_less && !cloud && !host.match?(%r{\A[^/]*:\d+(/|\z)})
       uri.path = "/v1" if uri.path.blank? || uri.path == "/"
       uri.to_s.chomp("/")
     rescue URI::InvalidURIError
