@@ -95,14 +95,32 @@ module ActionAgent
 
       MAX_TOOL_PAGES.times do
         response = post({ jsonrpc: "2.0", id: next_id, method: "tools/list", params: params }, session: @session_id)
-        tools.concat(Array(response.dig("result", "tools")))
-        cursor = response.dig("result", "nextCursor").presence
+        page_tools, cursor = tools_page_from(response)
+        tools.concat(page_tools)
         break unless cursor && followed.add?(cursor)
 
         params = { cursor: cursor }
       end
 
       tools.uniq { |tool| tool["name"] }
+    end
+
+    # A JSON-RPC error arrives with HTTP 200. Validate every page so an error
+    # or malformed reply on any page fails discovery rather than returning
+    # partial tools from earlier pages.
+    def tools_page_from(response)
+      if response.is_a?(Hash) && response.key?("error")
+        error = response["error"].is_a?(Hash) ? response["error"] : {}
+        code = " (#{error['code']})" if error["code"].is_a?(Integer)
+        message = error["message"].presence || "JSON-RPC error"
+        raise Error, "MCP server #{@label} tools/list failed#{code}: #{message.to_s[0, 200]}"
+      end
+
+      result = response["result"] if response.is_a?(Hash)
+      page_tools = result["tools"] if result.is_a?(Hash)
+      raise Error, "MCP tools/list expected a list of tools" unless page_tools.is_a?(Array)
+
+      [ page_tools, result["nextCursor"].presence ]
     end
 
     # Opens the session once. A server that keeps per-session state answers
