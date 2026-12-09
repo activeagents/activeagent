@@ -113,12 +113,25 @@ module ActiveAgent
     #
     # @example
     #   generate_with :openai, model: "gpt-5"
+    # Options that bind credentials to a specific endpoint. When a subclass
+    # selects a configured connection that defines any of these, inherited
+    # values must not override or pair with them: a parent's inline API key
+    # must never be sent to the selected connection's endpoint.
+    CONNECTION_OPTION_KEYS = %i[
+      api_key access_token base_url host uri_base
+      organization organization_id project project_id
+      api_version azure_resource deployment_id
+      aws_access_key aws_secret_key aws_session_token
+      aws_bearer_token aws_profile aws_region
+    ].freeze
+
     def self.generate_with(provider_reference, **agent_options)
       previous_provider = prompt_provider_klass
       self.prompt_provider = provider_reference
 
       global_options    = provider_config_load(provider_reference)
       inherited_options = previous_provider == prompt_provider_klass ? (prompt_options || {}).except(:instructions) : {}
+      inherited_options = scope_connection_options(inherited_options, global_options)
 
       self.prompt_options = global_options.merge(inherited_options).merge(agent_options)
     end
@@ -137,9 +150,20 @@ module ActiveAgent
 
       global_options    = provider_config_load(provider_reference)
       inherited_options = previous_provider == embed_provider_klass ? (embed_options || {}) : {}
+      inherited_options = scope_connection_options(inherited_options, global_options)
 
       self.embed_options = global_options.merge(inherited_options).merge(agent_options)
     end
+
+    # Drops inherited connection options when the selected connection
+    # defines any of its own, so credentials stay scoped to the endpoint
+    # they were configured for.
+    def self.scope_connection_options(inherited_options, global_options)
+      return inherited_options unless global_options.keys.map(&:to_sym).intersect?(CONNECTION_OPTION_KEYS)
+
+      inherited_options.except(*CONNECTION_OPTION_KEYS, *CONNECTION_OPTION_KEYS.map(&:to_s))
+    end
+    private_class_method :scope_connection_options
 
     # @api private
     def self.method_missing(method_name, ...)

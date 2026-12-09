@@ -61,4 +61,49 @@ class PromptProviderInheritanceTest < ActiveSupport::TestCase
     assert_equal 0.8, child.prompt_options[:temperature]
     assert_nil child.prompt_options[:instructions]
   end
+  test "a configured alias keeps its own credentials instead of the parent's inline key" do
+    parent = ActiveAgent.stub(:configuration, {}) do
+      Class.new(ActiveAgent::Base) do
+        generate_with :openai, model: "gpt-4o", api_key: "sk-parent", base_url: "https://parent.example.com/v1"
+      end
+    end
+
+    config = {
+      "alias_for_openai" => {
+        service: "OpenAI",
+        api_key: "sk-alias",
+        base_url: "https://alias.example.com/v1"
+      }
+    }
+    child = ActiveAgent.stub(:configuration, config) do
+      Class.new(parent) { generate_with :alias_for_openai }
+    end
+
+    assert_equal "sk-alias", child.prompt_options[:api_key]
+    assert_equal "https://alias.example.com/v1", child.prompt_options[:base_url]
+    assert_equal "gpt-4o", child.prompt_options[:model]
+    assert_equal "sk-parent", parent.prompt_options[:api_key]
+  end
+
+  test "an alias endpoint without its own key does not inherit the parent's key" do
+    parent = ActiveAgent.stub(:configuration, {}) do
+      Class.new(ActiveAgent::Base) do
+        generate_with :openai, model: "gpt-4o", api_key: "sk-parent"
+      end
+    end
+
+    config = {
+      "alias_for_openai" => {
+        service: "OpenAI",
+        base_url: "https://alias.example.com/v1"
+      }
+    }
+    child = ActiveAgent.stub(:configuration, config) do
+      Class.new(parent) { generate_with :alias_for_openai }
+    end
+
+    assert_not child.prompt_options.key?(:api_key)
+    assert_equal "https://alias.example.com/v1", child.prompt_options[:base_url]
+    assert_equal "gpt-4o", child.prompt_options[:model]
+  end
 end
