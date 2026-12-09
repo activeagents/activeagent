@@ -15,6 +15,8 @@ module ActionAgent
   class MCPClient
     OPEN_TIMEOUT_SECONDS = 5
     READ_TIMEOUT_SECONDS = 60
+    # The most tools/list pages read from one server.
+    MAX_TOOL_PAGES = 100
 
     class Error < StandardError; end
 
@@ -45,8 +47,7 @@ module ActionAgent
     # rather than a copy kept in the dashboard.
     def list_tools
       ensure_session!
-      response = post({ jsonrpc: "2.0", id: next_id, method: "tools/list", params: {} }, session: @session_id)
-      Array(response.dig("result", "tools")).map do |tool|
+      listed_tools.map do |tool|
         {
           name: tool["name"],
           description: tool["description"].to_s,
@@ -83,6 +84,44 @@ module ActionAgent
     end
 
     private
+
+    # Every page of tools/list: a result with a nextCursor has more behind it.
+    # A cursor already followed ends the listing, as does MAX_TOOL_PAGES, so a
+    # server cannot keep the client asking.
+    def listed_tools
+      tools = []
+      followed = Set.new
+      params = {}
+
+      MAX_TOOL_PAGES.times do
+        response = post({ jsonrpc: "2.0", id: next_id, method: "tools/list", params: params }, session: @session_id)
+        page_tools, cursor = tools_page_from(response)
+        tools.concat(page_tools)
+        break unless cursor && followed.add?(cursor)
+
+        params = { cursor: cursor }
+      end
+
+      tools.uniq { |tool| tool["name"] }
+    end
+
+    # A JSON-RPC error arrives with HTTP 200. Validate every page so an error
+    # or malformed reply on any page fails discovery rather than returning
+    # partial tools from earlier pages.
+    def tools_page_from(response)
+      if response.is_a?(Hash) && response.key?("error")
+        error = response["error"].is_a?(Hash) ? response["error"] : {}
+        code = " (#{error['code']})" if error["code"].is_a?(Integer)
+        message = error["message"].presence || "JSON-RPC error"
+        raise Error, "MCP server #{@label} tools/list failed#{code}: #{message.to_s[0, 200]}"
+      end
+
+      result = response["result"] if response.is_a?(Hash)
+      page_tools = result["tools"] if result.is_a?(Hash)
+      raise Error, "MCP tools/list expected a list of tools" unless page_tools.is_a?(Array)
+
+      [ page_tools, result["nextCursor"].presence ]
+    end
 
     # Opens the session once. A server that keeps per-session state answers
     # initialize with an Mcp-Session-Id and expects it on every later request;
