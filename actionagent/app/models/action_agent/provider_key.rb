@@ -187,7 +187,7 @@ module ActionAgent
       scheme_less = !host.match?(%r{\A[a-z][a-z0-9+.-]*://}i)
       cloud = scheme_less && OllamaHostProbe.cloud_host?("https://#{host}")
       uri = URI.parse(scheme_less ? "#{cloud ? "https" : "http"}://#{host}" : host)
-      return host unless uri.is_a?(URI::HTTP)
+      return host unless uri.is_a?(URI::HTTP) && uri.host.present?
 
       uri.port = 11_434 if scheme_less && !cloud && !host.match?(%r{\A[^/]*:\d+(/|\z)})
       uri.path = "/v1" if uri.path.blank? || uri.path == "/"

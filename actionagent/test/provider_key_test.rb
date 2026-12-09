@@ -169,7 +169,7 @@ class ProviderKeyTest < ActiveSupport::TestCase
   end
 
   test "an ollama host that is not an address is still rejected" do
-    [ "localhost:port", "not a host", "ftp://mini.local" ].each do |pasted|
+    [ "localhost:port", "not a host", "ftp://mini.local", "/proxy" ].each do |pasted|
       key = ActionAgent::ProviderKey.new(provider: "ollama", credential: pasted, owner: @owner)
 
       assert_not key.valid?, pasted
