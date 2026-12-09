@@ -119,6 +119,23 @@ module ActionAgent
         tool_hints: []
       },
       {
+        key: "aimlapi",
+        name: "AI/ML API",
+        description: "One connector for web search and crawling, document parsing, social and SEO data, and chat, image, video, speech and embedding models. " \
+          "Model search and account checks are free; generation, chat, embeddings and tool runs are billed to the AI/ML API account.",
+        transport: "http",
+        url: "https://mcp.aimlapi.com/mcp",
+        categories: %w[web research models],
+        docs_url: "https://docs.aimlapi.com/quickstart/mcp",
+        sandbox: false,
+        # The server also offers OAuth sign-in; from the dashboard the key is
+        # sent as "Authorization: Bearer <key>" by a host registration.
+        requires_credentials: [ "AIMLAPI_API_KEY" ],
+        # Tool names are generic and change with the catalog behind the
+        # server. The dispatcher learns ownership from its tools/list.
+        tool_hints: []
+      },
+      {
         key: "github",
         name: "GitHub",
         description: "Reads and writes GitHub issues, pull requests, and repository contents.",

@@ -16,6 +16,7 @@ All providers accept `mcps:`. 🟩 means the provider runs a remote `url:` serve
 
 | Provider                      | `url:` servers | `command:` servers | Notes |
 |:------------------------------|:--------------:|:------------------:|:------|
+| **AI/ML API**                 | 🟦             | 🟦                 | |
 | **Anthropic**                 | 🟩             | 🟦                 | Provider support is beta |
 | **Azure**                     | 🟦             | 🟦                 | |
 | **Cheaper Inference**         | 🟦             | 🟦                 | |
