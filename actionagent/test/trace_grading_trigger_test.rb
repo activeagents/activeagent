@@ -517,6 +517,81 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     assert_empty auto_jobs_during { reply_trace }, "a paused policy enqueues nothing"
   end
 
+  test "a judge criterion added after enabling pauses the policy until the judge's terms are met" do
+    evaluation = support_evaluation(support_agent, [ ANSWERS ])
+    policy = Policy.create!(evaluation: evaluation, grade_fraction: 1, judge_call_cap: 10).transition!("active", open_ingest_acknowledged: true)
+    assert_nil policy.provider_ack_at, "a rules-only evaluation asks nobody about the judge's provider"
+
+    evaluation.update!(criteria: [ ANSWERS, CORRECT ], judge_kind: "llm")
+    trace = reply_trace
+    judge = counting_judge
+    with_judge(judge) { perform_enqueued_jobs(only: AutoJob) }
+    assert_empty judge.prompts
+    assert_equal 0, auto_results(trace).count
+    assert_equal [ "paused", "acknowledgement_required" ], policy.reload.then { |row| [ row.state, row.pause_reason ] }
+
+    error = assert_raises(Policy::Refused) { with_judge(judge) { policy.transition!("active") } }
+    assert_equal "acknowledgement_required", error.code
+    with_judge(judge) { policy.transition!("active", acknowledged: true) }
+    trace = reply_trace
+    with_judge(judge) { perform_enqueued_jobs(only: AutoJob) }
+    assert_equal [ "complete", "passed" ], auto_results(trace).sole.then { |result| [ result.status, result.outcome ] }
+    assert_equal 1, judge.prompts.size
+
+    rules = support_evaluation(mirrored_support_agent, [ ANSWERS ])
+    capped = active_policy(rules, grade_fraction: 1, judge_call_cap: 0)
+    rules.update!(criteria: [ ANSWERS, CORRECT ], judge_kind: "llm")
+    trace = reply_trace
+    with_judge(judge) { AutoJob.perform_now(trace.id, capped.id) }
+    assert_equal 1, judge.prompts.size
+    assert_equal [ "paused", "judge_call_cap_zero" ], capped.reload.then { |row| [ row.state, row.pause_reason ] }
+  end
+
+  test "a policy is paused rather than let its judge move onto the host's credentials" do
+    mine, = two_tenants
+    agent = tenant_agent(mine)
+    host = { anthropic: { access_token: "synthetic-host" }, openai: { access_token: "synthetic-host" } }
+    own_key = -> { ActionAgent::ProviderKey.create!(provider: "anthropic", account_id: mine.id, credential: "synthetic-tenant-key") }
+    judge = counting_judge
+    paused = lambda do |policy, change|
+      trace = reply_trace(service: "tenant-#{mine.id}")
+      AutoJob.perform_now(trace.id, policy.id)
+      assert_equal 0, auto_results(trace).count, change
+      assert_equal [ "paused", "judge_on_host_credentials" ], policy.reload.then { |row| [ row.state, row.pause_reason ] }, change
+    end
+
+    ActiveAgent.stub(:configuration, host) do
+      with_judge(judge) do
+        rules = support_evaluation(agent, [ ANSWERS ])
+        added = active_policy(rules, grade_fraction: 1, judge_call_cap: 100)
+        rules.update!(criteria: [ ANSWERS, CORRECT ], judge_kind: "llm")
+        paused.call(added, "a judge criterion added after enabling")
+
+        key = own_key.call
+        keyed = active_policy(support_evaluation(agent, [ CORRECT ]), grade_fraction: 1, judge_call_cap: 10)
+        key.destroy!
+        paused.call(keyed, "the owner's provider key removed")
+
+        ActionAgent.trace_grading_on_host_credentials = true
+        allowed = active_policy(support_evaluation(agent, [ CORRECT ]), grade_fraction: 1, judge_call_cap: 10)
+        ActionAgent.trace_grading_on_host_credentials = false
+        paused.call(allowed, "the host's permission withdrawn")
+      end
+
+      replacing_methods(ActionAgent::TraceGrader, judge_class: -> { judge }) do
+        own_key.call
+        pinned = support_evaluation(agent, [ CORRECT ], judge_model: "anthropic/claude-haiku-4-5")
+        repinned = active_policy(pinned, grade_fraction: 1, judge_call_cap: 10)
+        patch "#{API}/evaluations/#{pinned.id}", params: { evaluation: { judge_model: "openai/gpt-4o-mini" } }, as: :json
+        assert_response :ok
+        paused.call(repinned, "the judge pinned to a provider only the host has a key for")
+      end
+    end
+    assert_empty judge.prompts
+  ensure
+    ActionAgent.trace_grading_on_host_credentials = false
+  end
+
   test "the result cap bounds the results of a period" do
     policy = rules_policy(support_agent, result_cap: 2)
     traces = 3.times.map { reply_trace }

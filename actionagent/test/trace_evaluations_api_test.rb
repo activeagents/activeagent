@@ -123,7 +123,7 @@ class TraceEvaluationsApiTest < ActionDispatch::IntegrationTest
   # with a judge that raises, so its judge criterion can be retried.
   def failed_auto_result(criteria)
     evaluation = support_evaluation(support_agent, criteria)
-    policy = Policy.create!(evaluation: evaluation, judge_call_cap: 10).tap { |row| row.update_columns(state: "active") }
+    policy = Policy.create!(evaluation: evaluation, judge_call_cap: 10).tap { |row| row.update_columns(state: "active", provider_ack_at: Time.current) }
     result = claimed(reply_trace, evaluation, source: "auto", policy: policy)
     with_judge(counting_judge(raises: JudgeDown)) { Job.perform_now(result.id) }
     assert_equal "judge_error", rows(result)["correct"].state
@@ -637,6 +637,39 @@ class TraceEvaluationsApiTest < ActionDispatch::IntegrationTest
                  "the policy it was graded under is still shown once the policy is gone"
     assert_equal [ [ nil, nil, snapshot ] ], options_for(ActionAgent::TelemetryTrace.find(orphaned.telemetry_trace_id))["results"]
       .select { |row| row["id"] == orphaned.id }.map { |row| row.values_at("policy_id", "policy_state", "policy") }
+  end
+
+  test "retry of an automatic result does not ask the judge on the host's credentials once the host withdraws them" do
+    ActionAgent.user_class = "User"
+    ActionAgent.account_class = "User"
+    ActionAgent.multi_tenant = true
+    ActionAgent.trace_model_class = "TraceEvaluationsApiTest::TenantTrace"
+    mine = User.create!(email: "mine-#{SecureRandom.hex(3)}@example.com", name: "Mine", age: 30)
+    ActionAgent.current_account_resolver = ->(_controller) { mine }
+    agent = ActionAgent::Agent.create!(name: "Support", agent_class_name: "SupportAgent", provider: "openai", model: "gpt-4o-mini", user_id: mine.id)
+    evaluation = support_evaluation(agent, [ CORRECT ])
+    judge = counting_judge(raises: JudgeDown)
+
+    ActiveAgent.stub(:configuration, { anthropic: { access_token: "synthetic-host" } }) do
+      with_judge(judge) do
+        ActionAgent.trace_grading_on_host_credentials = true
+        policy = active_policy(evaluation, grade_fraction: 1, judge_call_cap: 10)
+        result = claimed(reply_trace(service: "tenant-#{mine.id}"), evaluation, source: "auto", policy: policy)
+        Job.perform_now(result.id)
+        assert_equal [ "judge_error", 1 ], [ rows(result)["correct"].state, judge.prompts.size ]
+
+        ActionAgent.trace_grading_on_host_credentials = false
+        retry_result(result)
+        assert_response :accepted
+        perform_enqueued_jobs(only: Job)
+
+        assert_equal 1, judge.prompts.size, "the judge is not asked again on the host's credentials"
+        assert_equal [ "paused", "judge_on_host_credentials" ], policy.reload.then { |row| [ row.state, row.pause_reason ] }
+        assert_equal [ "pending", "judge_error" ], [ result.reload.status, rows(result)["correct"].state ]
+      end
+    end
+  ensure
+    ActionAgent.trace_grading_on_host_credentials = false
   end
 
   test "a retry does not take a result a grading job claimed after it was read" do

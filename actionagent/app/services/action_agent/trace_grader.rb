@@ -468,8 +468,11 @@ module ActionAgent
     # Decides an llm_judge criterion: the answer must be readable and not
     # empty, the judge ready, the host's quota open, the result under its
     # call limit and, for an automatic result, the policy's budget open.
-    # Only then is the judge asked. A row being decided again is replaced
-    # only when the judge was asked (+redeciding+ answers nil otherwise).
+    # Only then is the judge asked. An automatic result's policy whose
+    # judge may no longer be asked (TraceEvaluationPolicy#judge_refusal) is
+    # paused before the host's quota is asked, and the result given back. A
+    # row being decided again is replaced only when the judge was asked
+    # (+redeciding+ answers nil otherwise).
     def judge_criterion(criterion, inputs, redeciding)
       if @last_pass
         return redeciding ? nil : attempts_exhausted(@inputs_error)
@@ -482,6 +485,7 @@ module ActionAgent
       if (reason = judge_ready)
         return refuse(redeciding, unscorable("judge_unavailable", sentence(reason), {}))
       end
+      pause_unaskable_policy! if @result.source == "auto"
       if (denial = host_denial)
         return refuse(redeciding, unscorable("quota_denied", "The host's quota does not allow the judge call: #{sentence(denial_text(denial))}", {}))
       end
@@ -504,6 +508,16 @@ module ActionAgent
       end
 
       judge(criterion, answer, period)
+    end
+
+    # Pauses the automatic result's policy when its judge may no longer be
+    # asked, and gives the result back, before the host's quota is asked
+    # about a call that would not be made. A policy no longer active is
+    # left to the reservation.
+    def pause_unaskable_policy!
+      policy = result_policy
+      reason = policy&.judge_refusal(judge: judge_status)
+      release_for_pause! if reason && policy.pause_for!(reason)
     end
 
     def refuse(redeciding, decision)

@@ -177,6 +177,25 @@ module ActionAgent
       activation_refusal_with_detail(acknowledged: acknowledged, open_ingest_acknowledged: open_ingest_acknowledged, judge: judge)&.first
     end
 
+    # Why the judge may not be asked for this policy now, or nil: the
+    # judge's part of #activation_refusal (judge_unavailable,
+    # judge_call_cap_zero, judge_on_host_credentials, cost_cap_unpriced or
+    # acknowledgement_required), with no acknowledgement given now. Nil
+    # when the evaluation does not ask the judge.
+    #
+    # An active policy is held to these whenever its judge is about to be
+    # asked, not only when it is enabled: meanwhile the evaluation may have
+    # taken a judge criterion, its judge may have been pinned to another
+    # model, the owner's provider key may have been removed, or the host
+    # may have withdrawn its permission.
+    #
+    # @param judge [Hash, nil] TraceGrader.judge_status of the evaluation,
+    #   when the caller already has it
+    # @return [String, nil]
+    def judge_refusal(judge: nil)
+      judge_refusal_with_detail(judge, acknowledged: false)&.first
+    end
+
     # Moves the policy to state +to+ and saves it. A move to active is
     # checked first (#activation_refusal). A first activation, or one after
     # the policy was disabled, starts a new activation (activated_at); a
@@ -220,7 +239,7 @@ module ActionAgent
     end
 
     # Pauses an active policy because it can no longer grade, keeping why
-    # (+reason+: evaluation_incompatible or judge_unavailable). One
+    # (+reason+: evaluation_incompatible, or a #judge_refusal code). One
     # conditional statement, so a policy an operator moved meanwhile is
     # left as they left it.
     #
@@ -269,16 +288,23 @@ module ActionAgent
       return [ "incompatible", compatibility ] if compatibility
       return [ "agent_class_mismatch", evaluation.agent.agent_class_name ] if agent_class_mismatch?
 
-      if evaluation.llm_criteria.any?
-        judge ||= TraceGrader.judge_status(evaluation)
-        return [ "judge_unavailable", judge[:reason] ] unless judge[:ready]
-        return [ "judge_call_cap_zero", nil ] if judge_call_cap.to_i.zero?
-        return [ "judge_on_host_credentials", nil ] if host_credentials_refused?(judge)
-        return [ "cost_cap_unpriced", judge[:model] ] if cost_cap_usd.present? && !judge[:priced]
-        return [ "acknowledgement_required", nil ] if provider_ack_at.nil? && !acknowledged
-      end
+      refusal = judge_refusal_with_detail(judge, acknowledged: acknowledged)
+      return refusal if refusal
       return [ "open_ingest_acknowledgement_required", nil ] if self.class.open_ingest? && open_ingest_ack_at.nil? && !open_ingest_acknowledged
       return [ "inline_queue_adapter", nil ] if self.class.inline_queue?
+
+      nil
+    end
+
+    def judge_refusal_with_detail(judge, acknowledged:)
+      return nil unless evaluation.llm_criteria.any?
+
+      judge ||= TraceGrader.judge_status(evaluation)
+      return [ "judge_unavailable", judge[:reason] ] unless judge[:ready]
+      return [ "judge_call_cap_zero", nil ] if judge_call_cap.to_i.zero?
+      return [ "judge_on_host_credentials", nil ] if host_credentials_refused?(judge)
+      return [ "cost_cap_unpriced", judge[:model] ] if cost_cap_usd.present? && !judge[:priced]
+      return [ "acknowledgement_required", nil ] if provider_ack_at.nil? && !acknowledged
 
       nil
     end

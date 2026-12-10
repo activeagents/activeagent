@@ -98,8 +98,12 @@ class TraceGraderTest < ActiveSupport::TestCase
     result.criterion_results.reload.index_by(&:criterion_key)
   end
 
+  # An active policy as an activation that passed its checks leaves it,
+  # the provider acknowledged, without asking the judge to be ready.
   def active_policy(evaluation, **attributes)
-    Policy.create!(evaluation: evaluation, judge_call_cap: 10, **attributes).tap { |policy| policy.update_columns(state: "active") }
+    Policy.create!(evaluation: evaluation, judge_call_cap: 10, **attributes).tap do |policy|
+      policy.update_columns(state: "active", provider_ack_at: Time.current)
+    end
   end
 
   # An automatic result of +criteria+ on a new trace, under an active policy.
@@ -484,7 +488,10 @@ class TraceGraderTest < ActiveSupport::TestCase
     previous = ActionAgent.usage_recorder
     ActionAgent.usage_recorder = ->(owner, kind, quantity) { recorded << [ owner, kind, quantity ] }
 
-    result, policy = auto_result([ CORRECT ], cost_cap_usd: 1)
+    # A cost cap holds only with a priced judge model.
+    evaluation = support_evaluation(support_agent, [ CORRECT ], judge_model: "claude-haiku-4-5")
+    policy = active_policy(evaluation, cost_cap_usd: 1)
+    result = claimed(reply_trace, evaluation, source: "auto", policy: policy)
     with_judge(counting_judge(raises: JudgeDown)) { Grader.call(result) }
 
     assert_equal 1, result.reload.judge_calls
@@ -887,6 +894,35 @@ class TraceGraderTest < ActiveSupport::TestCase
       assert_row rows(result)["polite"], "unscorable", reason: "policy_inactive"
       assert_equal 1, judge.prompts.size
     end
+  end
+
+  test "a policy whose judge may no longer be asked is paused, and its result given back" do
+    result, policy = auto_result([ ANSWERS, CORRECT ])
+    policy.update_columns(provider_ack_at: nil)
+    judge = counting_judge
+    asked = 0
+    previous = ActionAgent.quota_checker
+    ActionAgent.quota_checker = ->(_owner, kind) { asked += 1 if kind == :trace_evaluation; nil }
+
+    with_judge(judge) { Grader.call(result) }
+
+    assert_empty judge.prompts
+    assert_equal 0, asked, "the host's quota is not asked about a call that is not made"
+    assert_equal [ "paused", "acknowledgement_required" ], policy.reload.then { |row| [ row.state, row.pause_reason ] }
+    result.reload
+    assert_equal [ "pending", nil, 0, 0 ], [ result.status, result.lease_token, result.attempts, result.judge_calls ]
+    assert_equal %w[answers], result.criterion_results.map(&:criterion_key)
+    assert_equal 0, policy.period_judge_calls
+
+    with_judge(judge) do
+      policy.transition!("active", acknowledged: true, open_ingest_acknowledged: true)
+      Grader.call(result)
+    end
+    assert_equal [ "complete", "passed" ], [ result.reload.status, result.outcome ]
+    assert_equal 1, judge.prompts.size
+    assert_equal 1, asked
+  ensure
+    ActionAgent.quota_checker = previous
   end
 
   test "a manual result ignores the policy's counters" do

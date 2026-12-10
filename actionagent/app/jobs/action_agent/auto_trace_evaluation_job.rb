@@ -8,8 +8,10 @@ module ActionAgent
   # checked is checked again, and the job stops, writing nothing, when the
   # policy is gone or no longer active, the trace is gone or no longer its
   # agent's, or the trace is not eligible. A policy that can no longer grade
-  # at all (its evaluation was archived, its judge lost its credentials) is
-  # paused with the reason, so it stops costing a job per trace.
+  # at all (its evaluation was archived, its judge lost its credentials), or
+  # whose judge may no longer be asked on the terms it was enabled on
+  # (TraceEvaluationPolicy#judge_refusal), is paused with the reason, so it
+  # stops costing a job per trace.
   #
   # Otherwise the job takes one result of the period from the policy's
   # budget (unless the trace already has its automatic result), creates or
@@ -74,15 +76,15 @@ module ActionAgent
     private
 
     # Whether the policy's evaluation can still grade traces, and its judge
-    # can still be asked when it needs one. Pauses the policy with the
+    # may still be asked when it needs one. Pauses the policy with the
     # reason when not.
     def can_grade?(policy, evaluation)
       if TraceGrading::Compatibility.refusal(evaluation)
         policy.pause_for!("evaluation_incompatible")
         return false
       end
-      if evaluation.llm_criteria.any? && !TraceGrader.judge_status(evaluation)[:ready]
-        policy.pause_for!("judge_unavailable")
+      if (reason = policy.judge_refusal)
+        policy.pause_for!(reason)
         return false
       end
 
