@@ -25,11 +25,22 @@ let respond = () => ({ status: 200, body: {} });
 const DIGEST = '9f2c1a7b3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8';
 const POLICY_PATH = '/api/evaluations/3/trace_policy';
 
+const NO_PROVIDER = 'No provider has credentials for the judge (add a provider API key in Settings)';
+
+// The readiness of a rules-only evaluation on a dashboard with no provider
+// key: the judge is not needed, and, with no provider, neither ready nor
+// priced.
 const readiness = (overrides = {}) => ({
-  refusal: null, evaluation_archived: false, judge_calls_per_trace: 1,
-  judge: { needed: false, ready: true, provider: null, model: null, model_source: null, priced: true, credentials: null, reason: null },
+  refusal: null, evaluation_archived: false, judge_calls_per_trace: 0,
+  judge: { needed: false, ready: false, provider: null, model: null, model_source: null, priced: false, credentials: null, reason: NO_PROVIDER },
   actions: ['reply', 'title'], recent_reported: 412,
-  inline_queue: false, open_ingest: false, trigger_installed: true, match_stale: false,
+  inline_queue: false, open_ingest: false, match_stale: false,
+  ...overrides,
+});
+
+// A judge the evaluation asks, ready on the account's own key, with a price.
+const readyJudge = (overrides = {}) => ({
+  needed: true, ready: true, provider: 'anthropic', model: 'claude-haiku-4-5', model_source: 'evaluation', priced: true, credentials: 'owner', reason: null,
   ...overrides,
 });
 
@@ -232,7 +243,7 @@ test('settings are sent one at a time', async () => {
 });
 
 test('enabling sends the acknowledgements only when their boxes are ticked', async () => {
-  const judge = { needed: true, ready: true, provider: 'anthropic', model: 'claude-haiku-4-5', model_source: 'evaluation', priced: true, credentials: 'owner', reason: null };
+  const judge = readyJudge();
   const refuseWithout = (key, code) => (url, init = {}) => {
     if ((init.method || 'GET') === 'PUT' && !JSON.parse(init.body).policy[key]) return { status: 422, body: { error: 'refused', code } };
     return policyServer(policyBody({ ready: { judge, open_ingest: key === 'acknowledge_open_ingest' } }))(url, init);
@@ -268,15 +279,16 @@ test('enabling sends the acknowledgements only when their boxes are ticked', asy
 });
 
 test('a saved policy shows its usage, when it resets and which cap was reached', async () => {
-  respond = policyServer(policyBody({ policy: savedPolicy({ state: 'active' }) }));
+  respond = policyServer(policyBody({ policy: savedPolicy({ state: 'active' }), ready: { judge: readyJudge(), judge_calls_per_trace: 1 } }));
   await openPanel();
   const period = container.querySelector('[data-testid="trace-policy-period"]').textContent;
   assert.match(period, /37 of 200 judge calls used today/);
   assert.match(period, /resets 00:00 UTC/);
+  assert.match(period, /37 of 1,000 results · \$0\.0148 spent/);
   assert.equal(Boolean(container.querySelector('[data-testid="trace-policy-exhausted"]')), false);
   await unmount();
 
-  respond = policyServer(policyBody({ policy: savedPolicy({ state: 'active', cap_period: 'month', period: { ...savedPolicy().period, ends_at: '2027-01-01T00:00:00Z' } }) }));
+  respond = policyServer(policyBody({ policy: savedPolicy({ state: 'active', cap_period: 'month', period: { ...savedPolicy().period, ends_at: '2027-01-01T00:00:00Z' } }), ready: { judge: readyJudge() } }));
   await openPanel();
   assert.match(container.querySelector('[data-testid="trace-policy-period"]').textContent, /37 of 200 judge calls used this month · resets 2027-01-01 00:00 UTC/);
   await unmount();
@@ -315,9 +327,10 @@ test('each readiness problem is its own warning line', async () => {
     [{ open_ingest: true }, 'open_ingest', /ingest endpoint takes traces without a key/],
     [{ inline_queue: true }, 'inline_queue', /Jobs run inline/],
     [{ evaluation_archived: true }, 'evaluation_archived', /archived/],
-    [{ judge: { ...readiness().judge, needed: true, ready: false, reason: 'No provider key' } }, 'judge_not_ready', /The judge is not ready: No provider key/],
-    [{ judge: { ...readiness().judge, needed: true, provider: 'anthropic', model: 'claude-haiku-4-5', credentials: 'host' } }, 'judge_on_host_credentials', /host's provider credentials/],
-    [{ judge: { ...readiness().judge, needed: true, provider: 'anthropic', model: 'unpriced-model', priced: false } }, 'judge_unpriced', /unpriced-model\) has no known price/],
+    // With no provider there is no model to price: only the judge not being ready is named.
+    [{ judge: { ...readiness().judge, needed: true } }, 'judge_not_ready', /The judge is not ready: No provider has credentials for the judge/],
+    [{ judge: readyJudge({ credentials: 'host' }) }, 'judge_on_host_credentials', /runs on the provider key in this dashboard's configuration/],
+    [{ judge: readyJudge({ model: 'unpriced-model', priced: false }) }, 'judge_unpriced', /unpriced-model\) has no known price/],
     [{ recent_reported: 0 }, 'recent_reported', /None of this agent's last 500 traces was reported by an application\. Dashboard runs are not graded automatically/],
     [{ trigger_installed: false }, 'trigger_installed', /never reach automatic grading/],
     [{ match_stale: true }, 'match_stale', /The agent's class name changed\. Save the policy to follow it/],
@@ -340,6 +353,46 @@ test('each readiness problem is its own warning line', async () => {
   respond = policyServer(policyBody());
   await openPanel();
   assert.equal(container.querySelectorAll('[data-warning]').length, 0, 'a ready evaluation has no warnings');
+  await unmount();
+
+  // Only a multi-tenant dashboard has accounts whose own keys the host's
+  // differ from.
+  window.ACTIVE_AGENT_DASHBOARD = { mountPath: '/dashboard', meta: { multiTenant: true } };
+  try {
+    respond = policyServer(policyBody({ ready: { judge: readyJudge({ credentials: 'host' }) } }));
+    await openPanel();
+    const line = container.querySelector('[data-warning="judge_on_host_credentials"]').textContent;
+    assert.match(line, /The judge \(anthropic claude-haiku-4-5\) runs on the host's provider credentials, not this account's\./);
+  } finally {
+    window.ACTIVE_AGENT_DASHBOARD = { mountPath: '/dashboard' };
+  }
+});
+
+test('a never-saved policy names only the refusals the first Enable would meet', async () => {
+  // Before the first save the API decides the refusal for a policy with a
+  // judge call cap of 0; the form sends 100.
+  const firstEnable = readiness({
+    refusal: 'judge_call_cap_zero', judge_calls_per_trace: 1, actions: [], recent_reported: 412,
+    judge: readyJudge({ model: null, model_source: 'provider_default', priced: false }),
+  });
+  respond = policyServer({ ...policyBody({ policy: null }), readiness: firstEnable });
+  await openPanel();
+  assert.doesNotMatch(container.textContent, /Enabling now would be refused/);
+  await type(field('Judge calls per period'), '0');
+  assert.match(container.textContent, new RegExp(`Enabling now would be refused: ${refusalSentence('judge_call_cap_zero').replace(/[.()]/g, '\\$&')}`));
+  await unmount();
+
+  // A saved policy's own cap of 0 is named as it is.
+  respond = policyServer({ ...policyBody({ policy: savedPolicy({ judge_call_cap: 0 }) }), readiness: firstEnable });
+  await openPanel();
+  assert.match(container.textContent, /Enabling now would be refused: The judge call cap is 0/);
+  await unmount();
+
+  // The judge cannot be asked: the line says why, as the API does.
+  respond = policyServer({ ...policyBody({ policy: null }), readiness: readiness({ refusal: 'judge_unavailable', judge_calls_per_trace: 1, judge: { ...readiness().judge, needed: true } }) });
+  await openPanel();
+  assert.match(container.textContent, /Enabling now would be refused: The evaluation asks the judge, and the judge cannot be asked: No provider has credentials for the judge \(add a provider API key in Settings\)\./);
+  assert.doesNotMatch(container.textContent, /No judge is configured/);
 });
 
 test('without permission the form is read-only and says so', async () => {
@@ -382,6 +435,29 @@ test('a refused save shows its sentence beside Save', async () => {
   await press('Enable');
   assert.equal(container.querySelector('[data-testid="trace-policy-notice"]').textContent,
     `${refusalSentence('incompatible')} ${refusalSentence('scenario_suite')}`);
+  await unmount();
+
+  // A judge that cannot be asked, though one is configured: the reason the
+  // API gives is the fix.
+  respond = (url, init = {}) => ((init.method || 'GET') === 'PUT'
+    ? { status: 422, body: { error: 'The evaluation asks the judge, and the judge cannot be asked.', code: 'judge_unavailable', detail: 'A judge signed in through a local CLI does not grade saved traces' } }
+    : { status: 200, body: policyBody({ ready: { judge: readyJudge() } }) });
+  await openPanel();
+  await view.act(async () => field('Send captured answers to the judge').click());
+  await press('Enable');
+  assert.equal(container.querySelector('[data-testid="trace-policy-notice"]').textContent,
+    'The evaluation asks the judge, and the judge cannot be asked: A judge signed in through a local CLI does not grade saved traces.');
+});
+
+test('a rules-only evaluation shows no judge budget', async () => {
+  const policy = savedPolicy({ state: 'active', judge_call_cap: 0, period: { ...savedPolicy().period, judge_calls: 0, cost_usd: '0.0', results: 4 } });
+  respond = policyServer(policyBody({ policy }));
+  await openPanel();
+  const period = container.querySelector('[data-testid="trace-policy-period"]').textContent;
+  assert.doesNotMatch(period, /judge calls/);
+  assert.doesNotMatch(period, /spent/);
+  assert.match(period, /resets 00:00 UTC/);
+  assert.match(period, /4 of 1,000 results/);
 });
 
 test('a second press while a change is in flight sends nothing, and an answer after unmount is dropped', async () => {

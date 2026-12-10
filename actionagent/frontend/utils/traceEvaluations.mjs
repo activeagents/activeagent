@@ -90,7 +90,7 @@ const REFUSALS = {
   // A policy that cannot be enabled.
   incompatible: 'The evaluation cannot grade traces.',
   agent_class_mismatch: "The agent's class name does not end in \"Agent\", so its traces cannot be matched.",
-  judge_unavailable: 'No judge is configured for this evaluation.',
+  judge_unavailable: 'The evaluation asks the judge, and the judge cannot be asked.',
   judge_call_cap_zero: 'The judge call cap is 0; allow at least one call per period.',
   judge_on_host_credentials: "The judge would run on the host's credentials, which this dashboard does not allow.",
   cost_cap_unpriced: "A cost cap needs a priced judge model, and this judge's model has no known price.",
@@ -196,6 +196,31 @@ export const criterionPreview = (criterion) => {
 // The first 12 characters of an evaluation version's digest.
 export const shortVersion = (digest) => String(digest || '').slice(0, 12);
 
+// A score as stored: three places. Fewer would round a failed criterion's
+// 0.699 up to the 0.70 pass mark.
+export const scoreText = (score) => {
+  if (score == null || score === '') return '—';
+  const value = Number(score);
+  return Number.isFinite(value) ? value.toFixed(3) : '—';
+};
+
+// The button a result card offers, if any: 'grade_again' for a manual result
+// whose trace changed, 'retry' for a result the API calls retryable. Only a
+// finished result offers one. A result still pending is already queued, and
+// for a manual one a job that never ran is picked up by pressing Evaluate
+// again. Nothing is offered where the API would refuse every press: without
+// the permission to grade, on a result of an older version of its evaluation
+// (Evaluate grades the current one), or on an automatic result whose policy
+// is not active.
+export const resultAction = (result, { canEvaluate = true } = {}) => {
+  if (!result || !canEvaluate) return null;
+  if (result.status !== 'complete') return null;
+  if (result.evaluation?.current === false) return null;
+  if (result.source === 'manual' && result.trace?.changed) return 'grade_again';
+  if (result.source === 'auto' && result.policy_state !== 'active') return null;
+  return result.retryable ? 'retry' : null;
+};
+
 const utcDay = (date) => date.toISOString().slice(0, 10);
 
 // The report's default range: the seven UTC days ending today, inclusive.
@@ -261,16 +286,46 @@ export const EXHAUSTED_CODES = Object.keys(EXHAUSTED);
 
 export const exhaustedSentence = (code) => EXHAUSTED[code] || 'A cap for this period was reached.';
 
+// The sentence for a refusal to enable a policy, with the detail the API
+// sends beside some codes: the evaluation's own refusal for incompatible, and
+// why the judge cannot be asked for judge_unavailable.
+export const policyRefusalSentence = (code, detail) => {
+  if (code === 'incompatible' && detail && REFUSALS[detail]) return `${REFUSALS.incompatible} ${REFUSALS[detail]}`;
+  if (code === 'judge_unavailable' && typeof detail === 'string' && detail.trim()) {
+    return `${REFUSALS.judge_unavailable.replace(/\.$/, '')}: ${detail.trim().replace(/\.$/, '')}.`;
+  }
+  return refusalSentence(code);
+};
+
 // The sentence for a refused policy change: a denied permission, a refusal
-// that names the evaluation's own refusal, values out of range with the
-// server's list, or any other code.
+// that carries its detail, values out of range with the server's list, or
+// any other code.
 export const policyAnswerSentence = (status, body = {}) => {
   if (status === 403) return POLICY_PERMISSION_SENTENCE;
-  if (body?.code === 'incompatible' && body.detail && REFUSALS[body.detail]) return `${REFUSALS.incompatible} ${REFUSALS[body.detail]}`;
+  if (body?.code === 'incompatible' && body.detail && REFUSALS[body.detail]) return policyRefusalSentence(body.code, body.detail);
+  if (body?.code === 'judge_unavailable' && typeof body.detail === 'string' && body.detail.trim()) {
+    return policyRefusalSentence(body.code, body.detail);
+  }
   if (body?.code === 'invalid' && Array.isArray(body.errors) && body.errors.length) {
     return `${REFUSALS.invalid.replace(/\.$/, '')}: ${body.errors.join('; ')}.`;
   }
   return answerSentence(status, body);
+};
+
+// Refusals the acknowledgement boxes already explain.
+const ACKNOWLEDGED_BY_BOXES = ['acknowledgement_required', 'open_ingest_acknowledgement_required'];
+
+// The refusal the panel names before the operator presses Enable, or null.
+// None while the policy is active, and none the acknowledgement boxes
+// already explain. Before the first save the API decides readiness.refusal
+// for a policy with the columns' defaults, whose judge call cap is 0; the
+// first Enable sends the form's cap instead, so judge_call_cap_zero applies
+// only while the form's cap is 0 too.
+export const enableRefusal = (readiness = {}, { state = 'disabled', policy = null, judgeCallCap } = {}) => {
+  const code = readiness?.refusal;
+  if (!code || state === 'active' || ACKNOWLEDGED_BY_BOXES.includes(code)) return null;
+  if (!policy && code === 'judge_call_cap_zero' && Number(judgeCallCap) > 0) return null;
+  return code;
 };
 
 // What the form shows before a policy is first saved.
@@ -347,8 +402,11 @@ export const resetLine = (policy) => {
 };
 
 // One line per readiness problem an operator should know about before
-// enabling, or while the policy runs.
-export const policyWarnings = (readiness = {}) => {
+// enabling, or while the policy runs. +multiTenant+ says whether the
+// dashboard serves many accounts (the page's meta.multiTenant): there a judge
+// on the host's credentials runs on a key that is not the account's own;
+// on a single-tenant install it is simply the key in the configuration.
+export const policyWarnings = (readiness = {}, { multiTenant = false } = {}) => {
   const lines = [];
   const judge = readiness.judge || {};
   const judgeName = [judge.provider, judge.model].filter(Boolean).join(' ') || 'the judge';
@@ -363,9 +421,15 @@ export const policyWarnings = (readiness = {}) => {
     lines.push({ key: 'judge_not_ready', text: `The judge is not ready${judge.reason ? `: ${judge.reason}` : ''}. Add a provider key or pin a judge model.` });
   }
   if (judge.needed && judge.credentials === 'host') {
-    lines.push({ key: 'judge_on_host_credentials', text: `The judge (${judgeName}) runs on the host's provider credentials, not this account's.` });
+    lines.push({
+      key: 'judge_on_host_credentials',
+      text: multiTenant
+        ? `The judge (${judgeName}) runs on the host's provider credentials, not this account's.`
+        : `The judge (${judgeName}) runs on the provider key in this dashboard's configuration.`,
+    });
   }
-  if (judge.needed && judge.priced === false) {
+  // A judge that is not ready has no model to price: the line above says so.
+  if (judge.needed && judge.ready !== false && judge.priced === false) {
     lines.push({ key: 'judge_unpriced', text: `The judge's model (${judgeName}) has no known price: its calls are counted but their cost is not, and a cost cap cannot be set.` });
   }
   if (readiness.recent_reported === 0) {

@@ -3,6 +3,7 @@ import { Badge, Button, Glyph, MONO } from '../primitives';
 import {
   POLICY_PERMISSION_SENTENCE,
   POLICY_STATE_LABELS,
+  enableRefusal,
   exhaustedSentence,
   judgeCallsLine,
   pauseReasonSentence,
@@ -10,17 +11,14 @@ import {
   policyChanges,
   policyForm,
   policyMoves,
+  policyRefusalSentence,
   policyWarnings,
-  refusalSentence,
   resetLine,
   shortVersion,
 } from '../../../utils/traceEvaluations.mjs';
 
 const HEADERS = { 'Content-Type': 'application/json', Accept: 'application/json' };
 const STATE_TONES = { active: 'success', paused: 'warning', disabled: 'muted' };
-// Refusals the acknowledgement boxes already explain; any other refusal
-// activating would meet is named before the operator presses Enable.
-const ACKNOWLEDGED_BY_BOXES = ['acknowledgement_required', 'open_ingest_acknowledgement_required'];
 
 // Every request answers with its status and JSON body; a body that is not
 // JSON reads as empty.
@@ -162,13 +160,16 @@ function TracePolicyPanel({ evaluation }) {
   );
 
   const renderLoaded = () => {
-    const warnings = policyWarnings(readiness);
+    const warnings = policyWarnings(readiness, { multiTenant: Boolean(window.ACTIVE_AGENT_DASHBOARD?.meta?.multiTenant) });
     const actions = [...new Set([...(readiness.actions || []), ...(form.agentAction ? [form.agentAction] : [])])];
     const period = policy?.period;
     const reset = resetLine(policy);
-    const refusal = state !== 'active' && readiness.refusal && !ACKNOWLEDGED_BY_BOXES.includes(readiness.refusal)
-      ? readiness.refusal
-      : null;
+    // Any refusal activating would meet, named before the operator presses
+    // Enable.
+    const refusal = enableRefusal(readiness, { state, policy, judgeCallCap: form.judgeCallCap });
+    // A rules-only evaluation never asks the judge, so its judge caps and
+    // cost do not apply.
+    const judgeNeeded = judge.needed !== false;
 
     return (
       <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
@@ -220,7 +221,7 @@ function TracePolicyPanel({ evaluation }) {
         {state === 'active' && (
           <span style={muted} data-testid="trace-policy-pause-help">Traces already queued for grading are dropped, not graded later.</span>
         )}
-        {refusal && <span style={{ ...cell, color: 'var(--color-text-secondary)' }}>Enabling now would be refused: {refusalSentence(refusal)}</span>}
+        {refusal && <span style={{ ...cell, color: 'var(--color-text-secondary)' }}>Enabling now would be refused: {policyRefusalSentence(refusal, refusal === 'judge_unavailable' ? judge.reason : null)}</span>}
 
         {(askProviderAck || askIngestAck) && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -257,14 +258,16 @@ function TracePolicyPanel({ evaluation }) {
 
         {policy && period && (
           <div data-testid="trace-policy-period" style={{ display: 'flex', flexDirection: 'column', gap: 2, ...cell }}>
-            <span>
-              {judgeCallsLine(policy)}{reset ? ` · ${reset}` : ''}
-            </span>
+            {(judgeNeeded || reset) && (
+              <span>
+                {[judgeNeeded && judgeCallsLine(policy), reset].filter(Boolean).join(' · ')}
+              </span>
+            )}
             <span style={muted}>
               {Number(period.results || 0).toLocaleString('en-US')} of {Number(policy.result_cap || 0).toLocaleString('en-US')} results
-              {period.cost_usd != null && ` · $${Number(period.cost_usd).toFixed(4)} spent`}
-              {policy.cost_cap_usd != null && ` of $${Number(policy.cost_cap_usd).toFixed(2)}`}
-              {period.unpriced_calls > 0 && ` · ${period.unpriced_calls} unpriced`}
+              {judgeNeeded && period.cost_usd != null && ` · $${Number(period.cost_usd).toFixed(4)} spent`}
+              {judgeNeeded && policy.cost_cap_usd != null && ` of $${Number(policy.cost_cap_usd).toFixed(2)}`}
+              {judgeNeeded && period.unpriced_calls > 0 && ` · ${period.unpriced_calls} unpriced`}
             </span>
             {period.exhausted && (
               <span role="status" data-testid="trace-policy-exhausted" style={{ color: 'var(--color-error)' }}>{exhaustedSentence(period.exhausted)}</span>

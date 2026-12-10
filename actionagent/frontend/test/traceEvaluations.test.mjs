@@ -14,11 +14,17 @@ import {
   causeSentence,
   criterionPreview,
   defaultRange,
+  enableRefusal,
   inputLine,
   outcomeTone,
+  policyAnswerSentence,
+  policyRefusalSentence,
+  policyWarnings,
   reasonSentence,
   refusalSentence,
   reportQuery,
+  resultAction,
+  scoreText,
   shortVersion,
   tracePath,
   traceAnswers,
@@ -172,4 +178,76 @@ test('versions, ranges, report queries and trace links', () => {
   assert.equal(reportQuery({}), '/api/trace_evaluations');
 
   assert.equal(tracePath('5f0c2b7d9e8a4c1b'), '/traces?trace=5f0c2b7d9e8a4c1b');
+});
+
+test('scores read to three places, so a failed 0.699 never reads as the 0.70 pass mark', () => {
+  assert.equal(scoreText(0.699), '0.699');
+  assert.equal(scoreText(1.0), '1.000');
+  assert.equal(scoreText(0.7), '0.700');
+  assert.equal(scoreText('0.25'), '0.250');
+  assert.equal(scoreText(null), '—');
+  assert.equal(scoreText(undefined), '—');
+  assert.equal(scoreText('not a number'), '—');
+});
+
+test('a result card offers Retry or Grade again only where the API would take it', () => {
+  const done = (overrides = {}) => ({
+    source: 'manual', status: 'complete', retryable: true, policy_state: null,
+    evaluation: { current: true }, trace: { changed: false }, ...overrides,
+  });
+  assert.equal(resultAction(done()), 'retry');
+  assert.equal(resultAction(done({ retryable: false })), null);
+  assert.equal(resultAction(done({ retryable: false, trace: { changed: true } })), 'grade_again');
+  // A result no job holds yet is retryable to the API, but it is queued.
+  assert.equal(resultAction(done({ status: 'pending' })), null);
+  assert.equal(resultAction(done({ status: 'running', trace: { changed: true } })), null);
+  // Refused every time: an older version, no permission, a policy not active.
+  assert.equal(resultAction(done({ evaluation: { current: false } })), null);
+  assert.equal(resultAction(done({ evaluation: { current: false }, trace: { changed: true } })), null);
+  assert.equal(resultAction(done(), { canEvaluate: false }), null);
+  assert.equal(resultAction(done({ trace: { changed: true } }), { canEvaluate: false }), null);
+  assert.equal(resultAction(done({ source: 'auto', policy_state: 'active' })), 'retry');
+  for (const state of ['paused', 'disabled', null]) assert.equal(resultAction(done({ source: 'auto', policy_state: state })), null, String(state));
+  // An automatic result is never graded again for a changed trace.
+  assert.equal(resultAction(done({ source: 'auto', policy_state: 'active', retryable: false, trace: { changed: true } })), null);
+  assert.equal(resultAction(null), null);
+});
+
+test('a judge that cannot be asked is refused with the reason the API gives', () => {
+  const reason = 'The installed activeagent cannot run the judge untraced; upgrade it to grade traces with a judge';
+  const expected = `The evaluation asks the judge, and the judge cannot be asked: ${reason}.`;
+  assert.equal(policyRefusalSentence('judge_unavailable', reason), expected);
+  assert.equal(policyAnswerSentence(422, { error: 'x', code: 'judge_unavailable', detail: reason }), expected);
+  assert.equal(policyAnswerSentence(422, { error: 'x', code: 'judge_unavailable', detail: null }), refusalSentence('judge_unavailable'));
+  assert.doesNotMatch(refusalSentence('judge_unavailable'), /configured/);
+  assert.equal(policyRefusalSentence('incompatible', 'scenario_suite'), `${refusalSentence('incompatible')} ${refusalSentence('scenario_suite')}`);
+  assert.equal(policyRefusalSentence('inline_queue_adapter', null), refusalSentence('inline_queue_adapter'));
+});
+
+test('the refusal named before Enable is one the first Enable would meet', () => {
+  const ready = (refusal) => ({ refusal });
+  assert.equal(enableRefusal(ready('inline_queue_adapter')), 'inline_queue_adapter');
+  assert.equal(enableRefusal(ready('inline_queue_adapter'), { state: 'active' }), null);
+  assert.equal(enableRefusal(ready('acknowledgement_required')), null);
+  assert.equal(enableRefusal(ready('open_ingest_acknowledgement_required')), null);
+  // Never saved: the API judged a cap of 0, the form sends its own.
+  assert.equal(enableRefusal(ready('judge_call_cap_zero'), { policy: null, judgeCallCap: '100' }), null);
+  assert.equal(enableRefusal(ready('judge_call_cap_zero'), { policy: null, judgeCallCap: '0' }), 'judge_call_cap_zero');
+  assert.equal(enableRefusal(ready('judge_call_cap_zero'), { policy: { judge_call_cap: 0 }, judgeCallCap: '100' }), 'judge_call_cap_zero');
+  assert.equal(enableRefusal(ready(null)), null);
+  assert.equal(enableRefusal(undefined), null);
+});
+
+test('readiness warnings say what is true of the judge', () => {
+  const keys = (readiness, options) => policyWarnings(readiness, options).map((line) => line.key);
+  const noProvider = { needed: true, ready: false, provider: null, model: null, model_source: null, priced: false, credentials: null, reason: 'No provider has credentials for the judge' };
+  assert.deepEqual(keys({ judge: noProvider }), ['judge_not_ready'], 'no model, so no price to miss');
+  const unpriced = { needed: true, ready: true, provider: 'anthropic', model: null, model_source: 'provider_default', priced: false, credentials: null, reason: null };
+  assert.deepEqual(keys({ judge: unpriced }), ['judge_unpriced']);
+  const host = { ...unpriced, model: 'claude-haiku-4-5', priced: true, credentials: 'host' };
+  const [single] = policyWarnings({ judge: host });
+  assert.doesNotMatch(single.text, /account/);
+  assert.match(single.text, /provider key in this dashboard's configuration/);
+  const [multi] = policyWarnings({ judge: host }, { multiTenant: true });
+  assert.match(multi.text, /host's provider credentials, not this account's/);
 });

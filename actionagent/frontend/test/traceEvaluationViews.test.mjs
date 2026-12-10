@@ -68,7 +68,7 @@ const resultBody = (overrides = {}) => ({
   id: 41, source: 'manual', status: 'complete', outcome: 'unscorable', score: 1.0,
   evaluation: { id: 3, name: 'Reply quality', version: DIGEST, current: true },
   trace: { id: 7, trace_id: EXTERNAL_ID, agent_action: 'reply', received_at: '2026-12-03T10:14:07Z', changed: false },
-  agent: { id: 7, name: 'SupportAgent.reply' }, agent_version: null,
+  agent: { id: 7, name: 'SupportAgent.reply' }, agent_version: { id: 7, number: 1 },
   policy_id: null, policy_state: null, policy: null,
   judge: { provider: null, model: null, calls: 0, unpriced_calls: 0, input_tokens: 0, output_tokens: 0, cost_usd: null },
   criteria: criteriaRows(), inputs: { capture: 'off', items: captureOffItems() },
@@ -83,7 +83,11 @@ const summary = (overrides = {}) => {
   return rest;
 };
 
-const pendingResult = (overrides = {}) => resultBody({ status: 'pending', outcome: null, score: null, criteria: [], completed_at: null, ...overrides });
+// A result no job has claimed yet, as the 202 to Evaluate or Retry answers
+// it: nothing read, nothing decided, and retryable, because no lease holds it.
+const PENDING = { status: 'pending', outcome: null, score: null, attempts: 0, retryable: true, completed_at: null };
+const pendingResult = (overrides = {}) => resultBody({ ...PENDING, criteria: [], inputs: null, ...overrides });
+const pendingSummary = (overrides = {}) => summary({ ...PENDING, ...overrides });
 
 before(async () => {
   ({ window } = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: 'http://localhost/dashboard' }));
@@ -184,7 +188,7 @@ test('a generation row shows only its own trace', async () => {
 test('the panel belongs to one trace', async () => {
   mock.timers.enable({ apis: ['setInterval'] });
   respond = (url) => {
-    if (url === '/api/traces/7/evaluations') return { status: 200, body: indexBody({ results: [summary({ status: 'pending', outcome: null, score: null, completed_at: null })] }) };
+    if (url === '/api/traces/7/evaluations') return { status: 200, body: indexBody({ results: [pendingSummary()] }) };
     if (url === '/api/traces/9/evaluations') return { status: 200, body: indexBody({}, 9) };
     if (url === '/api/trace_evaluations/41') return { status: 200, body: { result: pendingResult() } };
     return { status: 200, body: {} };
@@ -329,6 +333,7 @@ test('Evaluate grades exactly the chosen evaluation, and the result is polled un
   assert.equal(posts.length, 1);
   assert.deepEqual(JSON.parse(posts[0].body), { evaluation_id: 4 });
   assert.match(container.textContent, /Grading…/);
+  assert.equal(Boolean(button('Retry')), false, 'a result just queued offers no Retry, though no job holds it yet');
 
   detail = resultBody({
     evaluation: { id: 4, name: 'Reply tone', version: DIGEST, current: true },
@@ -342,7 +347,7 @@ test('Evaluate grades exactly the chosen evaluation, and the result is polled un
   assert.match(card, new RegExp(`version ${DIGEST.slice(0, 12)}(?!${DIGEST[12]})`));
   const rows = [...container.querySelectorAll('[data-testid="trace-evaluation-criterion"]')];
   assert.equal(rows.length, 3);
-  assert.match(rows[0].textContent, /calls_lookup_order.*passed.*1\.00.*lookup_order was called 1 time, with no errors\./);
+  assert.match(rows[0].textContent, /calls_lookup_order.*passed.*1\.000.*lookup_order was called 1 time, with no errors\./);
   assert.match(rows[1].textContent, /correct.*cannot be scored.*—.*without the answer's text/);
   assert.match(rows[2].textContent, /\[!\] judge error/, 'a judge error is marked');
   calls = [];
@@ -350,12 +355,70 @@ test('Evaluate grades exactly the chosen evaluation, and the result is polled un
   assert.equal(requests('/api/trace_evaluations/41').length, 0, 'a complete result is not polled');
 });
 
-test('a result waiting on a paused policy says so', async () => {
-  respond = indexFor(indexBody({ results: [summary({ source: 'auto', status: 'pending', outcome: null, score: null, policy_id: 2, policy_state: 'paused' })] }));
+const autoPolicy = { grade_fraction: '0.1', judge_call_cap: 100, cost_cap_usd: null, result_cap: 1000, cap_period: 'day', agent_action: null };
+
+test('a result waiting on a paused policy says so, and offers no Retry', async () => {
+  respond = indexFor(indexBody({ results: [pendingSummary({ source: 'auto', policy_id: 2, policy_state: 'paused', policy: autoPolicy })] }));
   await mount('panel', { trace: trace(7), darkMode: false });
   await open();
   assert.match(container.textContent, /Waiting: the policy is paused/);
   assert.doesNotMatch(container.textContent, /Grading…/);
+  assert.equal(Boolean(button('Retry')), false, 'resuming the policy grades it; a retry would be refused');
+});
+
+test('an automatic result offers Retry only while its policy is active', async () => {
+  for (const [policyState, offered] of [['active', true], ['paused', false], ['disabled', false], [null, false]]) {
+    const result = summary({ source: 'auto', outcome: 'error', retryable: true, policy_id: policyState ? 2 : null, policy_state: policyState, policy: autoPolicy });
+    respond = indexFor(indexBody({ results: [result] }));
+    await mount('panel', { trace: trace(7), darkMode: false });
+    await open();
+    assert.equal(Boolean(button('Retry')), offered, `policy ${policyState}`);
+    await view.act(async () => root.unmount());
+    root = null;
+  }
+});
+
+test('without the permission to grade, no result offers Retry or Grade again', async () => {
+  respond = (url) => {
+    if (url === '/api/traces/7/evaluations') {
+      return { status: 200, body: indexBody({ permissions: { evaluate_trace: false }, results: [summary({ outcome: 'error', retryable: true })] }) };
+    }
+    if (url === '/api/trace_evaluations/41') return { status: 200, body: { result: resultBody({ outcome: 'error', retryable: true, trace: { ...resultBody().trace, changed: true } }) } };
+    return { status: 200, body: {} };
+  };
+  await mount('panel', { trace: trace(7), darkMode: false });
+  await open();
+  assert.equal(Boolean(button('Retry')), false);
+  assert.match(button('Evaluate').parentElement.textContent, /You do not have permission to grade traces\./);
+  // Its detail knows the trace changed; Grade again is still not offered.
+  await view.act(async () => button('Show criteria').click());
+  await settle();
+  assert.match(container.textContent, /The trace changed after this result/);
+  assert.equal(Boolean(button('Grade again')), false);
+  assert.equal(Boolean(button('Retry')), false);
+});
+
+test('scores read to the three places the API stores', async () => {
+  const rows = [
+    { position: 0, key: 'calls_lookup_order', type: 'tool_called', state: 'failed', score: 0.699, reason: null,
+      detail: 'lookup_order was called 0 times.', evidence: { tool: 'lookup_order', calls: 0 } },
+    { position: 1, key: 'correct', type: 'llm_judge', state: 'unscorable', score: null, reason: 'content_not_captured',
+      detail: "The trace was recorded without the answer's text, so the judge was not asked.", evidence: null },
+  ];
+  respond = (url) => {
+    if (url === '/api/traces/7/evaluations') return { status: 200, body: indexBody({ results: [summary({ outcome: 'failed', score: 0.699 })] }) };
+    if (url === '/api/trace_evaluations/41') return { status: 200, body: { result: resultBody({ outcome: 'failed', score: 0.699, criteria: rows }) } };
+    return { status: 200, body: {} };
+  };
+  await mount('panel', { trace: trace(7), darkMode: false });
+  await open();
+  const card = () => container.querySelector('[data-testid="trace-evaluation-result"]').textContent;
+  assert.match(card(), /score 0\.699/);
+  assert.doesNotMatch(card(), /0\.70(?!\d)/, 'a failed result never reads as the 0.70 pass mark');
+  await view.act(async () => button('Show criteria').click());
+  await settle();
+  const failed = container.querySelector('[data-testid="trace-evaluation-criterion"][data-state="failed"]');
+  assert.equal(failed.querySelectorAll('td')[2].textContent, '0.699');
 });
 
 test('a refused grade shows its sentence beside the button', async () => {
@@ -478,7 +541,7 @@ test('a retry in flight sends one request however often Retry is pressed', async
 test('a pending result that has gone away leaves the panel and is not polled again', async () => {
   mock.timers.enable({ apis: ['setInterval'] });
   respond = (url) => {
-    if (url === '/api/traces/7/evaluations') return { status: 200, body: indexBody({ results: [summary({ status: 'pending', outcome: null, score: null, completed_at: null })] }) };
+    if (url === '/api/traces/7/evaluations') return { status: 200, body: indexBody({ results: [pendingSummary()] }) };
     if (url === '/api/trace_evaluations/41') return { status: 404, body: { error: 'Not found' } };
     return { status: 200, body: {} };
   };
@@ -499,6 +562,26 @@ test('a result graded against an older version of its evaluation says so', async
   await mount('panel', { trace: trace(7), darkMode: false });
   await open();
   assert.match(container.querySelector('[data-testid="trace-evaluation-result"]').textContent, /older version/);
+  assert.equal(Boolean(container.querySelector('[data-testid="trace-evaluation-older-version-help"]')), false, 'nothing to grade again');
+  await view.act(async () => root.unmount());
+  root = null;
+
+  // A retry of an older version is always refused: Evaluate grades the
+  // current version instead.
+  const older = { evaluation: { id: 3, name: 'Reply quality', version: DIGEST, current: false }, outcome: 'error', retryable: true };
+  respond = (url) => {
+    if (url === '/api/traces/7/evaluations') return { status: 200, body: indexBody({ results: [summary(older)] }) };
+    if (url === '/api/trace_evaluations/41') return { status: 200, body: { result: resultBody({ ...older, trace: { ...resultBody().trace, changed: true } }) } };
+    return { status: 200, body: {} };
+  };
+  await mount('panel', { trace: trace(7), darkMode: false });
+  await open();
+  assert.equal(Boolean(button('Retry')), false);
+  assert.match(container.querySelector('[data-testid="trace-evaluation-older-version-help"]').textContent, /press Evaluate: it grades the current version/);
+  await view.act(async () => button('Show criteria').click());
+  await settle();
+  assert.equal(Boolean(button('Grade again')), false);
+  assert.equal(Boolean(button('Retry')), false);
   await view.act(async () => root.unmount());
   root = null;
 

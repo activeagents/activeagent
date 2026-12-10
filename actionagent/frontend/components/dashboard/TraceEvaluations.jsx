@@ -12,6 +12,8 @@ import {
   inputLine,
   outcomeTone,
   refusalSentence,
+  resultAction,
+  scoreText,
   shortVersion,
 } from '../../utils/traceEvaluations.mjs';
 
@@ -161,7 +163,8 @@ function TraceEvaluationsPanel({ trace, darkMode }) {
   const renderLoaded = () => {
     const incompatible = data.incompatible || [];
     const items = data.inputs?.items || [];
-    const refusal = data.permissions?.evaluate_trace === false
+    const canEvaluate = data.permissions?.evaluate_trace !== false;
+    const refusal = !canEvaluate
       ? PERMISSION_SENTENCE
       : data.trace?.manual_refusal ? refusalSentence(data.trace.manual_refusal) : null;
     const related = data.related || {};
@@ -256,6 +259,7 @@ function TraceEvaluationsPanel({ trace, darkMode }) {
                   key={result.id}
                   result={result}
                   colors={colors}
+                  canEvaluate={canEvaluate}
                   notice={cardNotices[result.id]}
                   retrying={Boolean(retrying[result.id])}
                   onRetry={() => retry(result)}
@@ -333,11 +337,11 @@ function TraceEvaluationsPanel({ trace, darkMode }) {
 
 // One result: its outcome (or that it is still being graded), the version of
 // the evaluation it was graded against, and a row per criterion once known.
-function ResultCard({ result, colors, notice, retrying, onRetry, onDetails }) {
+function ResultCard({ result, colors, canEvaluate, notice, retrying, onRetry, onDetails }) {
   const complete = result.status === 'complete';
   const criteria = result.criteria;
   const changed = Boolean(result.trace?.changed);
-  const gradeAgain = changed && result.source === 'manual';
+  const action = resultAction(result, { canEvaluate });
   const cell = { padding: '4px 8px', borderTop: `1px solid ${colors.cardBorder}`, verticalAlign: 'top' };
 
   return (
@@ -357,7 +361,7 @@ function ResultCard({ result, colors, notice, retrying, onRetry, onDetails }) {
             {result.policy_state === 'paused' ? 'Waiting: the policy is paused' : 'Grading…'}
           </span>
         )}
-        {complete && result.score != null && <span>score {Number(result.score).toFixed(2)}</span>}
+        {complete && result.score != null && <span>score {scoreText(result.score)}</span>}
         {result.evaluation?.version && (
           <span>
             version <code>{shortVersion(result.evaluation.version)}</code>
@@ -368,6 +372,12 @@ function ResultCard({ result, colors, notice, retrying, onRetry, onDetails }) {
       </div>
 
       {changed && <p className="mt-2" style={{ color: colors.textBody }}>The trace changed after this result.</p>}
+      {/* A result of an older version cannot be graded again; Evaluate grades the current one. */}
+      {canEvaluate && complete && result.evaluation?.current === false && (result.retryable || changed) && (
+        <p className="mt-2" data-testid="trace-evaluation-older-version-help" style={{ color: colors.textMuted }}>
+          To grade this trace again, press Evaluate: it grades the current version.
+        </p>
+      )}
 
       {complete && Array.isArray(criteria) && (
         <table className="mt-2 w-full text-left" style={{ borderCollapse: 'collapse' }}>
@@ -388,7 +398,7 @@ function ResultCard({ result, colors, notice, retrying, onRetry, onDetails }) {
                     {judgeError && '[!] '}
                     {STATE_LABELS[criterion.state] || criterion.state}
                   </td>
-                  <td style={cell}>{criterion.score != null ? Number(criterion.score).toFixed(2) : '—'}</td>
+                  <td style={cell}>{scoreText(criterion.score)}</td>
                   <td style={{ ...cell, color: colors.textBody }}>{criterion.detail}</td>
                 </tr>
               );
@@ -403,7 +413,7 @@ function ResultCard({ result, colors, notice, retrying, onRetry, onDetails }) {
             Show criteria
           </button>
         )}
-        {(gradeAgain || result.retryable) && (
+        {action && (
           <button
             type="button"
             disabled={retrying}
@@ -411,7 +421,7 @@ function ResultCard({ result, colors, notice, retrying, onRetry, onDetails }) {
             className="text-sm px-3 py-1 rounded-md border"
             style={{ color: colors.textPrimary, background: colors.controlBg, borderColor: colors.cardBorder }}
           >
-            {gradeAgain ? 'Grade again' : 'Retry'}
+            {action === 'grade_again' ? 'Grade again' : 'Retry'}
           </button>
         )}
         {notice && <span role="alert" style={{ color: colors.bad }}>{notice}</span>}

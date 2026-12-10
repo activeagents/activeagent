@@ -16,6 +16,7 @@ import {
   reasonSentence,
   refusalSentence,
   reportQuery,
+  scoreText,
   shortVersion,
   tracePath,
 } from '../../../utils/traceEvaluations.mjs';
@@ -327,7 +328,7 @@ export default function TraceResultsReport({ agentId = null }) {
                       <td style={td}>{row.agent?.name || '—'}{row.trace?.agent_action ? <span style={muted}> · {row.trace.agent_action}</span> : null}</td>
                       <td style={td}>{SOURCE_LABELS[row.source] || row.source}</td>
                       <td style={td}><Badge tone={outcomeTone(label)}>{OUTCOME_LABELS[label] || label}</Badge></td>
-                      <td style={num}>{complete && row.score != null ? Number(row.score).toFixed(2) : '—'}</td>
+                      <td style={num}>{complete ? scoreText(row.score) : '—'}</td>
                       <td style={{ ...td, fontFamily: MONO, fontSize: 12 }}>
                         {shortVersion(row.evaluation?.version)}
                         {row.evaluation?.current === false && <span style={muted}> older</span>}
@@ -425,7 +426,7 @@ function ResultCriteria({ result, td, th }) {
               {criterion.state === 'judge_error' && '[!] '}
               {STATE_LABELS[criterion.state] || criterion.state}
             </td>
-            <td style={{ ...td, fontFamily: MONO, fontSize: 12 }}>{criterion.score != null ? Number(criterion.score).toFixed(2) : '—'}</td>
+            <td style={{ ...td, fontFamily: MONO, fontSize: 12 }}>{scoreText(criterion.score)}</td>
             <td style={{ ...td, color: 'var(--color-text-secondary)' }}>{criterion.detail}</td>
           </tr>
         ))}
