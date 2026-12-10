@@ -24,6 +24,10 @@ Running the dashboard on your own infrastructure instead? See
 below works against a self-hosted mount with its URL in place of the hosted
 one.
 
+Setting up a workspace for a team on an Enterprise plan? Start with
+[Enterprise Onboarding](/framework/enterprise_onboarding), which covers the
+workspace, invitations, keys and support.
+
 ## Join a workspace
 
 Everything on the hosted dashboard belongs to a **workspace**: agents,
