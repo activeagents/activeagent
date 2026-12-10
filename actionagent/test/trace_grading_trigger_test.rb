@@ -421,6 +421,28 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     AutoJob.perform_now(waiting.id, policy.id)
     assert_equal 0, Result.count, "an ERROR trace and a trace awaiting input"
 
+    reserved = policy.reload.period_results
+    {
+      "an evaluation run's own trace" => reply_trace(eval_tag: true),
+      "a dashboard run" => dashboard_run_trace(agent: policy.agent),
+      "a trace imported long after it happened" => reply_trace(timestamp: 25.hours.ago)
+    }.each do |label, ineligible|
+      assert_not_nil Grading.trace_for(policy.evaluation, ineligible.id), "#{label} is the agent's trace"
+      AutoJob.perform_now(ineligible.id, policy.id)
+      assert_equal 0, Result.count, label
+    end
+    assert_equal [ "active", nil, reserved ], policy.reload.then { |row| [ row.state, row.pause_reason, row.period_results ] },
+                 "an ineligible trace takes nothing from the budget and leaves the policy active"
+
+    observed = rules_policy(support_agent)
+    observed_reserved = observed.period_results
+    judge_call = reply_trace(agent: observed.agent, agent_class: ActionAgent::EvaluationRunnerService::JUDGE_AGENT_NAME, action: "score")
+    assert_not_nil Grading.trace_for(observed.evaluation, judge_call.id), "the judge's trace attributed to an ordinary agent is that agent's trace"
+    AutoJob.perform_now(judge_call.id, observed.id)
+    assert_equal 0, Result.count, "the judge's trace attributed to an ordinary agent"
+    assert_equal [ "active", nil, observed_reserved ], observed.reload.then { |row| [ row.state, row.pause_reason, row.period_results ] },
+                 "the judge's trace takes nothing from the budget and leaves the policy active"
+
     policy.transition!("paused")
     AutoJob.perform_now(trace.id, policy.id)
     assert_equal 0, Result.count, "the policy is paused"
@@ -445,6 +467,8 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     forced = forced_policy(support_evaluation(judge_agent, [ ANSWERS ]))
     AutoJob.perform_now(judge_trace.id, forced.id)
     assert_equal 0, Result.count, "the judge's own trace"
+    assert_equal [ "paused", "evaluation_incompatible" ], forced.reload.then { |row| [ row.state, row.pause_reason ] },
+                 "an evaluation of the judge's own agent stops the job before the trace is read"
   end
 
   test "the job brings what its policy matches on up to date" do
@@ -519,6 +543,30 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     AutoJob.perform_now(trace.id, policy.id)
     assert_equal "complete", auto_results(trace).sole.status
     assert_equal [ stuck.id ], grading_job_ids
+  end
+
+  test "a result whose grading raised is handed to a grading job" do
+    freeze_time
+    policy = rules_policy
+    trace = reply_trace
+    clear_enqueued_jobs
+
+    log = logged { ActionAgent::TraceGrader.stub(:call, ->(_result) { raise "grading broke" }) { AutoJob.perform_now(trace.id, policy.id) } }
+
+    claimed = auto_results(trace).sole
+    assert_not claimed.complete?
+    assert_enqueued_with(job: Job, args: [ claimed.id ], at: 30.seconds.from_now)
+    assert_equal [ claimed.id ], grading_job_ids
+    assert_match "automatic trace evaluation of trace #{trace.id} for policy #{policy.id} failed: RuntimeError: grading broke", log
+
+    graded = reply_trace
+    clear_enqueued_jobs
+    grade = ActionAgent::TraceGrader.method(:call)
+    ActionAgent::TraceGrader.stub(:call, ->(result) { grade.call(result).tap { raise "failed after grading" } }) do
+      AutoJob.perform_now(graded.id, policy.id)
+    end
+    assert_equal "complete", auto_results(graded).sole.status
+    assert_empty grading_job_ids, "a result that completed is not handed over"
   end
 
   # --- scope ---------------------------------------------------------------------

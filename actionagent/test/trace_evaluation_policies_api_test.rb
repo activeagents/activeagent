@@ -182,6 +182,21 @@ class TraceEvaluationPoliciesApiTest < ActionDispatch::IntegrationTest
       assert_equal state, Policy.sole.state
     end
 
+    asked.clear
+    ActionAgent.permission_checker = lambda do |_user, action, subject|
+      asked << [ action, subject.new_record? ]
+      action != :manage_evaluation_policies
+    end
+    [ { state: "active", **CONSENT }, { judge_call_cap: 5 }, { result_cap: 5_000, grade_fraction: 1 } ].each do |change|
+      put_policy(evaluation, **change)
+      assert_response :forbidden
+      assert_equal "manage_evaluation_policies", response.parsed_body["permission"]
+    end
+    assert_equal [ [ :manage_evaluation_policies, false ] ], asked.uniq, "the existing policy is the subject"
+    assert_equal [ "disabled", 0.1, 100, 1000 ],
+                 Policy.sole.then { |row| [ row.state, row.grade_fraction.to_f, row.judge_call_cap, row.result_cap ] }
+    ActionAgent.permission_checker = nil
+
     put_policy(evaluation, state: "paused")
     assert_refused "invalid_transition"
     assert_equal "disabled", Policy.sole.state

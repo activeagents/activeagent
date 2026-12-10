@@ -699,9 +699,18 @@ class TraceEvaluationsApiTest < ActionDispatch::IntegrationTest
       assert_response :not_found
     end
 
+    my_suite = support_evaluation(my_evaluation.agent, [ ANSWERS ])
+    my_suite.replace_scenarios!([ { "key" => "late-order", "prompt" => SUPPORT_PROMPT } ])
+    their_suite = support_evaluation(their_evaluation.agent, [ ANSWERS ])
+    their_suite.replace_scenarios!([ { "key" => "late-order", "prompt" => SUPPORT_PROMPT } ])
+
     own_id = grade(my_trace, my_evaluation).dig("result", "id")
     assert_response :accepted
-    assert_equal [ own_id ], options_for(my_trace)["results"].map { |row| row["id"] }, "the crossed row is not listed"
+    options = options_for(my_trace)
+    assert_equal [ own_id ], options["results"].map { |row| row["id"] }, "the crossed row is not listed"
+    assert_equal [ my_evaluation.id ], options["evaluations"].map { |row| row["id"] }, "another owner's evaluation of the same class is not offered"
+    assert_equal [ [ my_suite.id, "scenario_suite" ] ], options["incompatible"].map { |row| row.values_at("id", "refusal") },
+                 "nor explained as one that cannot grade the trace"
     assert_equal own_id, show(Result.find(own_id)).dig("result", "id")
     assert_response :ok
   end
