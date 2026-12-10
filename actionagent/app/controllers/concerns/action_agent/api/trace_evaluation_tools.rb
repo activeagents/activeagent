@@ -34,7 +34,11 @@ module ActionAgent
       # result it has, so a client waits by calling again. A quota denial
       # stops only a new result: the result a client is waiting for is
       # still returned once the quota is used up, since this tool is the
-      # facade's only way to read it.
+      # facade's only way to read it. It is not enqueued again then, even
+      # when its job was lost: grading it under a denied quota would only
+      # record quota_denied on its judge criteria, which neither this tool
+      # nor the command line can redo. Once the quota frees, the next call
+      # enqueues it (TraceGrading.request).
       def traces_evaluate_tool
         refuse_trace_tool!("unavailable") unless TraceGrading.available?
 
@@ -82,7 +86,7 @@ module ActionAgent
         end
 
         report = TraceEvaluationReport.new(
-          results: TraceEvaluationResult.where(telemetry_trace_id: owned_traces.select(:id)).where(evaluation_id: evaluations.select(:id)),
+          results: owned_trace_results.where(evaluation_id: evaluations.select(:id)),
           evaluations: evaluations, traces: owned_traces, from: tool_argument(:from), to: tool_argument(:to),
           source: tool_argument(:source), outcome: tool_argument(:outcome), page: tool_argument(:page).to_s,
           focus: named ? TraceEvaluationPolicy.where(evaluation_id: evaluations.select(:id)) : nil

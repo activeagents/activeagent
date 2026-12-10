@@ -294,15 +294,73 @@ class TraceEvaluationsApiTest < ActionDispatch::IntegrationTest
       second_id = response.parsed_body.dig("result", "id")
       assert_not_equal first_id, second_id
 
-      # That job was never performed: the row is pending with no lease, so
-      # asking again enqueues it once more.
+      # That job was never performed: the row is pending with no lease.
+      # Once it has stood untouched for a lease's length, asking again
+      # enqueues it once more.
       clear_enqueued_jobs
       assert_equal [ "pending", nil ], Result.find(second_id).values_at(:status, :lease_expires_at)
+      travel Grading::LEASE + 1.second
       assert_enqueued_with(job: Job, args: [ second_id ]) { grade(trace, evaluation) }
       assert_response :ok
       assert_equal second_id, response.parsed_body.dig("result", "id")
       assert_equal 1, enqueued_jobs.size
     end
+  end
+
+  test "asking again while a grade waits for its job, or for its next try, enqueues nothing more" do
+    evaluation = support_evaluation(support_agent, [ ANSWERS ])
+    trace = reply_trace
+
+    freeze_time do
+      assert_enqueued_jobs(1, only: Job) { grade(trace, evaluation) }
+      result = Result.sole
+      assert_no_enqueued_jobs { 4.times { grade(trace, evaluation) } }
+      assert_response :ok
+
+      # The grade raises; its job gives the result back and waits
+      # TraceEvaluationJob::RETRY_WAIT before the next try. Asking again
+      # meanwhile does not start that try early.
+      clear_enqueued_jobs
+      Grading::Inputs.stub(:new, ->(*) { raise "the trace could not be read" }) do
+        assert_enqueued_with(job: Job, args: [ result.id ], at: Job::RETRY_WAIT.from_now) { Job.perform_now(result.id) }
+      end
+      assert_equal [ "pending", nil, 1 ], result.reload.values_at(:status, :lease_expires_at, :attempts)
+      assert_no_enqueued_jobs { 3.times { grade(trace, evaluation) } }
+      assert_equal [ "pending", 1 ], result.reload.values_at(:status, :attempts)
+
+      # A job lost for a lease's length is enqueued again, once however
+      # often it is asked for.
+      clear_enqueued_jobs
+      travel Grading::LEASE + 1.second
+      assert_enqueued_jobs(1, only: Job) { 3.times { grade(trace, evaluation) } }
+      perform_enqueued_jobs
+      assert_equal [ "complete", "passed", 2 ], result.reload.values_at(:status, :outcome, :attempts)
+    end
+  end
+
+  test "asking again for a grade that is finished, running or waiting updates nothing" do
+    evaluation = support_evaluation(support_agent, [ ANSWERS ])
+    trace = reply_trace
+    updates = lambda do
+      sql = []
+      callback = ->(*, payload) { sql << payload[:sql] if payload[:sql].match?(/\A\s*UPDATE\b/i) }
+      ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { grade(trace, evaluation) }
+      assert_response :ok
+      sql
+    end
+
+    grade(trace, evaluation)
+    result = Result.sole
+    assert_empty updates.call, "waiting in the queue"
+
+    result.update_columns(status: "running", lease_token: "held", lease_expires_at: 1.minute.from_now, updated_at: 1.hour.ago)
+    assert_empty updates.call, "held by a live lease"
+
+    result.update_columns(status: "pending", lease_token: nil, lease_expires_at: nil)
+    perform_enqueued_jobs
+    assert_equal "complete", result.reload.status
+    result.update_columns(updated_at: 1.hour.ago)
+    assert_empty updates.call, "complete"
   end
 
   test "the trace is found by record id, never by prefix" do
@@ -435,6 +493,31 @@ class TraceEvaluationsApiTest < ActionDispatch::IntegrationTest
     assert_response :ok
   end
 
+  test "a result's times are sent in UTC whatever the host's time zone" do
+    evaluation = support_evaluation(support_agent, [ ANSWERS ])
+    trace = reply_trace
+    grade(trace, evaluation)
+    perform_enqueued_jobs
+    result = Result.sole
+    zone = Time.zone
+
+    begin
+      Time.zone = "Pacific Time (US & Canada)"
+      shown = show(result)["result"]
+      listed = options_for(trace)["results"].sole
+    ensure
+      Time.zone = zone
+    end
+
+    stored = result.reload
+    [ shown, listed ].each do |body|
+      assert_equal stored.trace_received_at.utc.iso8601, body.dig("trace", "received_at")
+      assert_equal stored.created_at.utc.iso8601, body["created_at"]
+      assert_equal stored.completed_at.utc.iso8601, body["completed_at"]
+      [ body.dig("trace", "received_at"), body["created_at"], body["completed_at"] ].each { |time| assert time.end_with?("Z"), time }
+    end
+  end
+
   test "a trace lists all its results and where else it was judged" do
     agent = mirrored_support_agent
     evaluation = support_evaluation(agent, [ ANSWERS ])
@@ -466,6 +549,31 @@ class TraceEvaluationsApiTest < ActionDispatch::IntegrationTest
     assert_equal [ { "id" => named.id, "evaluation_id" => suite.id, "evaluation_name" => suite.name, "run_id" => run.id,
                      "scenario_key" => "refund_1", "status" => "passed" } ], body.dig("related", "scenario_results")
     assert_equal [ { "evaluation_id" => evaluation.id, "evaluation_name" => evaluation.name } ], body.dig("related", "calibration_disagreements")
+  end
+
+  test "a trace's results are listed in as many statements for twelve results as for two" do
+    evaluation = support_evaluation(support_agent, [ ANSWERS ])
+    trace = reply_trace
+    add = lambda do |count|
+      count.times do |index|
+        evaluation.update!(criteria: [ ANSWERS.merge("key" => "answers_#{Result.count}_#{index}") ])
+        claimed(trace, evaluation).update_columns(status: "complete", outcome: "passed", completed_at: Time.current)
+      end
+    end
+    count_statements = lambda do
+      sql = []
+      callback = ->(*, payload) { sql << payload[:sql] unless %w[SCHEMA TRANSACTION].include?(payload[:name]) }
+      ActiveRecord::Base.uncached { ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { options_for(trace) } }
+      sql
+    end
+
+    add.call(2)
+    few = count_statements.call
+    add.call(10)
+    many = count_statements.call
+
+    assert_equal 12, options_for(trace)["results"].size
+    assert_equal few.size, many.size, "2 results: #{few.size} statements; 12 results: #{many.size}"
   end
 
   # --- retry -----------------------------------------------------------------

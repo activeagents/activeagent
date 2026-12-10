@@ -16,9 +16,21 @@ module ActionAgent
 
       # The grades the caller may read.
       def trace_evaluation_results
-        TraceEvaluationResult
-          .where(telemetry_trace_id: owned_traces.select(:id))
-          .where(evaluation_id: visible_evaluations.select(:id))
+        owned_trace_results.where(evaluation_id: visible_evaluations.select(:id))
+      end
+
+      # The grades of the caller's traces, whatever their evaluation.
+      #
+      # The trace is asked for with a correlated EXISTS on its id, not an IN
+      # over every id of owned_traces: a database without statistics (a
+      # SQLite install that never ran ANALYZE) would otherwise start from
+      # the traces and look up grades for each of them, so a report would
+      # cost time in proportion to every trace stored rather than to the
+      # grades it reads.
+      def owned_trace_results
+        traces = owned_traces
+        same_trace = traces.arel_table[:id].eq(TraceEvaluationResult.arel_table[:telemetry_trace_id])
+        TraceEvaluationResult.where(traces.where(same_trace).select(1).arel.exists)
       end
 
       # The evaluations of the caller's agents. The same expression as the

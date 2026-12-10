@@ -99,6 +99,17 @@ module ActionAgent
       rows.where(state: "judge_error").or(rows.where(state: "unscorable", reason: TraceGrading::RETRYABLE_REASONS))
     end
 
+    # The results that never completed, are held by no live lease and have
+    # not changed for TraceGrading::LEASE: their grading job was lost, or has
+    # waited in the queue that long. A claim, a release and every write of a
+    # grade touch `updated_at`, so a result whose job raised and waits
+    # TraceEvaluationJob::RETRY_WAIT for its next try is not among them.
+    def self.stalled(now = Time.current)
+      where(status: %w[pending running])
+        .where("lease_expires_at IS NULL OR lease_expires_at <= ?", now)
+        .where(updated_at: ...(now - TraceGrading::LEASE))
+    end
+
     def complete?
       status == "complete"
     end

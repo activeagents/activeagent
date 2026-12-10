@@ -153,9 +153,9 @@ module ActionAgent
       # Asks for +trace+ to be graded with +evaluation+ as it is now: the
       # manual result for that trace, evaluation and version. A new result
       # is enqueued for grading. An existing one is returned as it is, and
-      # enqueued again only when it never completed and no grading job holds
-      # it (its job was lost); a duplicate job is harmless, since a grading
-      # job claims the result before it works on it.
+      # enqueued again only when it is stalled (#requeue_stalled), so a
+      # client that waits by asking again neither piles up jobs nor starts
+      # the next try of a grade that raised before its wait is over.
       #
       # Refused, in this order, when the evaluation cannot grade traces
       # (Compatibility.refusal), the trace may not be graded by hand
@@ -176,8 +176,26 @@ module ActionAgent
         result, created = TraceEvaluationResult.claim!(trace: trace, evaluation: evaluation, source: "manual", requested_by: requested_by)
         raise ActiveRecord::RecordNotFound, "The trace or the evaluation no longer exists" if result.nil?
 
-        TraceEvaluationJob.perform_later(result.id) if created || (!result.complete? && !result.lease_live?)
+        created ? TraceEvaluationJob.perform_later(result.id) : requeue_stalled(result)
         [ result, created ]
+      end
+
+      # Enqueues +result+ for grading again when it is stalled
+      # (TraceEvaluationResult.stalled): it never completed, no live lease
+      # holds it and it has not changed for LEASE, so its job was lost. The
+      # same conditional statement touches the result, so callers asking at
+      # once enqueue it once, and the next time is a lease's length later.
+      # A result that is not stalled as loaded is left without a statement,
+      # so a client asking about a finished or running grade writes nothing.
+      #
+      # @return [Boolean] whether it was enqueued
+      def requeue_stalled(result)
+        now = Time.current
+        return false if result.complete? || result.lease_live?(now) || result.updated_at > now - LEASE
+        return false if TraceEvaluationResult.stalled(now).where(id: result.id).update_all(updated_at: now).zero?
+
+        TraceEvaluationJob.perform_later(result.id)
+        true
       end
 
       # Grades +result+ again where that can change it, and enqueues it.

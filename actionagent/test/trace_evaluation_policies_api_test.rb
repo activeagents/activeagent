@@ -525,6 +525,25 @@ class TraceEvaluationPoliciesApiTest < ActionDispatch::IntegrationTest
     assert_equal [ "2026-12-01T13:00:00Z", nil ], enabled.values_at("activated_at", "deactivated_at")
   end
 
+  test "a policy's times are sent in UTC whatever the host's time zone" do
+    evaluation = support_evaluation(support_agent, [ ANSWERS ])
+    travel_to Time.utc(2026, 12, 1, 9)
+    zone = Time.zone
+
+    begin
+      Time.zone = "Pacific Time (US & Canada)"
+      put_policy(evaluation, state: "active", **CONSENT)
+      travel 1.hour
+      policy = put_policy(evaluation, state: "disabled")["policy"]
+    ensure
+      Time.zone = zone
+    end
+
+    assert_equal [ "2026-12-01T09:00:00Z", "2026-12-01T10:00:00Z", "2026-12-01T09:00:00Z", "2026-12-01T10:00:00Z" ],
+                 policy.values_at("activated_at", "deactivated_at", "open_ingest_ack_at", "updated_at")
+    assert_equal [ "2026-12-01T00:00:00Z", "2026-12-02T00:00:00Z" ], policy["period"].values_at("started_at", "ends_at")
+  end
+
   test "resuming finishes the results a pause gave back, without asking the judge again" do
     evaluation = support_evaluation(support_agent, [ CORRECT, POLITE ])
     policy = with_judge(counting_judge) { active_policy(evaluation, judge_call_cap: 10) }

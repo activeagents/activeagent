@@ -299,7 +299,8 @@ class TraceEvaluationReportTest < ActionDispatch::IntegrationTest
 
     zero = CriterionResult::STATES.index_with(0)
     entry = ->(criterion, source, states, reasons) do
-      { "evaluation_id" => evaluation.id, "key" => criterion["key"], "type" => criterion["type"], "source" => source,
+      { "evaluation_id" => evaluation.id, "evaluation_name" => evaluation.name, "key" => criterion["key"], "type" => criterion["type"],
+        "source" => source,
         **zero, **states, "reasons" => reasons }
     end
     assert_equal [
@@ -396,6 +397,41 @@ class TraceEvaluationReportTest < ActionDispatch::IntegrationTest
     assert_equal few.size, many.size, "5 results: #{few.size} statements; 55 results: #{many.size}"
   end
 
+  test "the report starts from the results in its range, not from every trace" do
+    connection = Result.connection
+    skip "query plans are read from SQLite" unless connection.adapter_name.match?(/sqlite/i)
+
+    agent = support_agent
+    evaluation = support_evaluation(agent, [ CALLS_LOOKUP ])
+    policy = active_policy(support_evaluation(agent, [ CALLS_LOOKUP ]), grade_fraction: 1)
+    criterion(result(evaluation), 0, CALLS_LOOKUP, "passed")
+    criterion(result(policy.evaluation, source: "auto", policy: policy), 0, CALLS_LOOKUP, "passed")
+    3.times { reply_trace }
+
+    sent = []
+    callback = ->(*, payload) { sent << payload unless %w[SCHEMA TRANSACTION].include?(payload[:name]) }
+    ActiveRecord::Base.uncached { ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { report } }
+    assert_response :ok
+
+    tables = [ Result.table_name, CriterionResult.table_name ].join("|")
+    planned = sent.filter_map do |payload|
+      next unless payload[:sql].match?(/\ASELECT .* FROM "(#{tables})"/m)
+
+      plan = connection.exec_query("EXPLAIN QUERY PLAN #{payload[:sql]}", "SQL", payload[:binds]).rows.map(&:last)
+      [ payload[:sql], plan ]
+    end
+    assert planned.size >= 7, "the report reads the results in several statements"
+    planned.each do |sql, plan|
+      plan.grep(/#{Trace.table_name}/).each do |line|
+        assert_match(/\ASEARCH #{Trace.table_name} .*USING INTEGER PRIMARY KEY/, line, "a trace is looked up by its id:\n#{sql}")
+      end
+    end
+    sources = planned.find { |sql, _plan| sql.match?(/GROUP BY .*\."source", .*\."outcome", .*\."status"\z/) }
+    assert sources, "the report counts results by source"
+    assert sources.last.any? { |line| line.include?("index_active_agent_trace_eval_results_report") },
+           "the count reads the results through their report index:\n#{sources.last.join("\n")}"
+  end
+
   test "versions and the start of history" do
     agent = support_agent
     evaluation = support_evaluation(agent, [ ANSWERS, CORRECT ])
@@ -411,11 +447,29 @@ class TraceEvaluationReportTest < ActionDispatch::IntegrationTest
 
     body = build
     assert_equal [
-      { "evaluation_id" => evaluation.id, "version" => new_version, "results" => 2, "current" => true, "judge_models" => [ "claude-haiku-4-5" ] },
-      { "evaluation_id" => evaluation.id, "version" => old_version, "results" => 3, "current" => false,
+      { "evaluation_id" => evaluation.id, "evaluation_name" => evaluation.name, "version" => new_version, "results" => 2, "current" => true,
+        "judge_models" => [ "claude-haiku-4-5" ] },
+      { "evaluation_id" => evaluation.id, "evaluation_name" => evaluation.name, "version" => old_version, "results" => 3, "current" => false,
         "judge_models" => %w[claude-haiku-4-5 claude-sonnet-4-5] }
     ], body["versions"]
     assert_equal "2026-11-20T08:02:11Z", body["history_starts_at"]
+  end
+
+  test "coverage, criteria and versions name their evaluation" do
+    agent = support_agent
+    graded = support_evaluation(agent, [ CALLS_LOOKUP ], name: "Reply tool use")
+    archived = support_evaluation(agent, [ ANSWERS ], name: "Old reply check")
+    policy = active_policy(graded, grade_fraction: 1)
+    criterion(result(graded, source: "auto", policy: policy), 0, CALLS_LOOKUP, "passed")
+    criterion(result(archived), 0, ANSWERS, "passed")
+    archived.update!(config: (archived.config || {}).merge("archived_at" => Time.current.iso8601))
+
+    body = report
+    assert_response :ok
+    names = { graded.id => "Reply tool use", archived.id => "Old reply check" }
+    entries = body["coverage"] + body["criteria"] + body["versions"]
+    assert_equal [ graded.id, archived.id ].sort, entries.map { |entry| entry["evaluation_id"] }.uniq.sort
+    entries.each { |entry| assert_equal names.fetch(entry["evaluation_id"]), entry["evaluation_name"], entry.inspect }
   end
 
   # --- scope ---------------------------------------------------------------------

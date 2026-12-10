@@ -114,7 +114,7 @@ module ActionAgent
         end
 
         report = TraceEvaluationReport.new(
-          results: TraceEvaluationResult.where(telemetry_trace_id: owned_traces.select(:id)).where(evaluation_id: evaluations.select(:id)),
+          results: owned_trace_results.where(evaluation_id: evaluations.select(:id)),
           evaluations: evaluations, traces: owned_traces, from: params[:from], to: params[:to],
           source: params[:source], outcome: params[:outcome], page: params[:page].to_s,
           focus: named ? TraceEvaluationPolicy.where(evaluation_id: evaluations.select(:id)) : nil

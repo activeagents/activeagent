@@ -154,6 +154,44 @@ class McpTraceEvaluationToolsTest < ActionDispatch::IntegrationTest
     assert_no_enqueued_jobs(only: Job)
   end
 
+  test "calling again enqueues a lost grade once it has stood idle a lease's length, but not while the quota is used up" do
+    evaluation = support_evaluation(support_agent, [ ANSWERS ])
+    trace = reply_trace
+    arguments = { trace_id: trace.id, evaluation_id: evaluation.id }
+
+    freeze_time do
+      assert_enqueued_jobs(1, only: Job) { 5.times { structured(call_tool("traces_evaluate", arguments)) } }
+      result = Result.sole
+
+      # The job is lost. While the result has been idle for less than a
+      # lease, it may still be waiting in the queue.
+      clear_enqueued_jobs
+      travel ActionAgent::TraceGrading::LEASE - 1.second
+      assert_no_enqueued_jobs { structured(call_tool("traces_evaluate", arguments)) }
+
+      # Graded now, its judge criteria would only record the denial, so the
+      # result is returned pending and left for the quota to free.
+      ActionAgent.quota_checker = ->(_owner, kind) { kind == :trace_evaluation ? "Trace grading is used up" : nil }
+      travel 2.seconds
+      waiting = nil
+      assert_no_enqueued_jobs { 3.times { waiting = structured(call_tool("traces_evaluate", arguments)) } }
+      assert_equal [ false, result.id, "pending" ], [ waiting["created"], waiting.dig("result", "id"), waiting.dig("result", "status") ]
+
+      ActionAgent.quota_checker = nil
+      again = nil
+      assert_enqueued_with(job: Job, args: [ result.id ]) do
+        3.times { again = structured(call_tool("traces_evaluate", arguments)) }
+      end
+      assert_equal 1, enqueued_jobs.size, "enqueued once, however often it is asked for"
+      assert_equal [ false, result.id, "pending" ], [ again["created"], again.dig("result", "id"), again.dig("result", "status") ]
+
+      perform_enqueued_jobs
+      done = structured(call_tool("traces_evaluate", arguments))
+      assert_equal [ "complete", "passed" ], [ done.dig("result", "status"), done.dig("result", "outcome") ]
+      assert_equal 1, Result.count
+    end
+  end
+
   test "a trace is named by its whole trace id, never by a prefix, and by exactly one argument" do
     evaluation = support_evaluation(support_agent, [ ANSWERS ])
     target = reply_trace

@@ -83,16 +83,17 @@ module ActionAgent
     # @return [Hash] JSON-safe, with string keys
     def as_json(*)
       rows = listed
+      by_criterion, by_policy, by_version = with_evaluation_names(criteria, coverage, versions)
 
       {
         from: @from.iso8601, to: @to.iso8601,
         history_starts_at: @traces.minimum(:created_at)&.utc&.iso8601,
         sources: sources,
         not_included: not_included,
-        criteria: criteria,
+        criteria: by_criterion,
         judge: judge,
-        coverage: coverage,
-        versions: versions,
+        coverage: by_policy,
+        versions: by_version,
         rows: page_rows(rows),
         page: @page, per_page: PER_PAGE, total_rows: rows.count
       }.as_json
@@ -116,6 +117,24 @@ module ActionAgent
 
     def tally
       { "total" => 0, "passed" => 0, "failed" => 0, "unscorable" => 0, "error" => 0, "pending" => 0 }
+    end
+
+    # +lists+ of entries naming an evaluation by `evaluation_id`, each entry
+    # with `evaluation_name` after it, so a client need not have loaded the
+    # evaluation (an archived one, say) to name it. The names are read in
+    # one statement for every entry of every list.
+    def with_evaluation_names(*lists)
+      ids = lists.flatten.filter_map { |entry| entry[:evaluation_id] || entry["evaluation_id"] }.uniq
+      names = ids.empty? ? {} : Evaluation.where(id: ids).pluck(:id, :name).to_h
+      lists.map do |list|
+        list.map do |entry|
+          entry.flat_map do |key, value|
+            next [ [ key, value ] ] unless key.to_s == "evaluation_id"
+
+            [ [ key, value ], [ key.is_a?(Symbol) ? :evaluation_name : "evaluation_name", names[value] ] ]
+          end.to_h
+        end
+      end
     end
 
     def sources

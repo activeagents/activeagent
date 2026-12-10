@@ -61,8 +61,9 @@ module ActionAgent
       REFUSALS.fetch(code.to_s, code.to_s)
     end
 
-    # The lines of a listing of +trace+'s results. The trace's fingerprint
-    # and the agents, agent versions and policies the results name are read
+    # The lines of a listing of +trace+'s results. The trace's fingerprint,
+    # the agents, agent versions and policies the results name, and which
+    # results hold a criterion the judge may be asked about again are read
     # once for the whole list, not once a line.
     #
     # @return [Array<Hash>]
@@ -72,7 +73,8 @@ module ActionAgent
         fingerprint: TraceGrading.fingerprint(trace),
         agents: Agent.where(id: results.filter_map(&:agent_id).uniq).pluck(:id, :name).to_h,
         versions: AgentVersion.where(id: results.filter_map(&:agent_version_id).uniq).pluck(:id, :version_number).to_h,
-        policy_states: TraceEvaluationPolicy.where(id: results.filter_map(&:policy_id).uniq).pluck(:id, :state).to_h
+        policy_states: TraceEvaluationPolicy.where(id: results.filter_map(&:policy_id).uniq).pluck(:id, :state).to_h,
+        redecidable: TraceEvaluationResult.redecidable_ids(results.map(&:id))
       }
       results.map { |result| summary(result, trace: trace, known: known) }
     end
@@ -120,7 +122,7 @@ module ActionAgent
           id: result.telemetry_trace_id,
           trace_id: trace_id_of(result, trace, known),
           agent_action: result.agent_action,
-          received_at: result.trace_received_at&.iso8601,
+          received_at: result.trace_received_at&.utc&.iso8601,
           changed: changed
         },
         agent: agent && { id: agent[0], name: agent[1] },
@@ -137,8 +139,8 @@ module ActionAgent
         requested_by_id: result.requested_by_id,
         attempts: result.attempts,
         retryable: result.retryable?(redecidable: known&.key?(:redecidable) ? known[:redecidable].include?(result.id) : nil),
-        created_at: result.created_at&.iso8601,
-        completed_at: result.completed_at&.iso8601
+        created_at: result.created_at&.utc&.iso8601,
+        completed_at: result.completed_at&.utc&.iso8601
       }
     end
 
@@ -172,10 +174,10 @@ module ActionAgent
         grade_fraction: policy.grade_fraction, judge_call_cap: policy.judge_call_cap, cost_cap_usd: policy.cost_cap_usd,
         result_cap: policy.result_cap, cap_period: policy.cap_period,
         period: policy_period(policy, now),
-        activated_at: policy.activated_at&.iso8601, deactivated_at: policy.deactivated_at&.iso8601,
-        provider_ack_at: policy.provider_ack_at&.iso8601, open_ingest_ack_at: policy.open_ingest_ack_at&.iso8601,
+        activated_at: policy.activated_at&.utc&.iso8601, deactivated_at: policy.deactivated_at&.utc&.iso8601,
+        provider_ack_at: policy.provider_ack_at&.utc&.iso8601, open_ingest_ack_at: policy.open_ingest_ack_at&.utc&.iso8601,
         pending_results: TraceEvaluationResult.where(policy_id: policy.id, status: %w[pending running]).count,
-        updated_by_id: policy.updated_by_id, updated_at: policy.updated_at&.iso8601
+        updated_by_id: policy.updated_by_id, updated_at: policy.updated_at&.utc&.iso8601
       }.as_json
     end
 
@@ -226,8 +228,8 @@ module ActionAgent
       current = policy.period_started_at.present? && policy.period_started_at >= start
 
       {
-        started_at: start.iso8601,
-        ends_at: (policy.cap_period == "month" ? start.next_month : start.tomorrow).iso8601,
+        started_at: start.utc.iso8601,
+        ends_at: (policy.cap_period == "month" ? start.next_month : start.tomorrow).utc.iso8601,
         judge_calls: current ? policy.period_judge_calls : 0,
         unpriced_calls: current ? policy.period_unpriced_calls : 0,
         cost_usd: current ? policy.period_cost_usd : BigDecimal("0"),
