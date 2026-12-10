@@ -86,6 +86,40 @@ class TraceGradingInputsTest < ActiveSupport::TestCase
     assert_equal ANSWER, inputs(reply_trace(extra_spans: [ earlier ])).answer.text, "the start time decides, not the order in the trace"
   end
 
+  test "a later generation that failed or said nothing leaves no answer, whatever an earlier one said" do
+    # One llm span per model call: the first answered and called the tool,
+    # the second failed, or finished with no text.
+    failed = extra_span("llm.generate", "llm", at: 5.seconds.from_now, status: "ERROR")
+    errored = inputs(reply_trace(answer: "Let me look that order up for you.", status: "ERROR", extra_spans: [ failed ]))
+    failed_call = inputs(reply_trace(answer: "Let me look that order up for you.", extra_spans: [ failed ]))
+    silent = inputs(reply_trace(answer: "Let me look that order up for you.",
+                                extra_spans: [ extra_span("llm.generate", "llm", at: 5.seconds.from_now) ]))
+
+    assert_equal Inputs::Value.new("absent", nil, nil, "generation_failed"), errored.answer
+    assert_equal Inputs::Value.new("absent", nil, nil, "generation_failed"), failed_call.answer
+    assert_equal Inputs::Value.new("empty", nil, 0, nil), silent.answer
+    assert_equal ANSWER, inputs(reply_trace(content_on: :root_span, extra_spans: [ extra_span("llm.generate", "llm", at: 5.seconds.from_now) ])).answer.text,
+                 "an answer on the root is read when no llm span carries one"
+  end
+
+  test "an llm span nested in another covers the same model call" do
+    # A framework's llm span around the provider SDK's: the inner one starts
+    # later and, with its own content capture off, carries no answer.
+    nested_in = lambda do |payload, **options|
+      outer = payload["spans"].find { |span| span["type"] == "llm" }
+      inner = extra_span("llm.chat", "llm", at: Time.zone.parse(outer["start_time"]) + 0.001, **options)
+      payload["spans"] << inner.merge("parent_span_id" => outer["span_id"]).deep_stringify_keys
+      inputs(store_payload(payload, {}))
+    end
+
+    assert_equal Inputs::Value.new("present", ANSWER, ANSWER.length, nil), nested_in.call(reply_payload).answer
+    assert_equal Inputs::Value.new("present", ANSWER, ANSWER.length, nil),
+                 nested_in.call(reply_payload(answer: nil), attributes: { "llm.output.message" => ANSWER }).answer,
+                 "the inner span's answer is read when the outer one carries none"
+    assert_equal Inputs::Value.new("absent", nil, nil, "generation_failed"), nested_in.call(reply_payload(answer: nil), status: "ERROR").answer
+    assert_equal Inputs::Value.new("empty", nil, 0, nil), nested_in.call(reply_payload(answer: nil)).answer
+  end
+
   test "what a capture-off trace still shows" do
     read = inputs(reply_trace(capture: false))
     report = read.report

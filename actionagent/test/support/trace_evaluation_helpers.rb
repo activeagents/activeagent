@@ -165,8 +165,11 @@ module TraceEvaluationHelpers
   #   status, llm_status
   #                the root span's and the llm span's; "ERROR" adds the error
   #                attributes a recorded raise leaves
-  #   duration_ms, output_tokens
-  #                nil leaves the root's duration, or every span's tokens, out
+  #   duration_ms  nil leaves the root's duration out
+  #   output_tokens
+  #                nil gives every span the zero counts a span starts with,
+  #                as the framework's reporter sends a span whose provider
+  #                reported no usage
   #   awaiting_input
   #                marks the generation as paused for input
   #   eval_tag     adds the `eval.` attributes an evaluation run's own traces
@@ -196,7 +199,10 @@ module TraceEvaluationHelpers
     finished = timestamp || Time.current
     started = finished - ((duration_ms || 800.0) / 1000.0)
     trace_id = SecureRandom.hex(16)
-    tokens = ->(input, output) { output_tokens && { "input" => input, "output" => output, "thinking" => 0, "total" => input + output } }
+    tokens = lambda do |input, output|
+      input, output = 0, 0 if output_tokens.nil?
+      { "input" => input, "output" => output, "thinking" => 0, "total" => input + output }
+    end
 
     root = trace_span(trace_id, "#{agent_class}.#{action}", "root", at: started, duration_ms: duration_ms, status: status,
                       tokens: tokens.call(240, output_tokens.to_i), attributes: {

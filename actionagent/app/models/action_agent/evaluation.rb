@@ -50,6 +50,29 @@ module ActionAgent
     scope :archived, -> { where("#{archived_at_sql} IS NOT NULL") }
     scope :unarchived, -> { where("#{archived_at_sql} IS NULL") }
 
+    # A tool_called criterion's min_calls or max_calls as it is read: nil
+    # when it is not set (left out, null or blank, as a form with an empty
+    # field sends it), the whole number it holds as an Integer, a Float
+    # with no fraction (2.0, as some JSON encoders write a number) or a
+    # String of digits, or :invalid for anything else (a negative number, a
+    # fraction, a boolean, a list).
+    #
+    # @return [Integer, nil, Symbol]
+    def self.tool_call_bound(value)
+      case value
+      when nil then nil
+      when Integer then value.negative? ? :invalid : value
+      when Float then value.finite? && value >= 0 && value == value.floor ? value.to_i : :invalid
+      when String
+        text = value.strip
+        if text.empty? then nil
+        elsif text.match?(/\A\d+\z/) then text.to_i
+        else :invalid
+        end
+      else :invalid
+      end
+    end
+
     # SQL reading config["archived_at"] on the connected database.
     def self.archived_at_sql
       case connection.adapter_name.to_s.downcase
@@ -349,6 +372,27 @@ module ActionAgent
       elsif tool != tool.strip
         errors.add(:criteria, "tool_called's tool name cannot begin or end with whitespace")
       end
+
+      validate_tool_call_bounds(config) if config.is_a?(Hash) && !Array(criteria_in_database).include?(criterion)
+    end
+
+    # min_calls and max_calls are whole numbers when set (Evaluation.tool_call_bound),
+    # and max_calls leaves room for min_calls, which is 1 when not set: a
+    # criterion no call count could pass would fail every trace.
+    #
+    # The bounds of a criterion already stored as it stands are not checked
+    # again: grading leaves such a criterion undecided, and the evaluation
+    # has to stay saveable, because archiving it, pinning its judge and
+    # starting a run all save it.
+    def validate_tool_call_bounds(config)
+      bounds = %w[min_calls max_calls].to_h { |name| [ name, self.class.tool_call_bound(config[name]) ] }
+      bounds.each do |name, bound|
+        errors.add(:criteria, "tool_called's #{name} must be a whole number of 0 or more") if bound == :invalid
+      end
+      min_calls, max_calls = bounds.values
+      return unless max_calls.is_a?(Integer) && min_calls != :invalid
+
+      errors.add(:criteria, "tool_called's max_calls cannot be less than its min_calls (1 when not set)") if max_calls < (min_calls || 1)
     end
 
     # A tool_called criterion is scored from a saved trace's tool spans. A

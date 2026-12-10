@@ -145,6 +145,7 @@ module ActionAgent
           reason = case type
           when "max_latency_ms" then "metric_missing" if inputs.duration_ms.nil?
           when "token_budget" then "metric_missing" if inputs.output_tokens.nil?
+          when "tool_called" then "invalid_config" if invalid_call_bound?(criterion)
           when *ANSWER_TYPES then answer_reason(criterion, inputs.answer, judge)
           end
           reason ? [ "unscorable", reason ] : [ "scorable", nil ]
@@ -167,6 +168,17 @@ module ActionAgent
           when "contains", "not_contains"
             "content_truncated" if answer.state == "truncated" && !matches?(answer.text, criterion)
           end
+        end
+
+        # Whether a tool_called criterion holds a bound that is not a whole
+        # number, or a max_calls below its min_calls (1 when not set), which
+        # the grader leaves undecided.
+        def invalid_call_bound?(criterion)
+          config = config_of(criterion)
+          min_calls, max_calls = %w[min_calls max_calls].map { |name| Evaluation.tool_call_bound(config[name]) }
+          return true if [ min_calls, max_calls ].include?(:invalid)
+
+          !max_calls.nil? && max_calls < (min_calls || 1)
         end
 
         # The minimum the sampling runner measures a min_length criterion by.

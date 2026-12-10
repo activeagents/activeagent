@@ -68,6 +68,51 @@ class EvaluationTraceCriteriaTest < ActiveSupport::TestCase
     assert named.save
   end
 
+  test "a tool_called criterion's call bounds are whole numbers that leave room for a call count" do
+    build = lambda do |bounds|
+      @agent.evaluations.build(name: "Looks the order up", judge_kind: "rules",
+                               criteria: [ CALLS_LOOKUP.merge("config" => { "tool" => "lookup_order" }.merge(bounds)) ])
+    end
+
+    # Left out, null or blank, as a form with empty fields sends them, a
+    # bound is not set; a whole number may come as an Integer, as a Float
+    # with no fraction, as some JSON encoders write one, or as digits.
+    [ {}, { "min_calls" => nil, "max_calls" => "" }, { "min_calls" => 0, "max_calls" => 0 }, { "min_calls" => "2", "max_calls" => " 3 " },
+      { "max_calls" => 1 }, { "min_calls" => 2.0, "max_calls" => 3.0 } ].each do |bounds|
+      assert build.call(bounds).valid?, bounds.inspect
+    end
+
+    [ true, false, [ 1 ], { "n" => 1 }, -1, "-1", 1.5, -2.0, "two", "1e3", "2.0" ].each do |value|
+      %w[min_calls max_calls].each do |bound|
+        invalid = build.call(bound => value)
+        assert_not invalid.valid?, "#{bound} #{value.inspect}"
+        assert_includes invalid.errors[:criteria], "tool_called's #{bound} must be a whole number of 0 or more", "#{bound} #{value.inspect}"
+      end
+    end
+
+    [ { "min_calls" => 3, "max_calls" => 1 }, { "max_calls" => 0 } ].each do |bounds|
+      crossed = build.call(bounds)
+      assert_not crossed.valid?, bounds.inspect
+      assert_equal [ "tool_called's max_calls cannot be less than its min_calls (1 when not set)" ], crossed.errors[:criteria], bounds.inspect
+    end
+  end
+
+  test "a call bound stored past validation does not stop the evaluation from being saved until its criterion changes" do
+    evaluation = @agent.evaluations.create!(name: "Looks the order up", judge_kind: "rules", criteria: [ CALLS_LOOKUP ])
+    [ { "min_calls" => true }, { "min_calls" => 3, "max_calls" => 1 } ].each do |bounds|
+      stored = [ CALLS_LOOKUP.merge("config" => { "tool" => "lookup_order" }.merge(bounds)) ]
+      evaluation.update_columns(criteria: stored)
+      evaluation.reload
+
+      evaluation.archive!
+      evaluation.unarchive!
+      assert evaluation.update(criteria: stored + [ ANSWERS ]), evaluation.errors.full_messages.inspect
+
+      edited = stored.map { |criterion| criterion.merge("config" => criterion["config"].merge("require_success" => false)) }
+      assert_not evaluation.update(criteria: edited + [ ANSWERS ]), bounds.inspect
+    end
+  end
+
   test "a scenario suite cannot carry a tool_called criterion" do
     suite = @agent.evaluations.build(name: "Order questions", judge_kind: "rules", criteria: [ ANSWERS, CALLS_LOOKUP ])
     suite.scenarios.build(key: "late-order", prompt: "Where is my order?")

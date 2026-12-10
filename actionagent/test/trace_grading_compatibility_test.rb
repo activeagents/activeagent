@@ -159,6 +159,15 @@ class TraceGradingCompatibilityTest < ActiveSupport::TestCase
       .select { |entry| entry[:key] == "calls_lookup_order" }.map { |entry| entry[:type] }
   end
 
+  test "a tool_called bound stored past validation that is not a whole number, or a max_calls below min_calls, is foreseen as not decided" do
+    evaluation = support_evaluation(support_agent, [ CALLS_LOOKUP ])
+    [ { "min_calls" => true }, { "min_calls" => 3, "max_calls" => 1 }, { "max_calls" => 0 } ].each do |bounds|
+      evaluation.update_columns(criteria: [ CALLS_LOOKUP.merge("config" => { "tool" => "lookup_order" }.merge(bounds)) ])
+
+      assert_equal [ "unscorable", "invalid_config" ], expectations(evaluation.reload, reply_trace)["calls_lookup_order"], bounds.inspect
+    end
+  end
+
   test "a judge criterion on a readable answer needs a ready judge" do
     evaluation = support_evaluation(support_agent, [ ANSWERS, CORRECT ])
 

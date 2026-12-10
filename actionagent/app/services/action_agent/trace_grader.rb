@@ -435,12 +435,16 @@ module ActionAgent
     # false, none of them failed. A call matches on its full name or its
     # base name, so "lookup_order" counts every MCP server's lookup_order.
     # A bound left null or blank, as a form with an empty field sends it,
-    # is not set; require_success is off only for false (or "false").
+    # is not set; require_success is off only for false (or "false"). A
+    # bound that is not a whole number (Evaluation.tool_call_bound), or a
+    # max_calls below min_calls, leaves the criterion undecided rather than
+    # guessing what it meant.
     def tool_called(criterion, calls)
       config = config_of(criterion)
       tool = config["tool"].to_s
-      min_calls = config["min_calls"].to_s.strip.empty? ? 1 : [ config["min_calls"].to_i, 0 ].max
-      max_calls = config["max_calls"].to_s.strip.empty? ? nil : config["max_calls"].to_i
+      min_calls = Evaluation.tool_call_bound(config["min_calls"])
+      max_calls = Evaluation.tool_call_bound(config["max_calls"])
+      min_calls = 1 if min_calls.nil?
       require_success = config["require_success"].to_s != "false"
 
       matching = calls.select { |call| call[:name] == tool || call[:base_name] == tool }
@@ -451,6 +455,17 @@ module ActionAgent
         "error_signals" => matching.filter_map { |call| call[:error_signal] }.uniq,
         "awaiting_input" => matching.count { |call| call[:awaiting_input] }, "min_calls" => min_calls, "max_calls" => max_calls
       }
+      invalid = %w[min_calls max_calls].select { |name| evidence[name] == :invalid }
+      if invalid.any?
+        invalid.each { |name| evidence[name] = config[name] }
+        return unscorable("invalid_config", "The criterion's #{invalid.join(' and ')} " \
+                                            "#{invalid.one? ? 'is not a whole number' : 'are not whole numbers'} of 0 or more, " \
+                                            "so whether #{tool} was called often enough was not decided.", evidence)
+      end
+      if max_calls && max_calls < min_calls
+        return unscorable("invalid_config", "The criterion's max_calls (#{max_calls}) is less than its min_calls (#{min_calls}), " \
+                                            "so no number of calls to #{tool} could pass it.", evidence)
+      end
 
       detail = if count < min_calls
         "#{tool} was called #{count} #{'time'.pluralize(count)}; at least #{min_calls} #{'call'.pluralize(min_calls)} #{min_calls == 1 ? 'was' : 'were'} expected."

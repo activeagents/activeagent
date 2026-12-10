@@ -81,11 +81,24 @@ module ActionAgent
 
       # The latest generation's answer.
       #
+      # When llm spans carry answers, as a trace with one llm span per model
+      # call does, the model call that started last decides: an earlier
+      # call's text is not the answer of a trace whose last call failed or
+      # said nothing. A call's answer is on its own llm span, else on the
+      # latest llm span nested in it (#model_call_spans). Only when no llm
+      # span carries one is the root's read, where the adapter family
+      # writes it.
+      #
       # @return [Value]
       def answer
         @answer ||= safely(ABSENT) do
-          found = latest_on(generation_spans, ANSWER_KEYS)
-          found ? read(*found) : missing_answer
+          call = model_call_spans
+          found = if latest_on(llm_spans, ANSWER_KEYS)
+            latest_on(call.first(1), ANSWER_KEYS) || latest_on(call, ANSWER_KEYS)
+          else
+            latest_on(generation_spans, ANSWER_KEYS)
+          end
+          found ? read(*found) : missing_answer(call)
         end
       end
 
@@ -145,12 +158,15 @@ module ActionAgent
       end
 
       # The output tokens the trace reports, nil when no span reports any:
-      # the column alone reads 0 for a trace that never counted them.
+      # the column alone reads 0 for a trace that never counted them. A
+      # span starts with every count at zero and keeps them when the
+      # provider reports no usage or the call raises, so only a count above
+      # zero shows that usage was reported.
       #
       # @return [Integer, nil]
       def output_tokens
         safely(nil) do
-          reported = spans.any? { |span| span["tokens"].is_a?(Hash) && span["tokens"].key?("output") }
+          reported = spans.any? { |span| span["tokens"].is_a?(Hash) && TelemetryTrace.span_token_sum(span).positive? }
           reported ? trace.total_output_tokens.to_i : nil
         end
       end
@@ -227,6 +243,39 @@ module ActionAgent
         spans.select { |span| span["type"] == "llm" }
       end
 
+      # The llm spans of the model call that started last, its own span
+      # first, or none. Two instrumentations often cover one model call (a
+      # framework's llm span around the provider SDK's), so an llm span
+      # under another llm span is part of that call, not a later one. Of
+      # the llm spans with no llm span above them, the one that started last
+      # is the call, and the llm spans beneath it through llm spans alone
+      # belong to it. An llm span reached through another kind of span (an
+      # agent a tool ran) is neither.
+      def model_call_spans
+        calls = llm_spans.reject { |span| ancestors(span).any? { |above| above["type"] == "llm" } }
+        call = latest_of(calls.presence || llm_spans)
+        return [] unless call
+
+        nested = llm_spans.select do |span|
+          ancestors(span).take_while { |above| above["type"] == "llm" }.any? { |above| above.equal?(call) }
+        end
+        [ call, *nested ]
+      end
+
+      # The spans above +span+, nearest first, following parent_span_id
+      # until a parent is not in the trace or the chain comes back on
+      # itself.
+      def ancestors(span)
+        @spans_by_id ||= spans.each_with_object({}) { |entry, index| index[entry["span_id"]] ||= entry unless entry["span_id"].nil? }
+        chain = []
+        current = span
+        while (parent = @spans_by_id[current["parent_span_id"]]) && !parent.equal?(span) && chain.none? { |seen| seen.equal?(parent) }
+          chain << parent
+          current = parent
+        end
+        chain
+      end
+
       # Of +candidates+, the one that started last; a span with no readable
       # start time counts as the earliest, and of two that started together
       # the later in the trace wins.
@@ -274,13 +323,13 @@ module ActionAgent
 
       # The answer when no generation span carries one: empty when the trace
       # shows an answer would have been stored, otherwise absent with the
-      # first cause that explains why none was.
-      def missing_answer
+      # first cause that explains why none was. The latest model call
+      # failed when any of its llm spans (+call+) is not OK.
+      def missing_answer(call)
         return Value.new("absent", nil, nil, "capture_off") unless capture?
         return Value.new("absent", nil, nil, "not_stored_by_dashboard_runs") if dashboard_run?
 
-        latest_llm = latest_of(llm_spans)
-        failed = trace.status != TelemetryTrace::STATUS_OK || (latest_llm && latest_llm["status"] != TelemetryTrace::STATUS_OK)
+        failed = trace.status != TelemetryTrace::STATUS_OK || call.any? { |span| span["status"] != TelemetryTrace::STATUS_OK }
         return Value.new("absent", nil, nil, "generation_failed") if failed
 
         Value.new("empty", nil, 0, nil)

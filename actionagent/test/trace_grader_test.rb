@@ -200,6 +200,31 @@ class TraceGraderTest < ActiveSupport::TestCase
     assert_row decided(FEW_TOKENS, output_tokens: nil), "unscorable", reason: "metric_missing", evidence: %w[output_tokens budget_tokens]
   end
 
+  test "token_budget is not scored on the zero counts of spans whose usage was never reported" do
+    # The framework's spans, built as the instrumentation builds them when
+    # the provider reports no usage or the call raises: tokens are never
+    # set, so every span carries the zero counts it started with.
+    [ :ok, :error ].each do |status|
+      trace_id = SecureRandom.hex(16)
+      trace = ActiveAgents::Telemetry::Trace.new(trace_id: trace_id, service_name: SUPPORT_SERVICE, environment: "production")
+      root = ActiveAgent::Telemetry::Span.new("SupportAgent.reply", trace_id: trace_id, span_type: :root)
+      root.set_attribute("agent.class", "SupportAgent")
+      root.set_attribute("agent.action", "reply")
+      trace.add_span(root)
+      llm = root.add_span("llm.generate", span_type: :llm)
+      llm.set_attribute("llm.output.message", ANSWER) if status == :ok
+      [ llm, root ].each { |span| span.set_status(status).finish }
+
+      payload = JSON.parse(JSON.generate(trace.to_h))
+      assert payload["spans"].all? { |span| span["tokens"] == { "input" => 0, "output" => 0, "thinking" => 0, "total" => 0 } }
+
+      result = claimed(store_payload(payload, {}), support_evaluation(support_agent, [ FEW_TOKENS ]))
+      row = with_judge(counting_judge) { Grader.call(result) }.criterion_results.reload.first
+      assert_row row, "unscorable", reason: "metric_missing", evidence: %w[output_tokens budget_tokens]
+      assert_equal "unscorable", result.reload.outcome, status
+    end
+  end
+
   test "tool_called counts the tool's calls in the stored spans" do
     once = decided(CALLS_LOOKUP, capture: false)
     assert_row once, "passed", score: 1.0, evidence: RULE_EVIDENCE[:tool]
@@ -220,6 +245,36 @@ class TraceGraderTest < ActiveSupport::TestCase
     assert_row never_called, "failed", score: 0.0
     assert_equal [ 1, nil ], never_called.evidence.values_at("min_calls", "max_calls")
     assert_row decided(blank_bounds, tools: %w[lookup_order lookup_order]), "passed", score: 1.0
+  end
+
+  test "a tool_called bound stored past validation that is not a whole number, or a max_calls below min_calls, is not decided, and the rest still are" do
+    [ { "min_calls" => true }, { "max_calls" => [ 1 ] }, { "max_calls" => -1 } ].each do |bounds|
+      evaluation = support_evaluation(support_agent, [ CALLS_LOOKUP, CORRECT ])
+      evaluation.update_columns(criteria: [ CALLS_LOOKUP.merge("config" => { "tool" => "lookup_order" }.merge(bounds)), CORRECT ])
+      judge = counting_judge
+
+      result = with_judge(judge) { Grader.call(claimed(reply_trace, evaluation.reload)) }
+
+      assert_row rows(result)["calls_lookup_order"], "unscorable", reason: "invalid_config", evidence: RULE_EVIDENCE[:tool]
+      assert_match(/whole number/, rows(result)["calls_lookup_order"].detail)
+      assert_row rows(result)["correct"], "passed", score: 0.9
+      assert_equal 1, judge.prompts.size, bounds.inspect
+      assert_equal [ "complete", "unscorable", 1 ], [ result.reload.status, result.outcome, result.attempts ], bounds.inspect
+    end
+
+    {
+      { "min_calls" => "two", "max_calls" => 1.5 } => "min_calls and max_calls are not whole numbers",
+      { "min_calls" => 3, "max_calls" => 1 } => "max_calls (1) is less than its min_calls (3)",
+      { "max_calls" => 0 } => "max_calls (0) is less than its min_calls (1)"
+    }.each do |bounds, sentence|
+      evaluation = support_evaluation(support_agent, [ CALLS_LOOKUP ])
+      evaluation.update_columns(criteria: [ CALLS_LOOKUP.merge("config" => { "tool" => "lookup_order" }.merge(bounds)) ])
+
+      row = rows(Grader.call(claimed(reply_trace, evaluation.reload)))["calls_lookup_order"]
+
+      assert_row row, "unscorable", reason: "invalid_config", evidence: RULE_EVIDENCE[:tool]
+      assert_includes row.detail, sentence
+    end
   end
 
   test "an errored tool call fails tool_called on either signal unless success is not required" do
@@ -451,6 +506,39 @@ class TraceGraderTest < ActiveSupport::TestCase
     assert_empty judge.prompts
 
     assert_row rows(graded([ FAST ], duration_ms: nil))["fast"], "unscorable", reason: "metric_missing"
+  end
+
+  test "an earlier model call's text is not graded when the last call failed" do
+    at = 5.seconds.from_now
+    failed_call = {
+      "span_id" => SecureRandom.hex(8), "parent_span_id" => "outside-the-root", "name" => "llm.generate", "type" => "llm",
+      "start_time" => at.utc.iso8601(6), "end_time" => (at + 0.5).utc.iso8601(6), "status" => "ERROR", "attributes" => {}
+    }
+    judge = counting_judge
+
+    result = graded([ ANSWERS, CORRECT ], judge: judge, answer: "Let me look that order up for you.", status: "ERROR",
+                    extra_spans: [ failed_call ])
+
+    [ "answers", "correct" ].each do |key|
+      assert_row rows(result)[key], "unscorable", reason: "content_not_captured"
+      assert_equal "generation_failed", rows(result)[key].evidence["cause"]
+    end
+    assert_empty judge.prompts
+    assert_equal "unscorable", result.reload.outcome
+  end
+
+  test "the provider SDK's llm span nested in the framework's is graded as the same model call" do
+    payload = reply_payload
+    outer = payload["spans"].find { |span| span["type"] == "llm" }
+    payload["spans"] << outer.merge("span_id" => SecureRandom.hex(8), "parent_span_id" => outer["span_id"], "name" => "chat",
+                                    "start_time" => (Time.zone.parse(outer["start_time"]) + 0.001).utc.iso8601(6), "attributes" => {})
+    judge = counting_judge
+
+    result = claimed(store_payload(payload, {}), support_evaluation(support_agent, [ ANSWERS, MENTIONS_SHIPPING, CORRECT ]))
+    with_judge(judge) { Grader.call(result) }
+
+    assert_equal %w[passed passed passed], rows(result).values_at("answers", "mentions_shipping", "correct").map(&:state)
+    assert_equal 1, judge.prompts.size
   end
 
   test "redacted content is unscorable" do
