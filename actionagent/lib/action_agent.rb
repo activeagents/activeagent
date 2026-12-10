@@ -413,6 +413,10 @@ module ActionAgent
     #   :browser_minutes   — starting a sandbox's browser; HTTP 402
     #   :exploration       — starting the explorer on a project; HTTP 402,
     #                        and usage is recorded once for each start
+    #   :trace_evaluation  — grading a saved trace with a judge; HTTP 402
+    #                        for a manual grade, and an unscorable criterion
+    #                        (`quota_denied`) for an automatic one. A
+    #                        checker that raises for this kind denies
     #
     # The owner of an ingest kind is the tenant the key resolved to, nil on a
     # single-tenant install.
@@ -802,6 +806,8 @@ module ActionAgent
     #                        retry is not counted again
     #   :browser_minutes   — each browser that stopped, with the minutes it
     #                        ran, rounded up, as a third argument
+    #   :trace_evaluation  — each judge call made while grading a saved
+    #                        trace, with the quantity one per judge call made
     #
     # A recorder that takes a third argument receives the quantity, and nil
     # for a kind that has none when the argument is required; one that takes

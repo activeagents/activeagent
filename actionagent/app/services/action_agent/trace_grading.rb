@@ -45,6 +45,8 @@ module ActionAgent
     # The kind a judge call is reported under to ActionAgent.usage_recorder,
     # and asked about of ActionAgent.quota_checker.
     USAGE_KIND = :trace_evaluation
+    # The denial #quota_denial answers with when the host's checker raised.
+    QUOTA_CHECK_FAILED = "The quota check failed"
 
     # The criterion types one trace can answer. The telemetry types aggregate
     # over a window of traces and do not apply to a single one.
@@ -88,15 +90,52 @@ module ActionAgent
       # Identifies the spans of +trace+ as they are now: a trace that gained
       # a later segment, or later-arriving spans, has another fingerprint.
       #
-      # The order of each span's keys is part of it, so take it of a trace
-      # read from the database, both when storing it and when comparing: a
-      # jsonb column returns an object's keys in its own order, not the one
-      # the record that wrote them holds in memory.
+      # Every object's keys are sorted first, as for #digest: a jsonb column
+      # returns an object's keys in its own order, not the one the record
+      # that wrote them holds in memory, and the two must not read as
+      # different spans. The order of the spans themselves is kept.
       #
-      # @param trace [TelemetryTrace] as loaded, not as just created or changed
       # @return [String] 64 hex characters
       def fingerprint(trace)
-        Digest::SHA256.hexdigest(JSON.generate(trace.spans))
+        Digest::SHA256.hexdigest(JSON.generate(canonical(trace.spans)))
+      end
+
+      # The trace with record id +trace_record_id+ if it is one of the
+      # traces of +evaluation+'s agent (Agent#telemetry_traces), read inside
+      # the tenant of the agent's owner; nil otherwise.
+      #
+      # @return [TelemetryTrace, nil]
+      def trace_for(evaluation, trace_record_id)
+        agent = evaluation&.agent
+        return nil if agent.nil?
+
+        traces = ActionAgent.trace_model.for_account(ActionAgent.tenant_for(agent.owner))
+        agent.telemetry_traces(traces).find_by(id: trace_record_id)
+      end
+
+      # Whether the installed activeagent lets a generation run untraced. A
+      # trace's judge must not be traced itself, or each judge call would
+      # store a trace of its own; without the opt-out the judge is not asked.
+      #
+      # activeagent does not autoload its providers: the base provider is
+      # loaded with ActiveAgent::Base or a provider file, which a process
+      # that has graded nothing yet may not have touched. It is loaded here.
+      def untraced_judge_supported?
+        require "active_agent/providers/_base_provider"
+        ActiveAgent::Providers::BaseProvider.method_defined?(:instrumentation_enabled)
+      end
+
+      # What the host's quota checker says about +owner+ asking the judge
+      # about a trace (ActionAgent.quota_checker, kind USAGE_KIND): nil when
+      # allowed, else the denial. A checker that raises denies: the error is
+      # logged and the answer is QUOTA_CHECK_FAILED.
+      #
+      # @return [String, Hash, nil]
+      def quota_denial(owner)
+        ActionAgent.quota_denial(owner, USAGE_KIND)
+      rescue StandardError => e
+        Rails.logger.error("[ActionAgent] trace grading quota check failed: #{e.class}: #{e.message}")
+        QUOTA_CHECK_FAILED
       end
 
       private

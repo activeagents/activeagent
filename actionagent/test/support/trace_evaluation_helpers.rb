@@ -15,6 +15,63 @@ module TraceEvaluationHelpers
   LOOKUP_ARGUMENTS = { "order_id" => "A-1001" }.freeze
   LOOKUP_RESULT = { "status" => "shipped", "shipped_on" => "Tuesday" }.freeze
   LOOKUP_FAILURE = "order service unavailable"
+  # A judge model the pricing table has no rate for: a call on it is
+  # unpriced. A test that relies on that asserts it first.
+  UNPRICED_MODEL = "unpriced-judge-model-x1"
+
+  # What the judge answers: the surface EvaluationRunnerService#judge_generate
+  # reads of a generation's response.
+  JudgeReply = Struct.new(:content, :model, :input_tokens, :output_tokens) do
+    def message = Struct.new(:content).new(content)
+    def usage = Struct.new(:input_tokens, :output_tokens).new(input_tokens, output_tokens)
+    def generate_now = self
+  end
+
+  # A judge that answers without a provider and keeps every message and
+  # instructions it was given, in the order it was asked. +on_prompt+ is
+  # called with each message as it arrives, before the judge answers or
+  # raises.
+  class CountingJudge
+    attr_reader :prompts, :instructions
+
+    def initialize(score:, raises:, reply:, model:, input_tokens:, output_tokens:, on_prompt:)
+      @score, @raises, @reply, @model = score, raises, reply, model
+      @input_tokens, @output_tokens, @on_prompt = input_tokens, output_tokens, on_prompt
+      @prompts = []
+      @instructions = []
+    end
+
+    def name = ActionAgent::EvaluationRunnerService::JUDGE_AGENT_NAME
+
+    def prompt(message:, instructions:)
+      @prompts << message
+      @instructions << instructions
+      @on_prompt&.call(message)
+      raise @raises if @raises
+
+      JudgeReply.new(@reply.nil? ? JSON.generate("score" => @score) : @reply, @model, @input_tokens, @output_tokens)
+    end
+  end
+
+  # A judge that scores every answer +score+, or answers +reply+ instead,
+  # or raises +raises+ (an exception class or instance) when asked.
+  def counting_judge(score: 0.9, raises: nil, reply: nil, model: "claude-haiku-4-5", input_tokens: 120, output_tokens: 8, on_prompt: nil)
+    CountingJudge.new(score: score, raises: raises, reply: reply, model: model, input_tokens: input_tokens,
+                      output_tokens: output_tokens, on_prompt: on_prompt)
+  end
+
+  # Runs the block with +fake+ as the judge of every instance of +on+, on
+  # the anthropic provider. A job builds its own grader, so the class is
+  # changed, and put back afterwards.
+  def with_judge(fake, on: ActionAgent::TraceGrader, &block)
+    replacing_methods(on, judge_provider: -> { :anthropic }, judge_class: -> { fake }, &block)
+  end
+
+  # Runs the block with every instance of +on+ resolving its judge to
+  # +provider+, and building its judge class as it does for that provider.
+  def with_judge_provider(provider, on:, &block)
+    replacing_methods(on, judge_provider: -> { provider }, &block)
+  end
 
   # The SupportAgent record the registrar keeps for +action+: observed, and
   # matched by service, class and action, so a #reply_trace of that action
@@ -165,6 +222,30 @@ module TraceEvaluationHelpers
   end
 
   private
+
+  # Runs the block with each named instance method of +klass+ replaced by
+  # its body, then puts back what was there: the class's own method, with
+  # its visibility, or none, so an inherited one shows through again.
+  def replacing_methods(klass, bodies)
+    originals = bodies.keys.to_h do |name|
+      own = klass.instance_methods(false).include?(name) || klass.private_instance_methods(false).include?(name)
+      [ name, [ own ? klass.instance_method(name) : nil, klass.private_method_defined?(name) ] ]
+    end
+    bodies.each do |name, body|
+      klass.define_method(name, &body)
+      klass.send(:private, name) if originals[name].last
+    end
+    yield
+  ensure
+    originals&.each do |name, (method, private_method)|
+      if method
+        klass.define_method(name, method)
+        klass.send(:private, name) if private_method
+      else
+        klass.send(:remove_method, name)
+      end
+    end
+  end
 
   # One span in the reporter's wire format. A nil duration or nil tokens
   # leaves that key out.
