@@ -425,6 +425,15 @@ module ActionAgent
     # @return [Proc, nil]
     attr_accessor :quota_checker
 
+    # On a multi-tenant install, whether a tenant may enable automatic trace
+    # grading whose judge runs on the host's own provider credentials (the
+    # tenant has no provider key of its own for the judge's provider, and
+    # config/active_agent.yml has one). False by default, so a tenant's
+    # traffic cannot spend the host's key without the host saying so. A
+    # single-tenant install never asks.
+    # @return [Boolean]
+    attr_accessor :trace_grading_on_host_credentials
+
     # Decides whether the signed-in user may perform a privileged action,
     # called as (user, action, subject):
     #
@@ -1346,6 +1355,7 @@ module ActionAgent
       @model_concerns = []
       @controller_concerns = []
       @quota_checker = nil
+      @trace_grading_on_host_credentials = false
       @permission_checker = nil
       @provider_credentials_resolver = nil
       @provider_key_scope = :organization

@@ -94,16 +94,6 @@ module ActionAgent
 
       private
 
-      def require_trace_grading!
-        return if TraceGrading.available?
-
-        if request.get?
-          render json: { available: false }
-        else
-          render json: { error: TraceEvaluationSerializer.refusal("unavailable"), code: "unavailable" }, status: :service_unavailable
-        end
-      end
-
       # Renders the 402 enforce_quota! renders, and answers true, when the
       # host's quota checker denies a trace evaluation or raises.
       def quota_denied?

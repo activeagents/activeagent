@@ -118,6 +118,17 @@ module TraceEvaluationHelpers
     )
   end
 
+  # A policy for +evaluation+ with +settings+, activated the way an
+  # operator activates one: through the activation checks, with both
+  # acknowledgements given. An evaluation that asks the judge needs a judge
+  # that can be asked (#with_judge) and a judge_call_cap above 0.
+  #
+  # @return [ActionAgent::TraceEvaluationPolicy]
+  def active_policy(evaluation, **settings)
+    ActionAgent::TraceEvaluationPolicy.create!(evaluation: evaluation, **settings)
+      .transition!("active", acknowledged: true, open_ingest_acknowledged: true)
+  end
+
   # Stores one trace of a SupportAgent generation, as an application's
   # reporter delivers it: a root span naming the class and the action, an
   # llm span, and a tool span for each name in +tools+.

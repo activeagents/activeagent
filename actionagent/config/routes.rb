@@ -291,6 +291,9 @@ ActionAgent::Engine.routes.draw do
     get "evaluations/:evaluation_id/calibration", to: "evaluation_calibrations#show", as: :evaluation_calibration
     post "evaluations/:evaluation_id/calibration", to: "evaluation_calibrations#create"
     post "evaluations/:evaluation_id/calibration/apply", to: "evaluation_calibrations#apply"
+    # An evaluation's standing order to grade its agent's incoming traces.
+    get "evaluations/:evaluation_id/trace_policy", to: "trace_evaluation_policies#show", as: :evaluation_trace_policy
+    put "evaluations/:evaluation_id/trace_policy", to: "trace_evaluation_policies#update"
 
     # Scenario catalogs: YAML catalogs of scenarios (products, sets), imported
     # from a document, a file or a connected repository, exported as YAML,

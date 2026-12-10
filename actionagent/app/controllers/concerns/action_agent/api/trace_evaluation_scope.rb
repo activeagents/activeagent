@@ -51,6 +51,19 @@ module ActionAgent
         visible_evaluations.find(id)
       end
 
+      # A before_action for the JSON controllers (it renders): an install
+      # that has not created the trace evaluation tables answers
+      # `{ available: false }` to a read and 503 to a write.
+      def require_trace_grading!
+        return if TraceGrading.available?
+
+        if request.get?
+          render json: { available: false }
+        else
+          render json: { error: TraceEvaluationSerializer.refusal("unavailable"), code: "unavailable" }, status: :service_unavailable
+        end
+      end
+
       def record_id?(value)
         (value.is_a?(String) || value.is_a?(Integer)) && value.to_s.match?(/\A\d+\z/)
       end
