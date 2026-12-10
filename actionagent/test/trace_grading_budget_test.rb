@@ -66,6 +66,19 @@ class TraceGradingBudgetTest < ActiveSupport::TestCase
     assert_equal :reserved, Budget.reserve_call(uncapped)
   end
 
+  test "costs that add up to the cost cap close it" do
+    capped = policy(judge_call_cap: 100, cost_cap_usd: "1.00")
+
+    10.times do
+      assert_equal :reserved, Budget.reserve_call(capped)
+      Budget.settle(capped, period: capped.reload.period_started_at, cost: BigDecimal("0.10"))
+    end
+
+    assert_equal "cost", Budget.exhausted(capped.reload)
+    assert_equal :exhausted, Budget.reserve_call(capped), "no call is reserved once the recorded cost reaches the cap"
+    assert_equal 10, capped.reload.period_judge_calls
+  end
+
   test "an unpriced call closes a cost cap" do
     capped = policy(cost_cap_usd: 5)
     assert_equal :reserved, Budget.reserve_call(capped)
@@ -123,12 +136,34 @@ class TraceGradingBudgetTest < ActiveSupport::TestCase
 
       Budget.settle(daily, period: Time.utc(2026, 3, 9), cost: 0.25)
       Budget.settle(daily, period: Time.utc(2026, 3, 9), cost: nil)
-      assert_equal [ 0.0, 0 ], [ daily.reload.period_cost_usd.to_f, daily.period_unpriced_calls ],
-                   "a call reserved yesterday settles nothing today"
+      assert_equal [ 0.25, 1 ], [ daily.reload.period_cost_usd.to_f, daily.period_unpriced_calls ],
+                   "a call reserved yesterday that settles today is counted today rather than lost"
 
       assert_equal :reserved, Budget.reserve_result(daily)
       assert_equal [ 1, 1 ], [ daily.reload.period_judge_calls, daily.period_results ], "within the period nothing is reset"
     end
+  end
+
+  test "a call reserved by a clock still in yesterday is settled on the day it was counted in" do
+    capped = policy(cost_cap_usd: 5)
+    capped.update_columns(period_started_at: Time.utc(2026, 12, 10))
+    ahead = Time.utc(2026, 12, 11, 0, 0, 0.1)
+    behind = Time.utc(2026, 12, 10, 23, 59, 59.9)
+
+    assert_equal :reserved, Budget.reserve_call(capped, ahead)
+    assert_equal :reserved, Budget.reserve_call(capped, behind)
+    assert_equal [ Time.utc(2026, 12, 11), 2 ], [ capped.reload.period_started_at, capped.period_judge_calls ]
+
+    Budget.settle(capped, period: Budget.period_start(capped, behind), cost: nil)
+    assert_equal 1, capped.reload.period_unpriced_calls, "the call counted on Dec 11 is settled there"
+    assert_equal :exhausted, Budget.reserve_call(capped, ahead)
+
+    priced = policy
+    priced.update_columns(period_started_at: Time.utc(2026, 12, 10))
+    assert_equal :reserved, Budget.reserve_call(priced, ahead)
+    assert_equal :reserved, Budget.reserve_call(priced, behind)
+    Budget.settle(priced, period: Budget.period_start(priced, behind), cost: 0.25)
+    assert_in_delta 0.25, priced.reload.period_cost_usd.to_f, 0.000001
   end
 
   test "the first reservation of a new month starts the counters again" do

@@ -72,18 +72,24 @@ module ActionAgent
         end
 
         # Records what a reserved call cost: +cost+ added to the period's
-        # cost, or one more unpriced call when +cost+ is nil. Only the period
-        # the call was reserved in is changed; once the counters have rolled
-        # on, a late settlement changes nothing.
+        # cost, or one more unpriced call when +cost+ is nil.
+        #
+        # The counters are changed whenever they belong to +period+ or a later
+        # one. A reservation counts on whatever period the row holds, which can
+        # already be the next one when another server's clock rolled it first,
+        # and the counters may roll on while the call is out; either way the
+        # spend is recorded on the period the row holds now rather than lost.
+        # The sum is kept at the column's six decimal places, so the cap
+        # compared in CALL_ROOM is the cost the row reads back.
         #
         # @param period [Time] the period_start the call was reserved in
         # @param cost [Numeric, nil] USD
         def settle(policy, period:, cost:)
-          scope = TraceEvaluationPolicy.where(id: policy.id, period_started_at: period)
+          scope = TraceEvaluationPolicy.where(id: policy.id).where("period_started_at >= ?", period)
           if cost.nil?
             scope.update_all("period_unpriced_calls = period_unpriced_calls + 1")
           else
-            scope.update_all([ "period_cost_usd = period_cost_usd + ?", cost.to_d ])
+            scope.update_all([ "period_cost_usd = ROUND(period_cost_usd + ?, 6)", cost.to_d ])
           end
         end
 
