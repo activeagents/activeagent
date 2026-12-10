@@ -229,6 +229,7 @@ test('loading, a failed load with Try again, and an install without the tables',
   await mount('panel', { trace: trace(7), darkMode: false });
   await open();
   assert.match(container.textContent, /Loading evaluations…/);
+  assert.equal(container.querySelector('[role="status"]').textContent, 'Loading evaluations…', 'the wait is announced');
   await view.act(async () => release());
   await settle();
   assert.doesNotMatch(container.textContent, /Loading evaluations…/);
@@ -353,6 +354,27 @@ test('Evaluate grades exactly the chosen evaluation, and the result is polled un
   calls = [];
   await tick(10000);
   assert.equal(requests('/api/trace_evaluations/41').length, 0, 'a complete result is not polled');
+});
+
+test('a grade that arrives later is announced where the card said it was being graded', async () => {
+  mock.timers.enable({ apis: ['setInterval'] });
+  let detail = pendingResult();
+  respond = (url) => {
+    if (url === '/api/traces/7/evaluations') return { status: 200, body: indexBody({ results: [pendingSummary()] }) };
+    if (url === '/api/trace_evaluations/41') return { status: 200, body: { result: detail } };
+    return { status: 200, body: {} };
+  };
+  await mount('panel', { trace: trace(7), darkMode: false });
+  await open();
+  const live = container.querySelector('[data-testid="trace-evaluation-result"] [aria-live="polite"]');
+  assert.ok(live, 'the card has a live region');
+  assert.equal(live.getAttribute('aria-atomic'), 'true');
+  assert.equal(live.textContent, 'Grading…');
+
+  detail = resultBody({ outcome: 'failed', score: 0.2 });
+  await tick(3000);
+  assert.equal(container.querySelector('[data-testid="trace-evaluation-result"] [aria-live="polite"]'), live, 'the region stays in place, so the change is announced');
+  assert.equal(live.textContent, 'Failed');
 });
 
 const autoPolicy = { grade_fraction: '0.1', judge_call_cap: 100, cost_cap_usd: null, result_cap: 1000, cap_period: 'day', agent_action: null };
@@ -536,6 +558,106 @@ test('a retry in flight sends one request however often Retry is pressed', async
   await settle();
   assert.match(container.textContent, /Grading…/);
   assert.equal(container.querySelectorAll('[role="alert"]').length, 0, 'no refusal beside a result being graded');
+});
+
+test('a read sent before a Retry was answered does not put the old result back', async () => {
+  mock.timers.enable({ apis: ['setInterval'] });
+  let releaseDetail;
+  let detailReads = 0;
+  let graded = false;
+  respond = (url, init) => {
+    if (url === '/api/trace_evaluations/41/retry') return { status: 202, body: { result: pendingResult() } };
+    if (url === '/api/trace_evaluations/41') {
+      detailReads += 1;
+      // Show criteria was pressed before Retry, and its answer is slow: it
+      // carries the result as it was before the retry.
+      if (detailReads === 1) {
+        return new Promise((resolve) => { releaseDetail = () => resolve({ status: 200, body: { result: resultBody({ outcome: 'error', retryable: true }) } }); });
+      }
+      return { status: 200, body: { result: graded ? resultBody({ outcome: 'passed', score: 1.0 }) : pendingResult() } };
+    }
+    if (url === '/api/traces/7/evaluations') return { status: 200, body: indexBody({ results: [summary({ outcome: 'error', retryable: true })] }) };
+    return { status: 200, body: {} };
+  };
+  await mount('panel', { trace: trace(7), darkMode: false });
+  await open();
+  await view.act(async () => button('Show criteria').click());
+  await view.act(async () => button('Retry').click());
+  await settle();
+  assert.match(container.textContent, /Grading…/);
+
+  await view.act(async () => releaseDetail());
+  await settle();
+  assert.match(container.textContent, /Grading…/, 'the late answer is older than the retry');
+  assert.equal(Boolean(button('Retry')), false);
+
+  graded = true;
+  await tick(3000);
+  assert.equal(detailReads, 2, 'the pending result is still polled');
+  assert.equal(container.querySelector('[data-testid="trace-evaluation-outcome"]').textContent, 'Passed');
+  await view.act(async () => root.unmount());
+  root = null;
+  mock.timers.reset();
+
+  // The same holds for the list a reopened panel asks for while a retry is
+  // in flight.
+  let releaseRetry;
+  let releaseList;
+  let lists = 0;
+  respond = (url) => {
+    if (url === '/api/trace_evaluations/41/retry') return new Promise((resolve) => { releaseRetry = () => resolve({ status: 202, body: { result: pendingResult() } }); });
+    if (url === '/api/traces/7/evaluations') {
+      lists += 1;
+      const body = indexBody({ results: [summary({ outcome: 'error', retryable: true })] });
+      if (lists === 1) return { status: 200, body };
+      return new Promise((resolve) => { releaseList = () => resolve({ status: 200, body }); });
+    }
+    return { status: 200, body: {} };
+  };
+  await mount('panel', { trace: trace(7), darkMode: false });
+  await open();
+  await view.act(async () => button('Retry').click());
+  await view.act(async () => button('Evaluations').click());
+  await view.act(async () => button('Evaluations').click());
+  await view.act(async () => releaseRetry());
+  await view.act(async () => releaseList());
+  await settle();
+  assert.equal(lists, 2);
+  assert.match(container.textContent, /Grading…/, 'the list was asked for before the retry was answered');
+});
+
+test('a result answered after the list was asked for keeps its place in the list', async () => {
+  let releaseRetry;
+  let releaseList;
+  let lists = 0;
+  const errored = (id, name) => summary({ id, outcome: 'error', retryable: true, evaluation: { id, name, version: DIGEST, current: true } });
+  respond = (url) => {
+    if (url === '/api/trace_evaluations/41/retry') {
+      return new Promise((resolve) => { releaseRetry = () => resolve({ status: 202, body: { result: pendingResult({ evaluation: { id: 41, name: 'Reply quality', version: DIGEST, current: true } }) } }); });
+    }
+    if (url === '/api/traces/7/evaluations') {
+      lists += 1;
+      // Newest first, as the server lists them.
+      const body = indexBody({ results: [errored(43, 'Title length'), errored(42, 'Reply tone'), errored(41, 'Reply quality')] });
+      if (lists === 1) return { status: 200, body };
+      return new Promise((resolve) => { releaseList = () => resolve({ status: 200, body }); });
+    }
+    return { status: 200, body: {} };
+  };
+  const names = () => [...container.querySelectorAll('[data-testid="trace-evaluation-result"]')].map((card) => card.querySelector('span').textContent);
+  await mount('panel', { trace: trace(7), darkMode: false });
+  await open();
+  assert.deepEqual(names(), ['Title length', 'Reply tone', 'Reply quality']);
+  const third = container.querySelectorAll('[data-testid="trace-evaluation-result"]')[2];
+  await view.act(async () => [...third.querySelectorAll('button')].find((node) => node.textContent.trim() === 'Retry').click());
+  await view.act(async () => button('Evaluations').click());
+  await view.act(async () => button('Evaluations').click());
+  await view.act(async () => releaseRetry());
+  await view.act(async () => releaseList());
+  await settle();
+  assert.equal(lists, 2);
+  assert.deepEqual(names(), ['Title length', 'Reply tone', 'Reply quality'], 'the retried result is not moved to the top');
+  assert.match(container.querySelectorAll('[data-testid="trace-evaluation-result"]')[2].textContent, /Grading…/);
 });
 
 test('a pending result that has gone away leaves the panel and is not polled again', async () => {

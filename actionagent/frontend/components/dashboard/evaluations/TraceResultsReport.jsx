@@ -48,8 +48,9 @@ const capitalize = (text) => (text ? text.charAt(0).toUpperCase() + text.slice(1
 // criterion breakdown, the judge's spend, and the results themselves, each
 // opening to its criteria and its trace. Closed until opened; every change
 // of range, filter or page is one request. Coverage, criteria and versions
-// carry only an evaluation's id: +evaluationNames+ (id to name, from the
-// page's own list) names them, then the rows on this page do.
+// entries are named by their own evaluation_name when the report sends one,
+// otherwise by +evaluationNames+ (id to name, from the page's own list), then
+// by the rows on this page, then by the evaluation's id.
 export default function TraceResultsReport({ agentId = null, evaluationNames = null }) {
   const [open, setOpen] = useState(false);
   const [range, setRange] = useState(null);
@@ -176,9 +177,13 @@ export default function TraceResultsReport({ agentId = null, evaluationNames = n
     const coverage = report.coverage || [];
     const versions = report.versions || [];
     const totals = SOURCES.reduce((sum, key) => sum + Number(sources[key]?.total || 0), 0);
+    const listedTotal = Number(sources.manual?.total || 0) + Number(sources.auto?.total || 0);
     const names = {};
     rows.forEach((row) => { if (row.evaluation?.id != null && row.evaluation.name) names[row.evaluation.id] = row.evaluation.name; });
-    const evaluationName = (id) => evaluationNames?.[id] || names[id] || `Evaluation ${id}`;
+    const evaluationName = (entry) => {
+      const id = entry?.evaluation_id;
+      return entry?.evaluation_name || evaluationNames?.[id] || names[id] || `Evaluation ${id}`;
+    };
     const pages = Math.max(1, Math.ceil(Number(report.total_rows || 0) / Number(report.per_page || 50)));
 
     const notices = (
@@ -203,7 +208,7 @@ export default function TraceResultsReport({ agentId = null, evaluationNames = n
           {coverage.map((row) => (
             <li key={row.policy_id} data-testid="trace-report-coverage" style={{ ...cell, display: 'flex', flexDirection: 'column', gap: 2 }}>
               <span>
-                <strong>{evaluationName(row.evaluation_id)}</strong>
+                <strong>{evaluationName(row)}</strong>
                 {' '}({POLICY_STATES[row.state] || row.state}, grading {fractionText(row.grade_fraction)}):{' '}
                 {row.skipped ? 'not computed' : coverageText(row)}
               </span>
@@ -217,8 +222,9 @@ export default function TraceResultsReport({ agentId = null, evaluationNames = n
 
     // Nothing graded in the range: the sentence takes the place of the
     // source table and the rows, but a policy's coverage and the runs left
-    // out still show, since they say why nothing was graded.
-    if (totals === 0 && rows.length === 0 && !source && !outcome) {
+    // out still show, since they say why nothing was graded. A later page
+    // keeps the full view, so its Previous button can lead back.
+    if (totals === 0 && rows.length === 0 && !source && !outcome && page <= 1) {
       const leftOut = Number(report.not_included?.generation_sampling_runs || 0) + Number(report.not_included?.imported_runs || 0);
       return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -268,7 +274,7 @@ export default function TraceResultsReport({ agentId = null, evaluationNames = n
             <tbody>
               {criteria.map((row) => (
                 <tr key={`${row.evaluation_id}-${row.key}-${row.type}-${row.source}`} data-testid="trace-report-criterion">
-                  <td style={td}>{evaluationName(row.evaluation_id)}</td>
+                  <td style={td}>{evaluationName(row)}</td>
                   <td style={{ ...td, fontFamily: MONO, fontSize: 12 }}>
                     {row.key}
                     {row.type && <span style={muted}> · {row.type}</span>}
@@ -288,7 +294,7 @@ export default function TraceResultsReport({ agentId = null, evaluationNames = n
           <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
             {versions.map((row) => (
               <li key={`${row.evaluation_id}-${row.version}`} style={muted}>
-                {evaluationName(row.evaluation_id)} · version {shortVersion(row.version)}{row.current ? ' (current)' : ' (older)'}
+                {evaluationName(row)} · version {shortVersion(row.version)}{row.current ? ' (current)' : ' (older)'}
                 {' '}· {plural(row.results, 'result')}
                 {(row.judge_models || []).length > 0 && ` · judged by ${row.judge_models.join(', ')}`}
               </li>
@@ -314,12 +320,18 @@ export default function TraceResultsReport({ agentId = null, evaluationNames = n
           </label>
         </div>
 
-        {/* Scenario replays are counted above but never listed as rows. */}
+        {/* Scenario replays are counted above but never listed as rows; a
+            later page, or a range with saved traces graded but no row here,
+            is past its last page, whatever the filters. */}
         {rows.length === 0 ? (
           <p style={{ margin: 0, ...cell }} data-testid="trace-report-no-rows">
-            {source || outcome
-              ? 'No result matches these filters.'
-              : 'No saved trace was graded in this range; scenario replays are counted above but not listed.'}
+            {page > 1
+              ? 'No result on this page.'
+              : source || outcome
+                ? 'No result matches these filters.'
+                : listedTotal > 0
+                  ? 'No result on this page.'
+                  : 'No saved trace was graded in this range; scenario replays are counted above but not listed.'}
           </p>
         ) : (
           <table style={{ borderCollapse: 'collapse', width: '100%' }} data-testid="trace-report-rows">
@@ -339,7 +351,7 @@ export default function TraceResultsReport({ agentId = null, evaluationNames = n
                   <React.Fragment key={row.id}>
                     <tr data-testid="trace-report-row" data-result-id={row.id}>
                       <td style={{ ...td, ...muted }}>{utcMinute(row.trace?.received_at)}</td>
-                      <td style={td}>{row.evaluation?.name || evaluationName(row.evaluation?.id)}</td>
+                      <td style={td}>{row.evaluation?.name || evaluationName({ evaluation_id: row.evaluation?.id })}</td>
                       <td style={td}>
                         {row.agent?.name || '—'}
                         {agentActionSuffix(row.agent?.name, row.trace?.agent_action) && <span style={muted}> · {row.trace.agent_action}</span>}
@@ -381,10 +393,11 @@ export default function TraceResultsReport({ agentId = null, evaluationNames = n
           </table>
         )}
 
-        {pages > 1 && (
+        {/* A page past the last one keeps Previous, so it can be left. */}
+        {(pages > 1 || page > 1) && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <Button size="sm" disabled={page <= 1} onClick={(event) => { event.stopPropagation(); setPage(page - 1); }}>Previous</Button>
-            <span style={muted}>Page {page} of {pages}</span>
+            <span style={muted}>{page > pages ? `Page ${page}; the last page is ${pages}` : `Page ${page} of ${pages}`}</span>
             <Button size="sm" disabled={page >= pages} onClick={(event) => { event.stopPropagation(); setPage(page + 1); }}>Next</Button>
           </div>
         )}

@@ -292,6 +292,21 @@ test('coverage, criteria and versions are named from the evaluations the page ho
   assert.match(fallback[1], /^Evaluation 6/);
 });
 
+test('a name the report sends with an entry is read before any other', async () => {
+  const body = reportBody();
+  const named = (entry) => ({ ...entry, evaluation_name: { 3: 'Reply accuracy', 6: 'Title length', 9: 'Shipping mentions' }[entry.evaluation_id] });
+  respond = reportFor({ ...body, coverage: body.coverage.map(named), criteria: body.criteria.map(named), versions: body.versions.map(named) });
+  // The page's list was read before evaluation 3 was renamed, and holds no other.
+  await openReport({ evaluationNames: { 3: 'Reply quality' } });
+  const lines = [...container.querySelectorAll('[data-testid="trace-report-coverage"]')].map((node) => node.textContent);
+  assert.match(lines[0], /^Reply accuracy/);
+  assert.match(lines[1], /^Title length/);
+  assert.match(lines[2], /^Shipping mentions/);
+  assert.equal(container.querySelector('[data-testid="trace-report-criterion"] td').textContent, 'Reply accuracy');
+  assert.match(container.textContent, /Reply accuracy · version 9f2c1a7b3d4e \(current\)/);
+  assert.doesNotMatch(container.textContent, /Evaluation \d/);
+});
+
 test('the range can be changed', async () => {
   respond = reportFor(reportBody());
   await openReport();
@@ -473,6 +488,57 @@ test('source, outcome and page narrow the rows', async () => {
   assert.equal(params(reports().at(-1)).page, '2');
   assert.match(container.textContent, /Page 2 of 3/);
   assert.equal(reports().length, 4, 'one request per change');
+});
+
+test('a page past the last row says so rather than that nothing was graded, and leads back', async () => {
+  respond = (url) => {
+    if (!url.startsWith('/api/trace_evaluations?')) return { status: 200, body: {} };
+    const page = Number(params({ url }).page || 1);
+    // Results were deleted between the two pages, so the second is past the last row.
+    return { status: 200, body: page === 1 ? reportBody({ total_rows: 55 }) : reportBody({ rows: [], page, total_rows: 2 }) };
+  };
+  await openReport();
+  await view.act(async () => button('Next').click());
+  await settle();
+  assert.equal(params(reports().at(-1)).page, '2');
+  assert.equal(container.querySelector('[data-testid="trace-report-no-rows"]').textContent, 'No result on this page.');
+  assert.ok(container.querySelector('[data-testid="trace-report-sources"]'), 'the counts still show');
+  assert.match(container.textContent, /Page 2; the last page is 1/);
+  assert.doesNotMatch(container.textContent, /Page 2 of 1/);
+  await view.act(async () => button('Previous').click());
+  await settle();
+  assert.equal(params(reports().at(-1)).page, undefined);
+  assert.equal(container.querySelectorAll('[data-testid="trace-report-row"]').length, 2);
+});
+
+test('a filtered page past the last row, or one left after every result was deleted, also leads back', async () => {
+  let deleted = false;
+  respond = (url) => {
+    if (!url.startsWith('/api/trace_evaluations?')) return { status: 200, body: {} };
+    const page = Number(params({ url }).page || 1);
+    if (page === 1) return { status: 200, body: reportBody({ total_rows: 55 }) };
+    return { status: 200, body: deleted ? { ...emptyBody(), page, total_rows: 0 } : reportBody({ rows: [], page, total_rows: 2 }) };
+  };
+  await openReport();
+  await change(field('Source'), 'manual');
+  await view.act(async () => button('Next').click());
+  await settle();
+  assert.equal(params(reports().at(-1)).source, 'manual');
+  assert.equal(params(reports().at(-1)).page, '2');
+  assert.equal(container.querySelector('[data-testid="trace-report-no-rows"]').textContent, 'No result on this page.', 'the filters match results, on an earlier page');
+  await view.act(async () => button('Previous').click());
+  await settle();
+  await change(field('Source'), '');
+
+  // Every result and replay was deleted before Next was pressed.
+  deleted = true;
+  await view.act(async () => button('Next').click());
+  await settle();
+  assert.equal(params(reports().at(-1)).page, '2');
+  assert.equal(Boolean(container.querySelector('[data-testid="trace-report-empty"]')), false);
+  assert.equal(container.querySelector('[data-testid="trace-report-no-rows"]').textContent, 'No result on this page.');
+  assert.ok(button('Previous'), 'the way back stays');
+  assert.match(container.textContent, /Page 2; the last page is 1/);
 });
 
 test('the evaluations page shows the report once above the list, and the policy only on a sampling evaluation', async () => {

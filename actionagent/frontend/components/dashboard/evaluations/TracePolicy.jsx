@@ -266,7 +266,7 @@ function TracePolicyPanel({ evaluation }) {
             <span style={muted}>
               {Number(period.results || 0).toLocaleString('en-US')} of {Number(policy.result_cap || 0).toLocaleString('en-US')} results
               {judgeNeeded && period.cost_usd != null && ` · $${Number(period.cost_usd).toFixed(4)} spent`}
-              {judgeNeeded && policy.cost_cap_usd != null && ` of $${Number(policy.cost_cap_usd).toFixed(2)}`}
+              {judgeNeeded && policy.cost_cap_usd != null && ` of $${Number(policy.cost_cap_usd).toFixed(4)}`}
               {judgeNeeded && period.unpriced_calls > 0 && ` · ${period.unpriced_calls} unpriced`}
             </span>
             {period.exhausted && (

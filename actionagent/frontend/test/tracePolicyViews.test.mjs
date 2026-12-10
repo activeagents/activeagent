@@ -307,6 +307,21 @@ test('a saved policy shows its usage, when it resets and which cap was reached',
   assert.match(lines[3], /cost unknown: a judge call could not be priced/i);
 });
 
+test('the cost cap reads to the four places it is stored, like the spend beside it', async () => {
+  for (const [cap, spent, line] of [['1.2345', '1.234', '$1.2340 spent of $1.2345'], ['0.004', '0.0039', '$0.0039 spent of $0.0040']]) {
+    respond = policyServer(policyBody({
+      policy: savedPolicy({ state: 'active', cost_cap_usd: cap, period: { ...savedPolicy().period, cost_usd: spent } }),
+      ready: { judge: readyJudge() },
+    }));
+    await openPanel();
+    assert.equal(field('Cost cap (USD)').value, String(Number(cap)));
+    const period = container.querySelector('[data-testid="trace-policy-period"]').textContent;
+    assert.ok(period.endsWith(`37 of 1,000 results · ${line}`), period);
+    assert.equal(Boolean(container.querySelector('[data-testid="trace-policy-exhausted"]')), false);
+    await unmount();
+  }
+});
+
 test('a policy the dashboard paused says why and what to fix', async () => {
   assert.deepEqual(PAUSE_REASON_CODES, ['judge_unavailable', 'evaluation_incompatible']);
   for (const reason of ['judge_unavailable', 'evaluation_incompatible']) {

@@ -63,41 +63,77 @@ function TraceEvaluationsPanel({ trace, darkMode }) {
     return () => { alive.current = false; };
   }, []);
 
-  const merge = useCallback((result) => {
-    if (!result) return;
+  // Answers about a result can arrive out of order. Each one is stamped with a
+  // rising number: a read when it is sent, a write (Evaluate, Retry) when its
+  // answer arrives, since the server has saved the write by then. A shown
+  // result remembers the stamp of the answer it came from, and an answer
+  // stamped earlier is dropped, so a read sent before a retry was answered
+  // cannot put back the result as it was before the retry.
+  const stamps = useRef({ last: 0, shown: new Map() });
+  const stamp = useCallback(() => {
+    stamps.current.last += 1;
+    return stamps.current.last;
+  }, []);
+  const accept = useCallback((id, at) => {
+    if (at <= (stamps.current.shown.get(String(id)) || 0)) return false;
+    stamps.current.shown.set(String(id), at);
+    return true;
+  }, []);
+
+  const merge = useCallback((result, at) => {
+    if (!result || !accept(result.id, at)) return;
     setResults((list) => (list.some((row) => row.id === result.id)
       ? list.map((row) => (row.id === result.id ? result : row))
       : [result, ...list]));
-  }, []);
+  }, [accept]);
 
   const load = useCallback(() => {
     setPhase('loading');
+    const at = stamp();
     request(`/api/traces/${encodeURIComponent(trace.id)}/evaluations`)
       .then(({ ok, body }) => {
         if (!alive.current) return;
         if (!ok) { setPhase('failed'); return; }
         if (body.available === false) { setPhase('unavailable'); return; }
         setData(body);
-        setResults(body.results || []);
+        // A result answered after this list was asked for keeps that answer,
+        // in the list's own order. One the list does not hold yet (made by
+        // Evaluate) goes first; one that answered 404 stays out.
+        const kept = new Set();
+        stamps.current.shown.forEach((shownAt, id) => { if (shownAt > at) kept.add(id); });
+        (body.results || []).forEach((row) => { if (!kept.has(String(row.id))) accept(row.id, at); });
+        setResults((list) => {
+          const shown = new Map(list.map((row) => [String(row.id), row]));
+          const listed = new Set((body.results || []).map((row) => String(row.id)));
+          return [
+            ...list.filter((row) => kept.has(String(row.id)) && !listed.has(String(row.id))),
+            ...(body.results || []).flatMap((row) => {
+              const id = String(row.id);
+              if (!kept.has(id)) return [row];
+              return shown.has(id) ? [shown.get(id)] : [];
+            }),
+          ];
+        });
         // Keep the earlier choice only while it is still offered.
         const offered = (body.evaluations || []).map((evaluation) => String(evaluation.id));
         setSelected((current) => (offered.includes(current) ? current : (offered[0] ?? '')));
         setPhase('loaded');
       })
       .catch(() => { if (alive.current) setPhase('failed'); });
-  }, [trace.id]);
+  }, [trace.id, stamp, accept]);
 
   // A result that answers 404 is gone (its trace or evaluation was deleted):
   // it leaves the list, so it is not polled again.
   const refresh = useCallback((id) => {
+    const at = stamp();
     request(`/api/trace_evaluations/${encodeURIComponent(id)}`)
       .then(({ ok, status, body }) => {
         if (!alive.current) return;
-        if (ok) merge(body.result);
-        else if (status === 404) setResults((list) => list.filter((row) => String(row.id) !== String(id)));
+        if (ok) merge(body.result, at);
+        else if (status === 404 && accept(id, at)) setResults((list) => list.filter((row) => String(row.id) !== String(id)));
       })
       .catch(() => {});
-  }, [merge]);
+  }, [merge, stamp, accept]);
 
   // A shown result that is not complete is read again every few seconds.
   const pending = results.filter((row) => row.status !== 'complete').map((row) => row.id).join(',');
@@ -129,7 +165,7 @@ function TraceEvaluationsPanel({ trace, darkMode }) {
     })
       .then(({ ok, status, body }) => {
         if (!alive.current) return;
-        if (ok && body.result) merge(body.result);
+        if (ok && body.result) merge(body.result, stamp());
         else setNotice(answerSentence(status, body));
       })
       .catch(() => { if (alive.current) setNotice('Could not reach the dashboard.'); })
@@ -144,7 +180,7 @@ function TraceEvaluationsPanel({ trace, darkMode }) {
     request(`/api/trace_evaluations/${encodeURIComponent(result.id)}/retry`, { method: 'POST' })
       .then(({ ok, status, body }) => {
         if (!alive.current) return;
-        if (ok && body.result) merge(body.result);
+        if (ok && body.result) merge(body.result, stamp());
         else setCardNotices((notices) => ({ ...notices, [result.id]: answerSentence(status, body) }));
       })
       .catch(() => {
@@ -320,7 +356,7 @@ function TraceEvaluationsPanel({ trace, darkMode }) {
         Evaluations
       </button>
 
-      {open && phase === 'loading' && <p className="mt-3" style={muted}>Loading evaluations…</p>}
+      {open && phase === 'loading' && <p role="status" className="mt-3" style={muted}>Loading evaluations…</p>}
       {open && phase === 'unavailable' && <p className="mt-3">Trace evaluation is not set up on this dashboard yet.</p>}
       {open && phase === 'failed' && (
         <div className="mt-3 flex items-center gap-2">
@@ -352,15 +388,19 @@ function ResultCard({ result, colors, canEvaluate, notice, retrying, onRetry, on
     >
       <div className="flex items-center flex-wrap gap-2">
         <span style={{ color: colors.textPrimary }}>{result.evaluation?.name || 'Evaluation'}</span>
-        {complete ? (
-          <Badge tone={outcomeTone(result.outcome)} testId="trace-evaluation-outcome">
-            {OUTCOME_LABELS[result.outcome] || result.outcome}
-          </Badge>
-        ) : (
-          <span style={{ color: colors.textMuted }}>
-            {result.policy_state === 'paused' ? 'Waiting: the policy is paused' : 'Grading…'}
-          </span>
-        )}
+        {/* Stays mounted while the status inside it changes, so a grade that
+            arrives later is announced. */}
+        <span aria-live="polite" aria-atomic="true">
+          {complete ? (
+            <Badge tone={outcomeTone(result.outcome)} testId="trace-evaluation-outcome">
+              {OUTCOME_LABELS[result.outcome] || result.outcome}
+            </Badge>
+          ) : (
+            <span style={{ color: colors.textMuted }}>
+              {result.policy_state === 'paused' ? 'Waiting: the policy is paused' : 'Grading…'}
+            </span>
+          )}
+        </span>
         {complete && result.score != null && <span>score {scoreText(result.score)}</span>}
         {result.evaluation?.version && (
           <span>
