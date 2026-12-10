@@ -10,12 +10,12 @@ module ActionAgent
     # it fail. It writes nothing and calls no provider. A trace with no agent
     # class costs no query, and one no active policy matches costs one
     # indexed lookup: that is all an install without a policy ever pays.
-    # Whatever goes wrong is logged and swallowed. When an enqueue raises
+    # Whatever goes wrong is logged and swallowed. When an enqueue fails
     # (the queue backend is down, in practice), no trace is offered for
     # ENQUEUE_BACKOFF seconds, so the failure is paid for once rather than
     # once per trace.
     module Trigger
-      # Seconds the trigger stands down after an enqueue raised.
+      # Seconds the trigger stands down after an enqueue failed.
       ENQUEUE_BACKOFF = 30
 
       class << self
@@ -75,12 +75,21 @@ module ActionAgent
         # The backoff is asked again when the enqueue runs: traces stored
         # in one transaction all wait for its commit, and once one of them
         # fails the rest stand down rather than each failing in turn.
+        #
+        # A queue that cannot take the job raises ActiveJob::EnqueueError,
+        # which ActiveJob rescues onto the job and turns into a false answer
+        # from perform_later, so that error counts as a failed enqueue too
+        # and is logged with the queue's own message. A false answer with
+        # no error is an enqueue callback that aborted the job on purpose:
+        # that job is skipped, and the queue is not taken to be down.
         def enqueue(trace_id, policy_ids)
           ActiveRecord.after_all_transactions_commit do
             next if backing_off?
 
             policy_ids.each do |policy_id|
-              AutoTraceEvaluationJob.perform_later(trace_id, policy_id)
+              job = nil
+              next if AutoTraceEvaluationJob.perform_later(trace_id, policy_id) { |attempted| job = attempted }
+              raise job.enqueue_error if job.enqueue_error
             rescue StandardError => e
               @failed_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
               Rails.logger.warn("[ActionAgent] trace grading enqueue failed: #{e.class}: #{e.message}")
@@ -133,7 +142,7 @@ module ActionAgent
           end
         end
 
-        # Whether an enqueue raised less than ENQUEUE_BACKOFF seconds ago.
+        # Whether an enqueue failed less than ENQUEUE_BACKOFF seconds ago.
         def backing_off?
           @failed_at.present? && Process.clock_gettime(Process::CLOCK_MONOTONIC) - @failed_at < ENQUEUE_BACKOFF
         end

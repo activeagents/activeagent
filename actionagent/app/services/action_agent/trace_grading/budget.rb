@@ -44,9 +44,16 @@ module ActionAgent
         # The last three apply only to a policy whose evaluation asks the
         # judge (needs_judge).
         #
+        # A policy that asks the judge with a judge call cap of 0 has reached
+        # nothing: it may not ask the judge at all, in this period or the
+        # next (judge_call_cap_zero), and the automatic job pauses it with
+        # that reason. Naming a cap here would keep the trigger from
+        # enqueuing that job and promise grading when the period resets.
+        #
         # @return [String, nil]
         def exhausted(policy, now = Time.current)
           return nil if policy.period_started_at.nil? || policy.period_started_at < period_start(policy, now)
+          return nil if policy.needs_judge && policy.judge_call_cap.zero?
           return "results" if policy.period_results >= policy.result_cap
           return nil unless policy.needs_judge
           return "judge_calls" if policy.period_judge_calls >= policy.judge_call_cap

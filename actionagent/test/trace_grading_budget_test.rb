@@ -209,6 +209,23 @@ class TraceGradingBudgetTest < ActiveSupport::TestCase
     end
   end
 
+  test "a judge call cap of 0 on a policy that asks the judge is no cap reached" do
+    travel_to Time.utc(2026, 3, 10, 12) do
+      zero = policy(judge_call_cap: 0, cost_cap_usd: 0.01, result_cap: 5)
+      zero.update_columns(period_started_at: Time.utc(2026, 3, 10), period_results: 1, period_cost_usd: 0.01)
+      assert zero.needs_judge
+      assert_nil Budget.exhausted(zero), "the judge may not be asked at all, and the automatic job pauses the policy for it"
+
+      zero.update_columns(period_results: 5)
+      assert_nil Budget.exhausted(zero), "nor is the result cap named, since a new period would not grade either"
+
+      # No cost cap and nothing counted, so only the judge call cap refuses.
+      uncapped = policy(judge_call_cap: 0, result_cap: 5)
+      assert_equal :exhausted, Budget.reserve_call(uncapped), "no judge call is ever reserved"
+      assert_equal 0, uncapped.reload.period_judge_calls
+    end
+  end
+
   test "a period starts at UTC midnight, or on the first of the month" do
     now = Time.utc(2026, 7, 19, 22, 47, 13).in_time_zone("Pacific/Auckland")
 

@@ -187,6 +187,9 @@ module ActionAgent
       # once enqueue it once, and the next time is a lease's length later.
       # A result that is not stalled as loaded is left without a statement,
       # so a client asking about a finished or running grade writes nothing.
+      # A queue that cannot take the job makes perform_later answer false
+      # (ActiveJob rescues the queue's EnqueueError); the result then stays
+      # touched and is stalled again a lease's length later.
       #
       # @return [Boolean] whether it was enqueued
       def requeue_stalled(result)
@@ -194,8 +197,7 @@ module ActionAgent
         return false if result.complete? || result.lease_live?(now) || result.updated_at > now - LEASE
         return false if TraceEvaluationResult.stalled(now).where(id: result.id).update_all(updated_at: now).zero?
 
-        TraceEvaluationJob.perform_later(result.id)
-        true
+        TraceEvaluationJob.perform_later(result.id) != false
       end
 
       # Grades +result+ again where that can change it, and enqueues it.
@@ -208,6 +210,9 @@ module ActionAgent
       #                       job holds the result
       #   policy_not_active   an automatic result whose policy is gone or not
       #                       active
+      #   judge_call_cap_zero an automatic result with judge criteria to
+      #                       decide again, whose policy's judge call cap is
+      #                       0, so its judge may not be asked at all
       #   budget_exhausted    an automatic result with judge criteria to
       #                       decide again, whose policy's budget is spent
       #
@@ -230,7 +235,10 @@ module ActionAgent
         if result.source == "auto"
           policy = result.policy_id && TraceEvaluationPolicy.find_by(id: result.policy_id)
           raise Refused, "policy_not_active" if policy.nil? || policy.state != "active"
-          raise Refused, "budget_exhausted" if judge_criteria_to_decide?(result) && Budget.exhausted(policy)
+          if judge_criteria_to_decide?(result)
+            raise Refused, "judge_call_cap_zero" if policy.judge_call_cap.zero?
+            raise Refused, "budget_exhausted" if Budget.exhausted(policy)
+          end
         end
 
         reset!(result, regrade: result.source == "manual" && result.trace_changed?(trace))

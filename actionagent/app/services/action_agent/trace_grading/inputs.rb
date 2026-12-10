@@ -161,12 +161,16 @@ module ActionAgent
       # the column alone reads 0 for a trace that never counted them. A
       # span starts with every count at zero and keeps them when the
       # provider reports no usage or the call raises, so only a count above
-      # zero shows that usage was reported.
+      # zero shows that usage was reported. Only output (or thinking) counts
+      # show it for the output: an embeddings request beside a model call
+      # that reported nothing counts input alone.
       #
       # @return [Integer, nil]
       def output_tokens
         safely(nil) do
-          reported = spans.any? { |span| span["tokens"].is_a?(Hash) && TelemetryTrace.span_token_sum(span).positive? }
+          reported = spans.any? do |span|
+            span["tokens"].is_a?(Hash) && (span["tokens"]["output"].to_i + span["tokens"]["thinking"].to_i).positive?
+          end
           reported ? trace.total_output_tokens.to_i : nil
         end
       end
@@ -240,7 +244,7 @@ module ActionAgent
       end
 
       def llm_spans
-        spans.select { |span| span["type"] == "llm" }
+        @llm_spans ||= spans.select { |span| span["type"] == "llm" }
       end
 
       # The llm spans from the model call that started last down to the
@@ -256,33 +260,76 @@ module ActionAgent
       # request that failed or said nothing is not covered by an earlier
       # request's text. An llm span reached through another kind of span
       # (an agent a tool ran) is not part of the call.
+      #
+      # Each span's parent is looked up once, so the work grows with the
+      # number of spans however deep they nest.
       def model_call_spans
-        calls = llm_spans.reject { |span| ancestors(span).any? { |above| above["type"] == "llm" } }
+        above = llm_above
+        calls = llm_spans.reject { |span| above[span] }
         call = latest_of(calls.presence || llm_spans)
         return [] unless call
 
+        beneath = llm_spans.each_with_object({}.compare_by_identity) { |span, index| (index[parent_of(span)] ||= []) << span }
         path = [ call ]
+        seen = { call => true }.compare_by_identity
         until latest_on(path.last(1), ANSWER_KEYS)
-          inner = latest_of(llm_spans.select { |span| ancestors(span).first.equal?(path.last) })
-          break if inner.nil? || path.any? { |seen| seen.equal?(inner) }
+          inner = latest_of(beneath[path.last] || [])
+          break if inner.nil? || seen.key?(inner)
 
+          seen[inner] = true
           path << inner
         end
         path
       end
 
-      # The spans above +span+, nearest first, following parent_span_id
-      # until a parent is not in the trace or the chain comes back on
-      # itself.
-      def ancestors(span)
+      # The span +span+'s parent_span_id names, when it is in the trace and
+      # is not +span+ itself; of spans sharing an id, the first in the trace.
+      def parent_of(span)
         @spans_by_id ||= spans.each_with_object({}) { |entry, index| index[entry["span_id"]] ||= entry unless entry["span_id"].nil? }
-        chain = []
-        current = span
-        while (parent = @spans_by_id[current["parent_span_id"]]) && !parent.equal?(span) && chain.none? { |seen| seen.equal?(parent) }
-          chain << parent
-          current = parent
+        parent = @spans_by_id[span["parent_span_id"]]
+        parent unless parent.equal?(span)
+      end
+
+      # Whether an llm span is above each span, following parent_span_id
+      # until a parent is not in the trace or the chain comes back on
+      # itself, keyed by the span itself. One walk over the spans: a walk
+      # stops at a span already answered and reuses its answer. In a chain
+      # that comes back on itself every span is above every other, so a
+      # span there has an llm span above it when another span of the loop
+      # is an llm span.
+      def llm_above
+        @llm_above ||= begin
+          above = {}.compare_by_identity
+          # Whether the span or one above it is an llm span.
+          reaches = {}.compare_by_identity
+          llm = ->(span) { span["type"] == "llm" }
+
+          spans.each do |start|
+            walk = []
+            position = {}.compare_by_identity
+            current = start
+            while current && !reaches.key?(current) && !position.key?(current)
+              position[current] = walk.size
+              walk << current
+              current = parent_of(current)
+            end
+
+            if current && position.key?(current)
+              ring = walk.slice!(position[current]..)
+              count = ring.count(&llm)
+              ring.each do |span|
+                reaches[span] = count.positive?
+                above[span] = (count - (llm.call(span) ? 1 : 0)).positive?
+              end
+            end
+            walk.reverse_each do |span|
+              parent = parent_of(span)
+              above[span] = parent ? reaches[parent] : false
+              reaches[span] = llm.call(span) || above[span]
+            end
+          end
+          above
         end
-        chain
       end
 
       # Of +candidates+, the one that started last; a span with no readable

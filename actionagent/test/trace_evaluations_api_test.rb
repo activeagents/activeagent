@@ -747,6 +747,17 @@ class TraceEvaluationsApiTest < ActionDispatch::IntegrationTest
       .select { |row| row["id"] == orphaned.id }.map { |row| row.values_at("policy_id", "policy_state", "policy") }
   end
 
+  test "retry of an automatic result whose policy's judge call cap is 0 says so" do
+    result, policy = failed_auto_result([ CORRECT ])
+    policy.update_columns(judge_call_cap: 0)
+    before = result.reload.attributes
+
+    assert_equal "judge_call_cap_zero", retry_result(result)["code"]
+    assert_response :conflict
+    assert_equal [ before, "active" ], [ result.reload.attributes, policy.reload.state ]
+    assert_no_enqueued_jobs(only: Job)
+  end
+
   test "retry of an automatic result does not ask the judge on the host's credentials once the host withdraws them" do
     ActionAgent.user_class = "User"
     ActionAgent.account_class = "User"

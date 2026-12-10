@@ -59,6 +59,21 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     def enqueue_after_transaction_commit? = true
   end
 
+  # A queue adapter whose backend is down and says so the way ActiveJob
+  # expects: it raises ActiveJob::EnqueueError, which ActiveJob rescues, so
+  # perform_later answers false instead of raising.
+  class FailingQueue
+    attr_reader :calls
+
+    def enqueue(*)
+      @calls = @calls.to_i + 1
+      raise ActiveJob::EnqueueError, "queue database unreachable"
+    end
+
+    def enqueue_at(*) = enqueue
+    def enqueue_after_transaction_commit? = false
+  end
+
   API = "/activeagents/api"
 
   ANSWERS = { "key" => "answers", "type" => "response_present" }.freeze
@@ -399,6 +414,40 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     assert_not Trace.exists?(rolled_back.id)
   end
 
+  test "an enqueue the queue refuses without raising stands the trigger down too" do
+    rules_policy(mirrored_support_agent)
+    failing = FailingQueue.new
+
+    traces = nil
+    log = logged { AutoJob.stub(:queue_adapter, failing) { traces = 3.times.map { reply_trace } } }
+    traces.each { |trace| assert Trace.exists?(trace.id), "the trace is stored" }
+    assert_equal 1, failing.calls, "the first enqueue failed, and the traces after it stood down"
+    assert_equal 1, log.lines.count { |line| line.start_with?("WARN") && line.include?("trace grading enqueue failed") }, log
+    assert_includes log, "ActiveJob::EnqueueError: queue database unreachable", "the queue's own message is logged"
+    stored = loaded(traces.first)
+    assert_empty statements { Trigger.call(stored) }, "the trigger stands down after the failed enqueue"
+  end
+
+  test "an enqueue a callback aborts is skipped without standing the trigger down" do
+    rules_policy(mirrored_support_agent)
+    abort_once = true
+    callback = lambda do |_job|
+      next unless abort_once
+
+      abort_once = false
+      throw :abort
+    end
+
+    AutoJob.set_callback(:enqueue, :before, callback)
+    begin
+      log = logged { assert_empty auto_jobs_during { reply_trace }, "the aborted job is not enqueued" }
+      assert_not_includes log, "trace grading enqueue failed", "an abort is not a queue failure"
+      assert_equal 1, auto_jobs_during { reply_trace }.size, "the next trace is offered at once"
+    ensure
+      AutoJob.skip_callback(:enqueue, :before, callback)
+    end
+  end
+
   test "every writer of a new trace offers it" do
     rules_policy(mirrored_support_agent)
 
@@ -611,6 +660,29 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     assert_equal [ "paused", "judge_call_cap_zero" ], capped.reload.then { |row| [ row.state, row.pause_reason ] }
   end
 
+  test "a policy whose judge call cap is 0 is paused on the next trace once its evaluation asks the judge" do
+    freeze_time
+    evaluation = support_evaluation(support_agent, [ ANSWERS ])
+    policy = active_policy(evaluation, grade_fraction: 1, judge_call_cap: 0, cap_period: "month")
+    graded = reply_trace
+    perform_enqueued_jobs(only: AutoJob)
+    assert_equal "complete", auto_results(graded).sole.status
+    assert_equal 1, policy.reload.period_results, "the period running now has counted a result"
+
+    evaluation.update!(criteria: [ ANSWERS, CORRECT ], judge_kind: "llm")
+    assert policy.reload.needs_judge
+    assert_nil Budget.exhausted(policy), "no cap was reached: the judge may not be asked at all"
+
+    judge = counting_judge
+    trace = nil
+    assert_equal [ policy.id ], auto_jobs_during { trace = reply_trace }.map(&:last)
+    with_judge(judge) { perform_enqueued_jobs(only: AutoJob) }
+    assert_empty judge.prompts
+    assert_equal 0, auto_results(trace).count
+    assert_equal [ "paused", "judge_call_cap_zero", 1, 0 ],
+                 policy.reload.then { |row| [ row.state, row.pause_reason, row.period_results, row.period_judge_calls ] }
+  end
+
   test "a policy is paused rather than let its judge move onto the host's credentials" do
     mine, = two_tenants
     agent = tenant_agent(mine)
@@ -698,6 +770,16 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     AutoJob.perform_now(trace.id, policy.id)
     assert_equal [ expired.id ], grading_job_ids, "a lease that ends now holds the result no longer"
     assert_equal [ expired.id ], Result.stalled.where(policy_id: policy.id).pluck(:id)
+  end
+
+  test "a stalled result the queue refuses to take is not reported as enqueued" do
+    evaluation = support_evaluation(support_agent, [ ANSWERS ])
+    result, = Grading.request(evaluation: evaluation, trace: loaded(reply_trace))
+    travel Grading::LEASE + 1.second
+    failing = FailingQueue.new
+
+    assert_equal false, Job.stub(:queue_adapter, failing) { Grading.requeue_stalled(result.reload) }
+    assert_equal 1, failing.calls
   end
 
   test "a result whose grading raised is handed to a grading job" do

@@ -14,6 +14,16 @@ class TraceGradingInputsTest < ActiveSupport::TestCase
   ANSWER = "Your order shipped on Tuesday."
   ITEM_KEYS = %w[answer prompt instructions tool_calls tool_arguments tool_results duration output_tokens].freeze
 
+  # A span that counts how often its parent_span_id is read.
+  class CountedSpan < Hash
+    singleton_class.attr_accessor :lookups
+
+    def [](key)
+      CountedSpan.lookups += 1 if key == "parent_span_id"
+      super
+    end
+  end
+
   setup do
     ActionAgent::TelemetryTrace.delete_all
     ActionAgent::Evaluation.delete_all
@@ -144,6 +154,40 @@ class TraceGradingInputsTest < ActiveSupport::TestCase
 
     answered = requests_in.call(reply_payload(answer: nil), preamble, { attributes: { "llm.output.message" => ANSWER } })
     assert_equal Inputs::Value.new("present", ANSWER, ANSWER.length, nil), answered.answer
+  end
+
+  test "reading the model call looks each span's parent up a bounded number of times, however deep the nesting" do
+    # +depth+ llm spans, each the parent of the next, only the deepest
+    # carrying the answer; +top+ is the outermost one's parent.
+    chain = lambda do |depth, top|
+      started = Time.utc(2026, 12, 1, 9)
+      (1..depth).map do |level|
+        CountedSpan[
+          "span_id" => "llm-#{level}", "parent_span_id" => level == 1 ? top : "llm-#{level - 1}", "name" => "llm.chat",
+          "type" => "llm", "start_time" => (started + level * 0.001).iso8601(6), "status" => "OK",
+          "attributes" => level == depth ? { "llm.output.message" => ANSWER } : {}
+        ]
+      end
+    end
+    # How often the parents were looked up to read the answer.
+    lookups = lambda do |spans|
+      trace = ActionAgent::TelemetryTrace.new(status: "OK", service_name: SUPPORT_SERVICE, spans: [])
+      trace.spans.concat(spans)
+      CountedSpan.lookups = 0
+      assert_equal Inputs::Value.new("present", ANSWER, ANSWER.length, nil), Inputs.new(trace).answer
+      CountedSpan.lookups
+    end
+
+    {
+      "a parent outside the trace" => ->(depth) { chain.call(depth, "outside-the-trace") },
+      "no parent" => ->(depth) { chain.call(depth, nil) },
+      "a chain that comes back on itself" => ->(depth) { chain.call(depth, "llm-#{depth}") }
+    }.each do |shape, spans|
+      shallow = lookups.call(spans.call(60))
+      deep = lookups.call(spans.call(120))
+      assert_operator deep, :<=, 2.5 * shallow, "#{shape}: twice the spans cost #{deep} lookups against #{shallow}"
+      assert_operator deep, :<=, 10 * 120, "#{shape}: a few lookups per span"
+    end
   end
 
   test "what a capture-off trace still shows" do
@@ -278,6 +322,17 @@ class TraceGradingInputsTest < ActiveSupport::TestCase
     report = inputs(reply_trace(duration_ms: nil, output_tokens: nil)).report
     assert_equal({ "key" => "duration", "state" => "absent", "ms" => nil }, item(report, "duration"))
     assert_equal({ "key" => "output_tokens", "state" => "absent", "tokens" => nil }, item(report, "output_tokens"))
+  end
+
+  test "input tokens counted beside a model call that reported no usage are no output token count" do
+    # An embeddings request counts its input; the chat request after it
+    # reported no usage, as a stream does unless asked to.
+    embedding = extra_span("embeddings", "embedding", at: 1.second.ago)
+      .merge("tokens" => { "input" => 9, "output" => 0, "thinking" => 0, "total" => 9 })
+    read = inputs(reply_trace(output_tokens: nil, extra_spans: [ embedding ]))
+
+    assert_nil read.output_tokens
+    assert_equal({ "key" => "output_tokens", "state" => "absent", "tokens" => nil }, item(read.report, "output_tokens"))
   end
 
   test "the latest segment decides whether a run awaits input" do

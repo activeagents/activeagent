@@ -421,7 +421,7 @@ module ActionAgent
     def token_budget(criterion, output_tokens)
       budget = [ config_of(criterion).fetch("output_tokens", 1_000).to_f, 0.0 ].max
       if output_tokens.nil?
-        return unscorable("metric_missing", "No span of the trace reported its tokens.", "output_tokens" => nil, "budget_tokens" => budget)
+        return unscorable("metric_missing", "No span of the trace reported its output tokens.", "output_tokens" => nil, "budget_tokens" => budget)
       end
 
       score = score_sample(criterion, Sample.new(nil, nil, output_tokens))
