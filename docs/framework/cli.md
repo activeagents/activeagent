@@ -79,8 +79,8 @@ prints it, or writes it to `-o FILE` and says so on standard error.
 | 1 | A request failed or the dashboard refused it |
 | 2 | Bad command line |
 | 3 | No URL or key configured |
-| 4 | An evaluation run failed, or passed below `--min-pass-rate` |
-| 5 | The dashboard does not offer what the command needs: an older engine, or its dashboard tools turned off |
+| 4 | An evaluation run failed, or passed below `--min-pass-rate`; or a trace graded with `traces evaluate` completed as `failed`, `unscorable` or `error` |
+| 5 | The dashboard does not offer what the command needs: an older engine, its dashboard tools turned off, or (for `traces evaluate` and `traces evaluations`) trace grading not set up there |
 
 ## Evaluations
 
@@ -226,6 +226,10 @@ revision) or edited on the dashboard, and which fields it changed
 activeagent traces list [--agent NAME] [--since 24h] [--status error|ok] [--service NAME] [--limit N]
 activeagent traces attention [--agent SLUG] [--since 7d] [--limit N]
 activeagent traces get TRACE
+activeagent traces evaluate TRACE --evaluation ID [--wait]
+activeagent traces evaluate --id N --evaluation ID [--wait]
+activeagent traces evaluations --from DATE --to DATE [--agent SLUG] [--evaluation ID]
+                               [--source manual|auto] [--outcome O] [--page N]
 activeagent traces export TRACE [-o FILE]
 activeagent traces import FILE
 ```
@@ -252,6 +256,52 @@ activeagent traces export 4f1c9b2a -o trace.json
 ACTIVEAGENT_PROFILE=local activeagent traces import trace.json
 activeagent traces get 4f1c9b2a --profile local
 ```
+
+### Grading a saved trace
+
+`traces evaluate` grades one saved trace with one evaluation, without
+running the agent again (see
+[Evaluating saved traces](/framework/evaluations#evaluating-saved-traces)).
+Here `TRACE` is the trace's whole trace id, as `traces get` prints it; a
+value shorter than 16 characters is a usage error, so the 8-character id a
+listing shows cannot name another trace by chance. `--id N` names the trace
+by its record id instead. `--evaluation ID` is the evaluation's record id.
+Grading needs the `evaluate_trace` permission for the key's user.
+
+A new grade runs in the background on the dashboard. Without `--wait` the
+command prints `pending` and exits 0; running the same command again reads
+the same result, since a trace has one result per evaluation version. With
+`--wait` it asks again every 2 seconds, for up to 120 seconds, and exits 1
+if the grade is still not complete then. A complete grade prints its
+outcome and one line per criterion with its state, score, reason and
+detail:
+
+```bash
+activeagent traces evaluate 4f1c9b2a6d0e47b1a3c95e2f8d7b6a10 --evaluation 3 --wait
+```
+
+The exit code is 0 when the outcome is `passed` and 4 for `failed`,
+`unscorable` and `error` alike. A CI gate on content criteria therefore
+fails, rather than passes, on a trace recorded with message capture off,
+whose answer cannot be scored.
+
+`traces evaluations` reads the grades of the key's traces over a range of
+UTC days (`--from` and `--to`, `YYYY-MM-DD`, both included, at most 92 days
+apart), placed in the range by when each trace arrived: the counts by
+source (`manual`, `auto`, `scenario_replay`) and outcome, the judge's calls,
+tokens and cost, and a page of 50 results. `--agent` (slug or id) and
+`--evaluation` narrow everything; `--source`, `--outcome` (`passed`,
+`failed`, `unscorable`, `error` or `pending`) and `--page` narrow the
+results only. An unknown `--source` or `--outcome` is a usage error.
+
+```bash
+activeagent traces evaluations --from 2026-12-01 --to 2026-12-07 --agent support-agent --outcome failed
+```
+
+Both commands exit 5 against a dashboard that does not offer trace grading:
+one without the `traces_evaluate` and `trace_evaluations_report` tools, or
+one that has them and has not run the migration that creates the trace
+evaluation tables.
 
 ## Where each command goes
 

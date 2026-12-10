@@ -1583,3 +1583,485 @@ of native IDs to gateway aliases, balance checks, outage failover and
 cross-provider request retries are not implemented. Pin the gateway's exact
 model ID when you want that route. Host evaluation adapters continue to own
 their judge execution.
+
+## Evaluating saved traces
+
+A generation-sampling evaluation in the dashboard can also grade a trace
+your application already reported, without running the agent again: one
+trace at a time by hand, or every incoming trace (or a sampled fraction of
+them) under a policy. The grade reads what the trace stored. The agent is
+not run, no tool is called, and the only outbound call is the judge's, for
+`llm_judge` criteria. The results are reported by source next to the
+scenario suites' own results.
+
+The examples below use a `SupportAgent` whose `reply` action calls a
+`lookup_order` tool, and whose `title` action names the conversation.
+
+### Setting it up
+
+Trace grading needs the dashboard's migration 040
+(`create_active_agent_trace_evaluations`), which adds three tables. Run the
+install generator, migrate, then restart the web and job processes:
+
+```bash
+bin/rails generate action_agent:install --skip
+bin/rails db:migrate
+```
+
+A process that was running before the migration keeps answering that the
+tables are missing (the schema cache keeps the negative answer) until it
+restarts. Until then the trace evaluation reads answer
+`{ "available": false }` and writes answer 503 with the code `unavailable`.
+Nothing else in the dashboard refers to the new tables, so an install that
+has not migrated behaves as before.
+
+Automatic grading also needs a background queue adapter: when jobs run
+inline it does not run at all (see [Limits](#limits-and-risks)).
+
+### Grading one trace
+
+Open a trace on the **Traces** page, or a generation on the
+**Interactions** screen, and choose **Evaluations** under it. Nothing is
+loaded until the panel is opened. It shows:
+
+- **Captured**: what the stored trace holds for a grade to read (below);
+- **Evaluate with**: the evaluations that can grade this trace, each with
+  what will happen to every criterion ("will be scored", "cannot be scored:
+  the answer was not captured", "does not apply to one trace" ...) and, when
+  the judge will be asked, which provider and model and how many times;
+- **Not offered**: the evaluations of the same agent that cannot grade it,
+  each with the reason;
+- **Results**: every result the trace already has, by hand or automatic, of
+  any version of any evaluation. This panel is the one place that shows a
+  trace has results.
+
+Choose an evaluation and **Evaluate**. The result is graded in the
+background, and the panel follows it until it is complete.
+
+An evaluation is **compatible** with a trace when all of these hold; the
+code in brackets is the reason shown otherwise:
+
+1. it is not archived (`evaluation_archived`);
+2. it is not a scenario suite, which replays its own scenarios
+   (`scenario_suite`);
+3. it has criteria: a judge-defined evaluation has none before its first run
+   (`criteria_not_defined`);
+4. at least one criterion is one a single trace can answer: a rule
+   criterion, `llm_judge` or `tool_called`, rather than `trace_error_rate`
+   or `trace_latency`, which aggregate over many traces
+   (`no_single_trace_criteria`);
+5. its agent is not the judge's own agent (`judge_agent`);
+6. the trace is one of its agent's traces (`different_agent`): for an agent
+   observed from telemetry, the traces attributed to it; for any other
+   agent, every trace reported under its class.
+
+A comparison evaluation is compatible; its model cohorts are ignored.
+
+Any trace can be graded by hand except three: one of the judge's own calls
+(`judge_trace`), a run still waiting for input (`awaiting_input`), and a
+trace arriving over OpenTelemetry's protocol whose row changed less than two
+minutes ago (`still_arriving`). An errored trace, a dashboard run, a
+backdated trace and a trace an evaluation run tagged can all be graded by
+hand.
+
+#### What a trace captured
+
+The panel lists eight items: the answer, the prompt, the instructions, the
+tool calls, the tool arguments, the tool results, the duration and the
+output tokens. Each value is in one state:
+
+| State | Meaning |
+| --- | --- |
+| `present` | the trace holds the value |
+| `truncated` | the value was cut where it was recorded: it ends with the instrumentation's `… (truncated, N chars total)` marker, which gives the full length, or it is an adapter-family value (`llm.completion`, `llm.prompt`, `llm.instructions`, `tool.arguments`, `tool.result`) exactly 4,000 characters long, which gives none |
+| `redacted` | the value is `[REDACTED]` or contains `[FILTERED]` |
+| `empty` | (the answer) none was stored, and the trace shows one would have been |
+| `absent` | none was stored, and nothing shows one would have been |
+
+Capture is **on** when any span carries a message body (`llm.output.message`,
+`prompt.input.messages`, `llm.completion`, `tool.result` and the like) and
+**off** otherwise. Tool spans, durations and token counts are recorded with
+capture off too, so `tool_called`, `max_latency_ms` and `token_budget` can
+be scored on a trace that holds no text.
+
+A missing answer is `empty` only when capture is on, the trace is not a
+dashboard run, and both the trace and its latest `llm` span have status
+`OK`. Otherwise it is `absent`, with the first cause that applies:
+
+| Cause | Why there is no answer |
+| --- | --- |
+| `capture_off` | the reporter did not capture message content |
+| `not_stored_by_dashboard_runs` | a run started from the dashboard keeps its answer in the run, not on a span |
+| `generation_failed` | the generation did not finish successfully, so no answer was written |
+
+So a dashboard run and a failed generation have no stored answer to grade:
+their content criteria are `unscorable` with the reason
+`content_not_captured`. On a dashboard run the prompt, instructions, tool
+arguments and tool results are previews the run cut without a marker; the
+panel says so, and no criterion reads them.
+
+### Criterion states and the outcome
+
+Each criterion of a result ends in exactly one state:
+
+| State | Meaning | Score |
+| --- | --- | --- |
+| `passed` | scored at 0.7 or above | 0.0 to 1.0 |
+| `failed` | scored below 0.7 | 0.0 to 1.0 |
+| `unscorable` | the trace does not hold what the criterion needs, or the judge could not be asked; carries a reason | none |
+| `judge_error` | the judge was asked and the call failed (`judge_call_failed`), or its reply held no usable score (`judge_response_unusable`) | none |
+| `not_applicable` | the criterion does not apply to one trace: `trace_error_rate` and `trace_latency` (`window_aggregate`), or a type a trace cannot answer (`unsupported_type`) | none |
+
+The unscorable reasons are `content_not_captured`, `content_redacted`,
+`content_truncated`, `answer_empty`, `metric_missing`, `judge_unavailable`,
+`budget_exhausted`, `policy_inactive`, `quota_denied`, `per_result_limit`,
+`evaluation_changed`, `trace_unavailable` and `attempts_exhausted`. Every
+criterion also stores a one-sentence `detail` and the evidence it rests on;
+the answer's text is never stored.
+
+The result's **outcome**, over the criteria that are not `not_applicable`:
+`failed` if any failed; otherwise `error` if any is `judge_error` (or a
+criterion has no state at all); otherwise `unscorable` if any is
+`unscorable`; otherwise `passed`. A missing answer is never a fail: it is
+`unscorable`. The result's **score** is the mean of the criteria that were
+scored, to three places, or none when none was. An `unscorable` result can
+therefore carry a score: it is the mean of the criteria that could be
+scored, not a grade of the whole trace.
+
+Rule criteria are scored with the same formulas a sampling run uses, and
+pass at the same 0.7 mark. Three of them score on a slope, so they pass
+within a tolerance:
+
+| Criterion | Passes |
+| --- | --- |
+| `min_length` | from 70% of the minimum length |
+| `max_latency_ms` | up to the budget divided by 0.7 |
+| `token_budget` | up to the budget divided by 0.7 |
+
+A reply that took 812 ms against a 600 ms budget passes (600 / 0.7 is about
+857). The criterion's evidence says whether the bar itself was met (`met`),
+and its detail sentence states the observed value and the bar, for example
+"The trace took 812.4 ms; the budget is 600 ms. That misses the bar but is
+within the tolerance."
+
+A `truncated` answer is read for what it holds: `response_present` passes,
+`min_length` uses the full length when the marker gives it, and `contains`
+or `not_contains` with no match in the captured part is `unscorable`
+(`content_truncated`), since the rest may hold it. The judge reads a
+truncated answer as captured.
+
+### The `tool_called` criterion
+
+`tool_called` passes when the trace called a tool:
+
+```json
+{ "key": "calls_lookup_order", "type": "tool_called",
+  "config": { "tool": "lookup_order", "min_calls": 1, "max_calls": 2, "require_success": true } }
+```
+
+| Config | Meaning |
+| --- | --- |
+| `tool` | the tool's name (required, with no surrounding whitespace) |
+| `min_calls` | the fewest matching calls; 1 when unset |
+| `max_calls` | the most matching calls; no limit when unset |
+| `require_success` | when not `false` (the default), any matching call that errored fails the criterion |
+
+A call matches when its name or its base name equals `tool`, so
+`lookup_order` matches `mcp__orders__lookup_order` and
+`mcp__billing__lookup_order` alike; give the full name to count one
+server's tool only. A call **errored** when its span's status is `ERROR` or
+its attributes have `tool.error` true (a dashboard run marks a failed tool
+that way). A call that paused for input did not error.
+
+`tool_called` is scored only when a saved trace is graded. A
+generation-sampling run skips it, and an evaluation whose every criterion
+is `tool_called` records a failed run that says to open a trace and choose
+Evaluate. A scenario suite refuses it when it is added. In the dashboard's
+new evaluation form it is the optional **Must call tool** field, hidden for
+a suite and for a judge-defined evaluation.
+
+### The evaluation version
+
+Every result names the version of the evaluation that graded it: the
+SHA-256 digest of the evaluation's criteria, judge kind, pinned judge
+model, pass mark and the grader's own scoring version. The API shows the
+digest whole, the dashboard its first 12 characters, and a result of an
+older version is marked so.
+
+The version changes when the criteria change or a judge model is pinned. An
+unpinned judge is not part of it: when it resolves to another provider or
+model (a key was added, a default changed), the version stays, so a trace
+is not graded again under it. Each result records the provider and model
+that answered, and the report lists the judge models of each version. Pin
+the judge model to make it part of the version.
+
+A trace has one manual result per evaluation version. Choosing Evaluate
+again returns that result rather than asking the judge again; use Retry to
+grade it again where that can change it.
+
+### Grading incoming traces
+
+Each generation-sampling evaluation can carry one **policy** that grades its
+agent's incoming traces automatically. Open the evaluation and expand
+**Grade incoming traces**. A scenario suite never shows it.
+
+| Setting | Meaning |
+| --- | --- |
+| Grade | the fraction of traces graded, 0 to 100%. A trace is sampled by a hash of the policy's and the trace's record ids, so the same trace always gets the same answer |
+| Action | one action to grade, or every action |
+| Judge calls per day or month | the most judge calls in one period (`judge_call_cap`) |
+| Cost cap (USD) | optional: no judge call is made once the period's recorded judge cost reached it (`cost_cap_usd`) |
+| Results per period | the most results created in one period, judge or no judge (`result_cap`) |
+
+The panel offers a new policy at 10%, 100 judge calls and 1,000 results
+per day, and the policy is saved disabled unless it is enabled with the
+same save. The caps cover automatic grading only, and all three share one
+period: the UTC day or month, by the application server's clock. The
+counters start again with the first reservation of a new period. Settings
+can change in any state and apply at once, except the period itself, which
+cannot change while the current period has counted a judge call or a
+result (`cap_period_in_use`).
+
+- A judge call is counted when it is reserved, before it is made, and stays
+  counted when it fails.
+- Cost is recorded after each call, so the cost cap can be overshot by the
+  calls in flight. A call that cannot be priced (no reported usage, or a
+  model with no known price) leaves the period's cost unknown, so once the
+  period has had one no call is made under a cost cap. A policy with a cost
+  cap cannot be enabled while its judge's model has no known price
+  (`cost_cap_unpriced`).
+- When the evaluation has judge criteria and the period's judge budget is
+  spent, later traces are not graded at all until the period ends, their
+  rule and tool criteria included. A judge criterion of a trace already
+  being graded becomes `unscorable` (`budget_exhausted`). A policy whose
+  evaluation has rule criteria only ignores the two judge caps.
+- One result never makes more than 12 judge calls in its lifetime, retries
+  included.
+
+A policy is **disabled**, **active** or **paused**. It moves from disabled
+to active, from active to paused or disabled, and from paused to active or
+disabled.
+
+| | Paused | Disabled |
+| --- | --- | --- |
+| New traces | not graded | not graded |
+| Traces already queued for grading | dropped: never graded later | dropped |
+| A result being graded | stops before its next judge call and waits, pending | its remaining judge criteria become `unscorable` (`policy_inactive`) and it completes without asking the judge |
+| Back to active | the waiting results finish; the activation (and the coverage window) continues | a new activation: coverage counts from now |
+| Period counters | kept | kept |
+
+Pausing drops the queued backlog: traces that were waiting to be graded
+when the policy was paused are not graded when it resumes. The policy
+pauses itself, and shows why, when its evaluation can no longer grade
+traces (it was archived, say: `evaluation_incompatible`) or its judge can
+no longer be asked (`judge_unavailable`).
+
+Enabling is refused with the first that applies of: `incompatible` (the
+evaluation cannot grade traces), `agent_class_mismatch` (the agent's class
+name does not end in "Agent", so its traces are looked up under another
+name than the one its application reports), `judge_unavailable`,
+`judge_call_cap_zero`, `judge_on_host_credentials` (multi-tenant, see
+[The judge](#the-judge)), `cost_cap_unpriced`, `acknowledgement_required`
+(the evaluation asks the judge, and nobody acknowledged that sampled
+answers are sent to the judge's provider), `open_ingest_acknowledgement_required`
+(the ingest endpoint takes traces without a key, and nobody acknowledged
+it; see [Limits](#limits-and-risks)) and `inline_queue_adapter`.
+
+A trace is offered for automatic grading once, when it is stored, and only
+when it is **eligible**:
+
+- it names its agent's class and has status `OK`;
+- it did not arrive over OpenTelemetry's protocol;
+- it is not waiting for input;
+- it is not a dashboard run (stored under the dashboard's service name);
+- no span carries an `eval.` attribute (an evaluation run's own trace);
+- it is not one of the judge's own calls;
+- its reporter's timestamp is not more than 24 hours before it arrived.
+
+So traces that arrived over OpenTelemetry's protocol, runs resumed after a
+pause for input, dashboard runs and backdated traces (an imported batch,
+or a reporter with an old clock) are never graded automatically; all of
+them can be graded by hand. Neither are traces that arrived while the
+policy was paused or disabled, or after a cap was reached: nothing is
+graded later to fill the gap. Everything is checked again when the grading
+job runs.
+
+Storing a trace costs nothing more on an install without an active policy
+than one indexed lookup, and a trace with no agent class costs no query.
+The check that offers a trace never raises into ingest, writes nothing and
+calls no provider; it only enqueues.
+
+### The report
+
+The **Saved traces graded** panel at the top of the Evaluations page (on an
+agent's own Evaluations tab, that agent's only) reads the grades over a
+range of UTC days, the last seven by default (at most 92 days):
+
+- **Sources**, counted apart, each by outcome: `manual` (an operator graded
+  the trace), `auto` (a policy did) and `scenario_replay` (the scenario
+  results of suite runs executed on this dashboard). A result belongs to
+  the range by when its trace arrived on the server, not when it was
+  graded; a scenario result by when it was created.
+- **Not included**: generation-sampling runs and imported runs in the
+  range, which none of the three sources counts.
+- **Criteria**: each criterion's states and reasons, per evaluation and
+  source.
+- **Judge**: calls, tokens and recorded cost, with the calls that could not
+  be priced.
+- **Coverage**, per policy, over its latest activation only. The
+  denominator (candidates) is the policy agent's traces that arrived in the
+  range while the policy was enabled (paused time included), with status
+  `OK`, not run by the dashboard, and of the policy's action when it names
+  one. Graded is its complete automatic results for those traces, and
+  coverage is graded over candidates. Beside it, `excluded` counts the
+  traces left out because their status was not `OK` or because they were
+  dashboard runs. Candidates include traces that were sampled out, arrived
+  while paused or after a cap, or were ineligible for a reason only their
+  spans or timestamp show, so coverage is a lower bound that approaches the
+  grade fraction. It is computed for at most 20 policies per request (the
+  rest show "not computed") and is empty for a policy never enabled.
+- **Versions**: the evaluation versions graded, and the judge models each
+  was graded with.
+- **Rows**: 50 results to a page, newest trace first, filterable by source
+  and outcome, each opening its criteria and its trace.
+
+Results are deleted with their trace, so the report states where the
+caller's trace history starts (the oldest trace still kept). A range that
+starts earlier is incomplete, its judge cost included.
+
+### The judge
+
+A trace's judge is asked with the same prompt as a sampling run's: it reads
+the answer only and replies with a number. Its reply (the first 500
+characters) is kept as evidence, with the model that answered.
+
+- It runs untraced, so judging a trace never stores a trace of its own.
+  That needs activeagent 1.5.0 or later; with an older core the judge is not
+  asked, and judge criteria are `unscorable` (`judge_unavailable`).
+- It runs without retries and with a 60-second timeout on OpenAI,
+  Anthropic, OpenRouter and Ollama. A judge pinned to another provider uses
+  that client's own timeout and retries.
+- It is paid for by the evaluated agent's owner, with the owner's provider
+  key for the judge's provider, then `config/active_agent.yml`, as every
+  judge call. On a multi-tenant install a policy whose judge would run on
+  the host's own key is refused (`judge_on_host_credentials`) unless the
+  host sets `ActionAgent.trace_grading_on_host_credentials = true`. Each
+  judge call is reported to the host as the usage kind `:trace_evaluation`,
+  and the host's quota checker can deny it (see
+  [Multi-tenant mode](/framework/dashboard#multi-tenant-mode-running-your-own-platform)).
+- A judge signed in through a local CLI does not grade saved traces.
+
+### Retry
+
+A complete result offers **Retry** when grading it again can change it: a
+criterion is `judge_error`, or `unscorable` because the judge could not be
+asked (`judge_unavailable`) or the host's quota denied it (`quota_denied`),
+and the result has made fewer than 12 judge calls. Only those criteria are
+decided again. A manual result whose trace changed after it was graded (a
+resumed run, a late OpenTelemetry batch) offers **Grade again**, which
+grades the whole trace again. Criteria that were `budget_exhausted`,
+`policy_inactive` or `per_result_limit` are final.
+
+A retry is refused (409) with `evaluation_changed` (grade the trace again
+to get a result for the new version), `not_retryable`, `policy_not_active`
+(an automatic result whose policy is gone or not active) or
+`budget_exhausted`.
+
+### API, MCP and the command line
+
+| Route | Permission | What it does |
+| --- | --- | --- |
+| `GET /api/traces/:trace_id/evaluations` | none | what the trace captured, the compatible and incompatible evaluations, its results |
+| `POST /api/traces/:trace_id/evaluations` | `:evaluate_trace` | grades the trace with `evaluation_id`: 202 with a new result, 200 with the one this version already has |
+| `GET /api/trace_evaluations/:id` | none | one result with its criteria |
+| `POST /api/trace_evaluations/:id/retry` | `:evaluate_trace` | grades the result again (202), or 409 with the reason |
+| `GET /api/trace_evaluations` | none | the report (`from`, `to`, `agent_id`, `evaluation_id`, `project_id`, `source`, `outcome`, `page`) |
+| `GET /api/evaluations/:evaluation_id/trace_policy` | none | the policy and what stands in the way of enabling it |
+| `PUT /api/evaluations/:evaluation_id/trace_policy` | `:manage_evaluation_policies` | creates or changes the policy (`policy`: `state`, `grade_fraction`, `judge_call_cap`, `cost_cap_usd`, `result_cap`, `cap_period`, `agent_action`, `acknowledge_provider_processing`, `acknowledge_open_ingest`) |
+
+Reads need no permission beyond the caller's own traces and evaluations:
+a trace or evaluation outside them is 404, and a result is the caller's
+only when both its trace and its evaluation are. `:trace_id` is the trace's
+record id, never its trace id or a prefix of one. A refused grade answers 422 with its code; a denied quota answers 402.
+See [Permissions](/framework/dashboard#permissions) for the two actions.
+
+Over the MCP facade, `traces_evaluate` grades a trace and
+`trace_evaluations_report` returns the report (see
+[the dashboard tools](/framework/dashboard#evaluations-and-telemetry-from-your-coding-harness)).
+On the command line they are `activeagent traces evaluate` and
+`activeagent traces evaluations` (see
+[Grading a saved trace](/framework/cli#grading-a-saved-trace)). Policies
+are managed in the dashboard and over the JSON API only. From a Rails
+console, `ActionAgent::TraceGrading.request(evaluation:, trace:)` grades a
+trace by hand.
+
+### Limits and risks
+
+- **The report is only as trustworthy as the ingest endpoint.** On a
+  single-tenant install with no `ActionAgent.ingest_api_key`, anyone who can
+  reach the mount can post traces shaped to pass or fail, spend each
+  period's judge budget, and choose the text sent to the judge on your key.
+  Enabling a policy there needs an explicit acknowledgement, the policy and
+  the report say the endpoint is open, and the caps bound the rows, jobs
+  and calls of each period, but a forged trace cannot be told from a real
+  one. Set `ingest_api_key`.
+- **The sender decides what is excluded.** A reporter sets its traces'
+  status, service name, timestamp, `eval.` attributes and class name.
+  Status and the dashboard's service name show under coverage's `excluded`
+  counts; `eval.` attributes and a backdated timestamp show only as lower
+  coverage; a changed class name moves the trace to another agent.
+- **Deleting a trace or an evaluation deletes its results**, by retention
+  too. The period counters on the policy, not the results, hold the spend,
+  so deleting results refunds nothing.
+- **An unscorable result still carries a score**: the mean of the criteria
+  that were scored.
+- **The judge sees the answer only** and is asked for a number, as in
+  sampling runs: not the user's message, the tool calls, or a reason.
+- **Slope criteria pass inside a tolerance**, as described above, so a trace
+  grade and a sampling run agree about the same interaction.
+- **Content cut without a marker.** The adapter attribute family cuts at
+  4,000 characters and leaves no marker. A value of exactly that length is
+  read as truncated, so an answer exactly 4,000 characters long, or one
+  from an adapter with another limit, is read wrongly.
+- **Scenarios added later.** Nothing refuses scenarios being added to an
+  evaluation that already holds a `tool_called` criterion. Such an
+  evaluation then reads as a scenario suite and is no longer offered for
+  trace grading; its suite runs do not score the criterion.
+- **No automatic grading when jobs run inline.** The grading would run
+  inside trace ingest, so nothing is enqueued, a policy cannot be enabled,
+  and the log says so once per process.
+- **Multi-tenant hosts opt in** before judges may run on the host's own
+  provider key (`trace_grading_on_host_credentials`).
+- **Manual grading has no period cap.** It is bounded by the
+  `:evaluate_trace` permission, the host's quota checker, one result per
+  trace and version, and 12 judge calls per result. With neither a
+  permission checker nor a quota checker, any signed-in user may spend
+  judge calls one trace at a time.
+- **Report queries at volume.** Coverage counts an agent's traces over a
+  window of up to 92 days with the traces table's existing indexes, for at
+  most 20 policies per request. No index is added to the traces table.
+- **Traces change after grading.** A result keeps the fingerprint of the
+  spans it graded, and the result and the panel say when the trace changed
+  since; report rows do not check it.
+- **`max_calls` on a resumed run.** A tool call that paused for input
+  counts as a call; if the resumed segment records the same call again,
+  `max_calls` over-counts for that run.
+- **Timeouts on other judge providers.** Outside OpenAI, Anthropic,
+  OpenRouter and Ollama, a slow judge call can outlive the grading's
+  five-minute claim and be asked once more; the grade stays correct and
+  both calls are counted.
+- **Budget starvation.** A burst of traffic can spend a period's calls and
+  leave later traces ungraded; coverage and the `budget_exhausted` counts
+  show it.
+- **Host trace models.** Automatic grading starts from
+  `ActionAgent::TelemetryTrace.create_from_payload`. A host trace model that
+  does not inherit from `ActionAgent::TelemetryTrace` is never offered, and
+  the policy panel says so; one that overrides the method without calling
+  `super` is not detected.
+- **A renamed agent class.** A policy keeps matching the agent's old class
+  until it is saved or one of its jobs runs; the panel says when the match
+  is stale.
+- **`GET /api/traces/:id` still reads a prefix.** That endpoint, which the
+  trace pages fetch through, can answer `12ab…` with record 12. The
+  Interactions screen and trace links now check that the trace they got is
+  the one they asked for; the endpoint itself is unchanged.

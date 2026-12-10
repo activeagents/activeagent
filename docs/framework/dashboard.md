@@ -3396,6 +3396,8 @@ end
 | `:take_over_browser` | issuing a ticket to take over a sandbox's browser (`POST /api/sandboxes/:id/browser/tickets` with `mode: "control"`) |
 | `:manage_recordings` | deleting a session recording (`DELETE /api/session_recordings/:id`) |
 | `:replace_scenarios` | creating an evaluation or merging scenarios into one over the MCP facade (`evaluations_create`, `scenarios_merge`), asked as the API key's user |
+| `:evaluate_trace` | [grading a saved trace](/framework/evaluations#evaluating-saved-traces) with an evaluation and retrying a result (`POST /api/traces/:trace_id/evaluations`, `POST /api/trace_evaluations/:id/retry`, and the MCP `traces_evaluate` tool, asked as the API key's user). Always asked about the trace |
+| `:manage_evaluation_policies` | creating or changing an evaluation's trace grading policy: its settings and its state (`PUT /api/evaluations/:evaluation_id/trace_policy`). Asked about the policy, or about an unsaved one for the evaluation before it has one |
 
 The list is `ActionAgent::PERMISSION_ACTIONS`. `ActionAgent.permitted?(user,
 action, subject)` asks the checker the same way the endpoints do, and raises
@@ -3543,6 +3545,25 @@ tracking or rate limiting; it is called once per authenticated trace ingest
 request. The evaluation report collector authenticates the same keys but does
 not call it: it asks `quota_checker` with `:evaluation_report` and tells
 `usage_recorder` of each stored report.
+
+[Grading saved traces](/framework/evaluations#evaluating-saved-traces) uses
+the kind `:trace_evaluation` for both seams. `quota_checker` is asked when a
+grade is requested from the dashboard or over MCP (a denial answers 402, or
+a `quota_denied` tool error), and again once per grading before its judge
+is asked, for automatic grades too: a denial there leaves the judge
+criteria `unscorable` with the reason `quota_denied`, which a Retry asks
+about again. A checker that raises for this kind denies, where other
+kinds let the error fail the request. `usage_recorder` is told of each judge
+call made, with a quantity of one. A tenant with no provider key of its own
+for the judge's provider would grade automatically on the host's key from
+`config/active_agent.yml`, so enabling such a policy is refused with
+`judge_on_host_credentials` until the host allows it:
+
+```ruby
+ActionAgent.configure do |config|
+  config.trace_grading_on_host_credentials = true
+end
+```
 
 ### Live updates
 
