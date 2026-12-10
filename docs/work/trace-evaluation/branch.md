@@ -36,7 +36,10 @@
 | `6568dc57` | Make repeat grade requests idempotent and name evaluations in the report |
 | `13af3c56` | Offer a trace to every tenant that holds it and read the last nested model request |
 | `c1333a09` | Name the new pause and criterion reasons in the dashboard |
-| (last) | Bring the trace evaluation docs up to date |
+| `dfe07459` | Bring the trace evaluation docs up to date |
+| `a91fbeca` | Pause a zero-cap policy at once and read nested model calls in linear time |
+| `611ed345` | Keep pause sentences true after a fix and order Evaluate answers as sent |
+| (last) | Bring the docs in line with the zero-cap pause and refused enqueues |
 
 The two "Match ..." commits followed a comparison of the dashboard panels
 with real API responses, and corrected what the panels showed. The
@@ -57,7 +60,7 @@ Engine suite (on `main` at the base: 2,150 runs, no failures or errors,
 ANTHROPIC_API_KEY=ANTHROPIC_API_KEY OPEN_AI_API_KEY=OPEN_AI_API_KEY OPEN_ROUTER_API_KEY=OPEN_ROUTER_API_KEY mise exec -- bin/test actionagent/test/*_test.rb
 ```
 
-Result: 2,408 runs, 18,818 assertions, no failures or errors, 7 skips.
+Result: 2,416 runs, 18,867 assertions, no failures or errors, 7 skips.
 
 Whole suite, framework and engine (what CI runs):
 
@@ -65,7 +68,13 @@ Whole suite, framework and engine (what CI runs):
 ANTHROPIC_API_KEY=ANTHROPIC_API_KEY OPEN_AI_API_KEY=OPEN_AI_API_KEY OPEN_ROUTER_API_KEY=OPEN_ROUTER_API_KEY mise exec -- bin/test
 ```
 
-Result: 5,099 runs, 28,188 assertions, no failures or errors, 31 skips.
+Result: 5,107 runs, 28,237 assertions, no failures or errors, 31 skips.
+
+One sandbox test that this branch does not touch
+(`LocalSandboxBackendTest`, "an exception raised into a boot stops the
+setup step it interrupted") reads a boot step before it is recorded and
+fails now and then under load. It failed in one earlier run of each
+suite at this tip, and passes when its file is run alone.
 
 RuboCop (1,001 files and no offenses at the base):
 
@@ -82,7 +91,7 @@ Frontend (817 tests at the base):
 git status --porcelain -- actionagent/app/assets/builds
 ```
 
-Result: 909 tests pass; the build reproduces the committed bundle, so the
+Result: 912 tests pass; the build reproduces the committed bundle, so the
 second command prints nothing.
 
 The documentation examples and the install generator, which renders the

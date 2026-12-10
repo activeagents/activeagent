@@ -109,6 +109,10 @@ closed by this change.
   be asked at all (`judge_unavailable`) leaves that result's judge
   criteria `unscorable`, and the policy pauses at its next automatic job.
   Traces that arrive until it is resumed are not graded.
+- **A queue outage leaves traces ungraded.** After a queue raises or
+  refuses a grading job, no trace is offered for grading for 30 seconds;
+  the trace whose enqueue failed and those stored meanwhile, like those
+  stored after a cap was reached, are not graded later.
 - **Permissions are open by default.** With no permission checker every
   authenticated user may grade traces and manage policies, as with the
   dashboard's other actions.

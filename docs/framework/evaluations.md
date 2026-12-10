@@ -1684,9 +1684,11 @@ Capture is **on** when any span carries a message body (`llm.output.message`,
 capture off too, so `tool_called`, `max_latency_ms` and `token_budget` can
 be scored on a trace that holds no text. A span starts with every token
 count at zero and keeps them when the provider reports no usage or the call
-raises, so token counts are read only when some span counts a token above
-zero. A trace whose counts are all zero shows its output tokens `absent`,
-and its `token_budget` criterion is `unscorable` (`metric_missing`).
+raises, so output tokens are read only when some span counts an output or
+thinking token above zero; input tokens alone (an embeddings request beside
+a model call that reported nothing) do not count. A trace with no such
+count shows its output tokens `absent`, and its `token_budget` criterion is
+`unscorable` (`metric_missing`).
 
 The answer is the last model call's: when a trace holds several, the one
 that started last decides, so an earlier call's text is never graded for a
@@ -1914,7 +1916,12 @@ it decides becomes `unscorable` (`judge_unavailable`), as in a manual
 grade, the result completes, and the automatic job pauses the policy with
 `judge_unavailable` the next time it runs. So a setting enabling would
 refuse, such as a judge call cap of 0, is saved on an active policy and
-pauses it at its next grading.
+pauses it at its next grading. A judge call cap of 0 on a policy whose
+evaluation asks the judge is not treated as a cap reached: whatever the
+period has already counted, the next eligible trace of its action that it
+samples pauses it (`judge_call_cap_zero`, or `judge_unavailable` when the
+judge cannot be asked at all) without creating or counting a result, and
+the panel does not show a cap as reached.
 
 | Pause reason | What to do before resuming |
 | --- | --- |
@@ -1924,6 +1931,12 @@ pauses it at its next grading.
 | `judge_on_host_credentials` | add a provider key for the judge's provider, or have the host allow its own credentials (multi-tenant) |
 | `cost_cap_unpriced` | pin a judge model with a known price, or remove the cost cap |
 | `acknowledgement_required` | acknowledge, when resuming, that sampled answers go to the judge's provider (the evaluation gained a judge criterion after a policy without one was enabled) |
+
+The panel states the cause as it was when the policy paused, and what to
+do if it still holds: the reason is kept until the policy next changes
+state, so a cause fixed without resuming may already be gone. What still
+stands in the way is named on the line "Resuming now would be refused", or
+asked for by the acknowledgement box.
 
 Enabling is refused with the first that applies of: `incompatible` (the
 evaluation cannot grade traces), `agent_class_mismatch` (the agent's class
@@ -1951,9 +1964,10 @@ So traces that arrived over OpenTelemetry's protocol, runs resumed after a
 pause for input, dashboard runs and backdated traces (an imported batch,
 or a reporter with an old clock) are never graded automatically; all of
 them can be graded by hand. Neither are traces that arrived while the
-policy was paused or disabled, or after a cap was reached: nothing is
-graded later to fill the gap. Everything is checked again when the grading
-job runs.
+policy was paused or disabled, after a cap was reached, or in the 30
+seconds after a failed enqueue (below), nor the trace whose own enqueue
+failed: nothing is graded later to fill the gap. Everything is checked
+again when the grading job runs.
 
 Storing a trace costs nothing more on an install without an active policy
 than one indexed lookup, and a trace with no agent class costs no query.
@@ -1965,9 +1979,15 @@ provider; it only enqueues. When the caller holds a transaction open, the
 check runs in a savepoint and the grading jobs are enqueued once every
 transaction the caller holds has committed, so a trace whose transaction
 rolls back is never offered and a queue that raises cannot fail the
-caller's commit. A failed enqueue is logged, and the trigger then offers
-nothing for 30 seconds, so traces stored together pay for a broken queue
-once.
+caller's commit. An enqueue fails when the queue raises or refuses the job
+(an adapter that raises `ActiveJob::EnqueueError`, which Active Job turns
+into a false answer from `perform_later`). A failed enqueue is logged with
+the queue's message, and no trace is offered for the next 30 seconds, so
+the traces stored in that time do not each pay for a broken queue; the
+trace that met the failure still offers its other policies, at one
+failed enqueue each. A job an enqueue callback aborts is skipped for that
+trace and policy only; it is not logged as a failure, and later traces
+are offered as usual.
 
 ### The report
 
@@ -2048,17 +2068,24 @@ grades the whole trace again. Criteria that were `budget_exhausted`,
 
 A retry is refused (409) with `evaluation_changed` (grade the trace again
 to get a result for the new version), `not_retryable`, `policy_not_active`
-(an automatic result whose policy is gone or not active) or
-`budget_exhausted`.
+(an automatic result whose policy is gone or not active),
+`judge_call_cap_zero` (an automatic result with judge criteria to decide
+again, whose policy's judge call cap is 0: raise the cap above 0) or
+`budget_exhausted` (the same, whose policy reached a cap in the period
+running now).
 
 A Retry of an automatic result whose policy's judge may no longer be asked
-on the terms enabling requires is accepted. Its grading then pauses the
-policy, and the result waits, pending, until the policy is resumed. Such a
-Retry is refused with `budget_exhausted` instead when the period already
-reads as spent, which a judge call cap of 0 usually does, and a cost cap
-does once the period holds an unpriced call. When the judge cannot be
-asked at all, the Retry completes without asking it, and the policy is
-paused (`judge_unavailable`) by its next automatic job.
+on the terms enabling requires is accepted, unless the judge call cap is 0:
+that Retry is refused with `judge_call_cap_zero`, whether or not a period
+is running, and the policy is paused by its next automatic job
+(`judge_call_cap_zero`, or `judge_unavailable` when the judge cannot be
+asked at all). An accepted Retry's grading pauses the policy, and the
+result waits, pending, until the policy is resumed. A Retry of such a
+result is refused with `budget_exhausted` instead when the period already
+reads as spent, which a cost cap does once the period holds an unpriced
+call. When
+the judge cannot be asked at all, the Retry completes without asking it,
+and the policy is paused (`judge_unavailable`) by its next automatic job.
 
 ### API, MCP and the command line
 

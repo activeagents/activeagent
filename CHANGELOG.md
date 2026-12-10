@@ -28,8 +28,8 @@ restarts. Nothing changes for an install that does not use it.
   trace's results. Each criterion is passed, failed, unscorable,
   judge_error or not_applicable, with a reason and a sentence; a missing
   answer is unscorable, never a fail. The answer graded is the last model
-  call's, and a trace whose provider never reported token usage leaves
-  `token_budget` unscorable. Results name the evaluation version that
+  call's, and a trace on which no span reported output or thinking tokens
+  leaves `token_budget` unscorable. Results name the evaluation version that
   graded them and the spans they read, and can be retried where that can
   change them. Asking again for a grade returns the same result, and
   enqueues it again only when its job was lost (it has stood unchanged for
@@ -48,9 +48,10 @@ restarts. Nothing changes for an install that does not use it.
   before every automatic judge call, where a judge that could be asked
   but not on those terms pauses the policy and gives the result back
   pending. Grading jobs are enqueued after the caller's transaction commits,
-  so trace ingest never fails on the queue. OpenTelemetry-protocol traces,
-  resumed runs, dashboard runs and backdated traces are not graded
-  automatically.
+  so trace ingest never fails on the queue; after a queue raises or refuses
+  a job, no trace is offered for grading for 30 seconds.
+  OpenTelemetry-protocol traces, resumed runs, dashboard runs and backdated
+  traces are not graded automatically.
 - The trace evaluation report: grades by source (manual, automatic and
   scenario replays), outcome and criterion, the judge's calls and cost,
   each policy's coverage with its stated denominator and excluded counts,

@@ -1,6 +1,6 @@
 # Draft pull request: grade saved traces with an evaluation
 
-Not opened yet; this is its description.
+Opened as a draft: https://github.com/activeagents/activeagent/pull/787. This is its description.
 
 ## What it adds
 
@@ -14,7 +14,7 @@ reported, without running the agent again.
   criterion ends `passed`, `failed`, `unscorable`, `judge_error` or
   `not_applicable`, with a reason and a sentence: an answer that was never
   captured, was redacted or was cut short is `unscorable`, never a fail.
-  The answer graded is the last model call's, and token counts a provider
+  The answer graded is the last model call's, and output tokens a provider
   never reported read as missing, not as zero.
   Results name the evaluation version that graded them and the spans they
   read, and offer Retry (or Grade again, after the trace changed) where that
@@ -29,11 +29,15 @@ reported, without running the agent again.
   can be asked, a judge call cap above 0, no host key unless the host
   allows it, a priced model under a cost cap, the provider
   acknowledgement) are checked again by every automatic job, and a policy
-  that no longer meets them pauses itself with the reason; before every
-  automatic judge call, a judge that could be asked but not on those terms
-  pauses the policy and gives the result back pending. Grading jobs are
-  enqueued after the caller's transaction commits, so a failing queue
-  cannot fail trace ingest.
+  that no longer meets them pauses itself with the reason (a judge call cap
+  of 0 is not treated as a cap reached: the next trace the policy would
+  grade pauses it, and a Retry of its results is refused with
+  `judge_call_cap_zero`); before every automatic judge call, a judge that
+  could be asked but not on those terms pauses the policy and gives the
+  result back pending. Grading jobs are enqueued after the caller's
+  transaction commits, so a failing queue cannot fail trace ingest; after
+  a queue raises or refuses a job, no trace is offered for grading for 30
+  seconds.
 - **A report.** Grades by source (by hand, by a policy, by scenario suite
   replays), outcome and criterion, the judge's calls and cost, each policy's
   coverage with its stated denominator and excluded counts, the versions
@@ -102,7 +106,8 @@ scored, instead of an empty one.
 - OpenTelemetry-protocol traces, runs resumed after a pause for input,
   dashboard runs and backdated traces are not graded automatically; they
   can be graded by hand. Nothing is graded later for traces that arrived
-  while a policy was paused or after a cap was reached.
+  while a policy was paused, after a cap was reached, or in the 30 seconds
+  after the queue raised or refused a job.
 - Automatic grading does not run when the host's jobs run inline.
 - A multi-tenant host must opt in before automatic grading runs judges on
   its own provider key. A manual grade, like an evaluation run, uses the
@@ -135,10 +140,13 @@ branch, is in `docs/work/trace-evaluation/issues.md`.
 
 ## Test evidence
 
-- Whole suite (framework and engine): 5,099 runs, 28,188 assertions, no
-  failures or errors, 31 skips.
-- Engine suite: 2,408 runs, 18,818 assertions, no failures or errors, 7 skips.
-- Frontend: 909 tests pass, and a fresh build reproduces the committed
+- Whole suite (framework and engine): 5,107 runs, 28,237 assertions, no
+  failures or errors, 31 skips. One sandbox test that this change does
+  not touch (`LocalSandboxBackendTest`, a boot step read before it is
+  recorded) fails now and then under load; it failed in one earlier run
+  of each suite here and passes alone.
+- Engine suite: 2,416 runs, 18,867 assertions, no failures or errors, 7 skips.
+- Frontend: 912 tests pass, and a fresh build reproduces the committed
   bundle.
 - RuboCop: 1,033 files, no offenses.
 - No test calls a provider over the network and no cassette was added. The
