@@ -159,18 +159,6 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     ActionAgent::Agent.create!(name: "Support", agent_class_name: "SupportAgent", provider: "openai", model: "gpt-4o-mini", user_id: user.id)
   end
 
-  # A policy row written straight to the table, past every check a policy
-  # is saved or activated through.
-  def forced_policy(evaluation)
-    now = Time.current
-    Policy.insert_all([ {
-      evaluation_id: evaluation.id, agent_id: evaluation.agent_id, state: "active", grade_fraction: 1, judge_call_cap: 10,
-      result_cap: 1_000, cap_period: "day", needs_judge: false, trace_agent_class: nil, activated_at: now,
-      created_at: now, updated_at: now
-    } ])
-    Policy.find_by!(evaluation_id: evaluation.id)
-  end
-
   # --- storing a trace ---------------------------------------------------------
 
   test "an eligible trace is graded in the background" do

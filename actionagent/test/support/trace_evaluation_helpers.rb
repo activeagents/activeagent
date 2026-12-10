@@ -129,6 +129,20 @@ module TraceEvaluationHelpers
       .transition!("active", acknowledged: true, open_ingest_acknowledged: true)
   end
 
+  # An active policy row for +evaluation+ written straight to the table,
+  # past every check a policy is saved or activated through.
+  #
+  # @return [ActionAgent::TraceEvaluationPolicy]
+  def forced_policy(evaluation)
+    now = Time.current
+    ActionAgent::TraceEvaluationPolicy.insert_all([ {
+      evaluation_id: evaluation.id, agent_id: evaluation.agent_id, state: "active", grade_fraction: 1, judge_call_cap: 10,
+      result_cap: 1_000, cap_period: "day", needs_judge: false, trace_agent_class: nil, activated_at: now,
+      created_at: now, updated_at: now
+    } ])
+    ActionAgent::TraceEvaluationPolicy.find_by!(evaluation_id: evaluation.id)
+  end
+
   # Stores one trace of a SupportAgent generation, as an application's
   # reporter delivers it: a root span naming the class and the action, an
   # llm span, and a tool span for each name in +tools+.

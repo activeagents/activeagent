@@ -83,6 +83,22 @@ module ActionAgent
       source.to_s == "auto" ? "auto" : "manual:#{digest.first(16)}"
     end
 
+    # The ids among +result_ids+ of the results holding a criterion the
+    # judge may be asked about again (#retryable?), read in one statement.
+    #
+    # @return [Set<Integer>]
+    def self.redecidable_ids(result_ids)
+      redecidable_rows(TraceEvaluationCriterionResult.where(trace_evaluation_result_id: result_ids))
+        .distinct.pluck(:trace_evaluation_result_id).to_set
+    end
+
+    # The criterion rows among +rows+ that may come out differently if the
+    # judge is asked again: the call failed, or the judge could not be asked
+    # for a reason in TraceGrading::RETRYABLE_REASONS.
+    def self.redecidable_rows(rows)
+      rows.where(state: "judge_error").or(rows.where(state: "unscorable", reason: TraceGrading::RETRYABLE_REASONS))
+    end
+
     def complete?
       status == "complete"
     end
@@ -122,9 +138,13 @@ module ActionAgent
     #     left;
     #   - it is a manual result and +trace+, when given, has changed since it
     #     was graded. An automatic result grades the trace as it arrived.
-    def retryable?(trace: nil)
+    #
+    # +redecidable+ is whether the result holds such a criterion, when the
+    # caller already read it (.redecidable_ids); otherwise it is read here.
+    def retryable?(trace: nil, redecidable: nil)
       return true if !complete? && !lease_live?
-      return true if complete? && judge_calls < TraceGrading::MAX_JUDGE_CALLS_PER_RESULT && redecidable_criteria?
+      calls_left = complete? && judge_calls < TraceGrading::MAX_JUDGE_CALLS_PER_RESULT
+      return true if calls_left && (redecidable.nil? ? redecidable_criteria? : redecidable)
 
       trace.present? && source == "manual" && trace_changed?(trace)
     end
@@ -148,8 +168,7 @@ module ActionAgent
     end
 
     def redecidable_criteria?
-      rows = stored_criterion_results
-      rows.where(state: "judge_error").or(rows.where(state: "unscorable", reason: TraceGrading::RETRYABLE_REASONS)).exists?
+      self.class.redecidable_rows(stored_criterion_results).exists?
     end
   end
 end

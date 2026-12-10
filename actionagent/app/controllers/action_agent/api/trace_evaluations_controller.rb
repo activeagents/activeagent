@@ -21,6 +21,10 @@ module ActionAgent
           status: action_name == "retry" ? :conflict : :unprocessable_entity
       end
 
+      rescue_from TraceEvaluationReport::InvalidRange do |error|
+        render json: { error: error.message, code: "invalid_range" }, status: :bad_request
+      end
+
       # GET /api/traces/:trace_id/evaluations
       #
       # What the trace captured, the evaluations that can grade it with what
@@ -70,6 +74,52 @@ module ActionAgent
         evaluation = find_visible_evaluation!(params.require(:evaluation_id))
         result, created = TraceGrading.request(evaluation: evaluation, trace: trace, requested_by: current_user)
         render json: { result: TraceEvaluationSerializer.detail(result, trace: trace) }, status: created ? :accepted : :ok
+      end
+
+      # GET /api/trace_evaluations
+      #
+      # The grades of the caller's traces over a range of days, by source,
+      # outcome and criterion, with the judge's cost, each policy's coverage
+      # and a page of results (TraceEvaluationReport).
+      #
+      # Params:
+      #   from, to       the first and last UTC day, YYYY-MM-DD (required;
+      #                  at most TraceEvaluationReport::MAX_DAYS apart)
+      #   agent_id       only the evaluations of this agent
+      #   evaluation_id  only this evaluation
+      #   project_id     only the evaluations of this project's target agent
+      #   source, outcome, page
+      #                  narrow the rows, and only the rows
+      #
+      # 400 invalid_range for a bad range; 404 for an agent, evaluation or
+      # project that is not the caller's.
+      def report
+        evaluations = visible_evaluations
+        named = false
+        if params[:agent_id].present?
+          raise ActiveRecord::RecordNotFound, "Couldn't find the agent" unless record_id?(params[:agent_id])
+
+          evaluations = evaluations.where(agent_id: owner_agents.find(params[:agent_id]).id)
+          named = true
+        end
+        if params[:evaluation_id].present?
+          evaluations = evaluations.where(id: find_visible_evaluation!(params[:evaluation_id]).id)
+          named = true
+        end
+        if params[:project_id].present?
+          raise ActiveRecord::RecordNotFound, "Couldn't find the project" unless record_id?(params[:project_id])
+
+          evaluations = evaluations.where(agent_id: owned(Project).find(params[:project_id]).target_agent_id)
+          named = true
+        end
+
+        report = TraceEvaluationReport.new(
+          results: TraceEvaluationResult.where(telemetry_trace_id: owned_traces.select(:id)).where(evaluation_id: evaluations.select(:id)),
+          evaluations: evaluations, traces: owned_traces, from: params[:from], to: params[:to],
+          source: params[:source], outcome: params[:outcome], page: params[:page].to_s,
+          focus: named ? TraceEvaluationPolicy.where(evaluation_id: evaluations.select(:id)) : nil
+        )
+        render json: { "available" => true }.merge(report.as_json).merge("open_ingest" => TraceEvaluationPolicy.open_ingest?)
       end
 
       # GET /api/trace_evaluations/:id

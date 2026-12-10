@@ -706,6 +706,44 @@ class TraceEvaluationsApiTest < ActionDispatch::IntegrationTest
     assert_response :ok
   end
 
+  # --- the report ------------------------------------------------------------
+
+  def report(**params)
+    get "#{API}/trace_evaluations", params: params
+    response.parsed_body
+  end
+
+  test "the report refuses a range it cannot read" do
+    [
+      { to: "2026-12-07" },
+      { from: "2026-12-07", to: "2026-12-01" },
+      { from: "2026-09-01", to: "2026-12-03" },
+      { from: "yesterday", to: "2026-12-07" }
+    ].each do |range|
+      body = report(**range)
+      assert_response :bad_request, range.inspect
+      assert_equal "invalid_range", body["code"], range.inspect
+      assert body["error"].present?, range.inspect
+    end
+
+    body = report(from: "2026-09-01", to: "2026-12-02")
+    assert_response :ok, "92 days"
+    assert_equal [ true, "2026-09-01", "2026-12-02", true ], body.values_at("available", "from", "to", "open_ingest")
+  end
+
+  test "a page past the last row is empty, however large its number" do
+    body = report(from: "2026-12-01", to: "2026-12-07", page: "99999999999999999999")
+    assert_response :ok
+    assert_equal [ [], 0 ], body.values_at("rows", "total_rows")
+  end
+
+  test "the report of an install that has not migrated says it is not available" do
+    without_trace_evaluation_tables do
+      assert_equal({ "available" => false }, report(from: "2026-12-01", to: "2026-12-07"))
+      assert_response :ok
+    end
+  end
+
   # --- an install without the tables ----------------------------------------
 
   test "an install that has not migrated keeps working" do

@@ -80,7 +80,9 @@ module ActionAgent
     # One line of a listing. With +trace+ (the result's trace, loaded),
     # `trace.changed` says whether its spans changed since the grade;
     # without it, that is nil. +known+ holds what #summaries read once for
-    # many lines; without it each value is read here.
+    # many lines; without it each value is read here. A listing of many
+    # traces' results can add `trace_ids` (record id => external id) and
+    # `redecidable` (TraceEvaluationResult.redecidable_ids) to it.
     #
     # @return [Hash]
     def summary(result, trace: nil, known: nil)
@@ -116,7 +118,7 @@ module ActionAgent
         },
         trace: {
           id: result.telemetry_trace_id,
-          trace_id: trace ? trace.trace_id : TelemetryTrace.where(id: result.telemetry_trace_id).pick(:trace_id),
+          trace_id: trace_id_of(result, trace, known),
           agent_action: result.agent_action,
           received_at: result.trace_received_at&.iso8601,
           changed: changed
@@ -134,7 +136,7 @@ module ActionAgent
         },
         requested_by_id: result.requested_by_id,
         attempts: result.attempts,
-        retryable: result.retryable?,
+        retryable: result.retryable?(redecidable: known&.key?(:redecidable) ? known[:redecidable].include?(result.id) : nil),
         created_at: result.created_at&.iso8601,
         completed_at: result.completed_at&.iso8601
       }
@@ -232,6 +234,15 @@ module ActionAgent
         results: current ? policy.period_results : 0,
         exhausted: TraceGrading::Budget.exhausted(policy, now)
       }
+    end
+
+    # The external id of +result+'s trace: +trace+'s, else the one +known+
+    # holds, else read.
+    def trace_id_of(result, trace, known)
+      return trace.trace_id if trace
+      return known[:trace_ids][result.telemetry_trace_id] if known&.key?(:trace_ids)
+
+      TelemetryTrace.where(id: result.telemetry_trace_id).pick(:trace_id)
     end
 
     # [id, value] for +id+ in +values+ (id => value); nil when +id+ is nil
