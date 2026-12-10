@@ -293,6 +293,12 @@ test('a saved policy shows its usage, when it resets and which cap was reached',
   assert.match(container.querySelector('[data-testid="trace-policy-period"]').textContent, /37 of 200 judge calls used this month · resets 2027-01-01 00:00 UTC/);
   await unmount();
 
+  // The same instant written with an offset reads the same.
+  respond = policyServer(policyBody({ policy: savedPolicy({ state: 'active', cap_period: 'month', period: { ...savedPolicy().period, ends_at: '2026-12-31T18:00:00-06:00' } }), ready: { judge: readyJudge() } }));
+  await openPanel();
+  assert.match(container.querySelector('[data-testid="trace-policy-period"]').textContent, /37 of 200 judge calls used this month · resets 2027-01-01 00:00 UTC/);
+  await unmount();
+
   assert.deepEqual(EXHAUSTED_CODES, ['judge_calls', 'results', 'cost', 'cost_unknown']);
   const lines = [];
   for (const exhausted of ['judge_calls', 'results', 'cost', 'cost_unknown']) {
@@ -323,7 +329,10 @@ test('the cost cap reads to the four places it is stored, like the spend beside 
 });
 
 test('a policy the dashboard paused says why and what to fix', async () => {
-  assert.deepEqual(PAUSE_REASON_CODES, ['judge_unavailable', 'evaluation_incompatible']);
+  assert.deepEqual(PAUSE_REASON_CODES, [
+    'judge_unavailable', 'evaluation_incompatible',
+    'judge_call_cap_zero', 'judge_on_host_credentials', 'cost_cap_unpriced', 'acknowledgement_required',
+  ]);
   for (const reason of ['judge_unavailable', 'evaluation_incompatible']) {
     respond = policyServer(policyBody({ policy: savedPolicy({ state: 'paused', pause_reason: reason }) }));
     await openPanel();
@@ -335,6 +344,59 @@ test('a policy the dashboard paused says why and what to fix', async () => {
   }
   assert.match(pauseReasonSentence('judge_unavailable'), /provider key/);
   assert.match(pauseReasonSentence('evaluation_incompatible'), /Fix the evaluation/);
+});
+
+test('a policy paused because its judge may no longer be asked says what to fix, and can be resumed once it is', async () => {
+  const generic = pauseReasonSentence('no_such_reason');
+  // Every reason but the last arises after the answers were acknowledged.
+  const acknowledged = { provider_ack_at: '2026-12-01T08:00:00Z' };
+  const cases = [
+    ['judge_call_cap_zero', { ...acknowledged, judge_call_cap: 0 }, /judge call cap is 0.*Raise it above 0/],
+    ['judge_on_host_credentials', acknowledged, /host's provider credentials.*Add a provider API key for the judge's provider, or ask the host to allow it/],
+    ['cost_cap_unpriced', { ...acknowledged, cost_cap_usd: '2.5' }, /no known price.*Pin a priced judge model or remove the cost cap/],
+    ['acknowledgement_required', {}, /sent to the judge's provider.*Tick the box below/],
+  ];
+  const sentences = [];
+  for (const [reason, settings, words] of cases) {
+    // The API still refuses activation for the same reason until it is fixed.
+    const refuse = (url, init = {}) => {
+      if ((init.method || 'GET') === 'PUT' && !(reason === 'acknowledgement_required' && JSON.parse(init.body).policy.acknowledge_provider_processing)) {
+        return { status: 422, body: { error: 'refused', code: reason } };
+      }
+      return policyServer(policyBody({
+        policy: savedPolicy({ state: 'paused', pause_reason: reason, activated_at: '2026-12-01T08:00:00Z', ...settings }),
+        ready: { refusal: reason, judge_calls_per_trace: 1, judge: readyJudge(reason === 'judge_on_host_credentials' ? { credentials: 'host' } : {}) },
+      }))(url, init);
+    };
+    respond = refuse;
+    await openPanel();
+    const line = container.querySelector('[data-testid="trace-policy-pause-reason"]').textContent;
+    assert.equal(line, pauseReasonSentence(reason));
+    assert.notEqual(line, generic, reason);
+    assert.match(line, words);
+    assert.match(line, /then resume\.$/);
+    sentences.push(line);
+    assert.deepEqual(moveButtons(), ['Resume', 'Disable']);
+
+    if (reason === 'acknowledgement_required') {
+      // The boxes say it; no second line repeats it, and resuming can confirm it.
+      assert.doesNotMatch(container.textContent, /would be refused/);
+      await press('Resume');
+      assert.equal(container.querySelector('[data-testid="trace-policy-notice"]').textContent, refusalSentence(reason));
+      await view.act(async () => field('Send captured answers to the judge').click());
+      await press('Resume');
+      assert.deepEqual(puts().at(-1), { policy: { state: 'active', acknowledge_provider_processing: true } });
+      assert.equal(stateBadge(), 'Active');
+    } else {
+      assert.match(container.textContent, new RegExp(`Resuming now would be refused: ${refusalSentence(reason).replace(/[.()$]/g, '\\$&')}`));
+      assert.doesNotMatch(container.textContent, /Enabling now/);
+      assert.equal(Boolean(field('Send captured answers to the judge')), false, 'the answers were already acknowledged');
+      await press('Resume');
+      assert.equal(container.querySelector('[data-testid="trace-policy-notice"]').textContent, refusalSentence(reason));
+    }
+    await unmount();
+  }
+  assert.equal(new Set(sentences).size, cases.length, 'each reason reads differently');
 });
 
 test('each readiness problem is its own warning line', async () => {

@@ -165,7 +165,7 @@ function TracePolicyPanel({ evaluation }) {
     const period = policy?.period;
     const reset = resetLine(policy);
     // Any refusal activating would meet, named before the operator presses
-    // Enable.
+    // Enable (or Resume).
     const refusal = enableRefusal(readiness, { state, policy, judgeCallCap: form.judgeCallCap });
     // A rules-only evaluation never asks the judge, so its judge caps and
     // cost do not apply.
@@ -221,7 +221,11 @@ function TracePolicyPanel({ evaluation }) {
         {state === 'active' && (
           <span style={muted} data-testid="trace-policy-pause-help">Traces already queued for grading are dropped, not graded later.</span>
         )}
-        {refusal && <span style={{ ...cell, color: 'var(--color-text-secondary)' }}>Enabling now would be refused: {policyRefusalSentence(refusal, refusal === 'judge_unavailable' ? judge.reason : null)}</span>}
+        {refusal && (
+          <span style={{ ...cell, color: 'var(--color-text-secondary)' }}>
+            {state === 'paused' ? 'Resuming' : 'Enabling'} now would be refused: {policyRefusalSentence(refusal, refusal === 'judge_unavailable' ? judge.reason : null)}
+          </span>
+        )}
 
         {(askProviderAck || askIngestAck) && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>

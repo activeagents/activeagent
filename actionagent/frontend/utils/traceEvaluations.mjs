@@ -55,6 +55,7 @@ const REASONS = {
   attempts_exhausted: 'grading was attempted too many times',
   judge_call_failed: 'the judge call failed',
   judge_response_unusable: "the judge's reply had no usable score",
+  invalid_config: 'its min_calls or max_calls is not a whole number of 0 or more, or max_calls is below min_calls',
   window_aggregate: 'it measures many traces together, not one',
   unsupported_type: 'this kind of criterion cannot grade a saved trace',
 };
@@ -222,6 +223,34 @@ export const resultAction = (result, { canEvaluate = true } = {}) => {
   return result.retryable ? 'retry' : null;
 };
 
+// The instant a timestamp names, or null: one written in UTC and one with
+// an offset compare equal.
+const instant = (value) => {
+  if (value == null || value === '') return null;
+  const time = Date.parse(value);
+  return Number.isNaN(time) ? null : time;
+};
+
+// Whether two answers about one complete result describe the same grade.
+// A retry or a regrade starts over and completes again, so a later grade
+// differs in its completion time, attempts, outcome, score or judge calls.
+const sameGrade = (a, b) => (
+  a.status === 'complete' && b.status === 'complete'
+  && ['outcome', 'score', 'attempts'].every((field) => (a[field] ?? null) === (b[field] ?? null))
+  && instant(a.completed_at) != null && instant(a.completed_at) === instant(b.completed_at)
+  && (a.evaluation?.version ?? null) === (b.evaluation?.version ?? null)
+  && (a.judge?.calls ?? null) === (b.judge?.calls ?? null)
+);
+
+// +result+ with the criteria and inputs of +other+, an answer about the same
+// result, when +result+ is a summary without them and both describe the same
+// grade. Otherwise +result+ as it is, so criteria of one grade are never
+// shown under another.
+export const withCriteria = (result, other) => {
+  if (!result || Array.isArray(result.criteria) || !Array.isArray(other?.criteria)) return result;
+  return sameGrade(result, other) ? { ...result, criteria: other.criteria, inputs: other.inputs } : result;
+};
+
 const utcDay = (date) => date.toISOString().slice(0, 10);
 
 // The report's default range: the seven UTC days ending today, inclusive.
@@ -269,6 +298,12 @@ export const POLICY_PERMISSION_SENTENCE = 'You do not have permission to change 
 const PAUSE_REASONS = {
   judge_unavailable: 'Paused by the dashboard: no judge was available for this evaluation. Add a provider key or pin a judge model the dashboard can run, then resume.',
   evaluation_incompatible: 'Paused by the dashboard: the evaluation can no longer grade traces (it was archived, became a scenario suite, or lost its single-trace criteria). Fix the evaluation, then resume.',
+  // The judge rules enabling checks, met again when a sampled trace was
+  // about to be sent to the judge.
+  judge_call_cap_zero: 'Paused by the dashboard: the judge call cap is 0, so the judge could not be asked. Raise it above 0 and save, then resume.',
+  judge_on_host_credentials: "Paused by the dashboard: the judge would now run on the host's provider credentials, which this dashboard does not allow. Add a provider API key for the judge's provider, or ask the host to allow it, then resume.",
+  cost_cap_unpriced: "Paused by the dashboard: a cost cap is set and the judge's model has no known price, so the cap could not hold. Pin a priced judge model or remove the cost cap, then resume.",
+  acknowledgement_required: "Paused by the dashboard: the evaluation now asks the judge, and nobody has confirmed that sampled answers are sent to the judge's provider. Tick the box below to confirm it, then resume.",
 };
 
 export const PAUSE_REASON_CODES = Object.keys(PAUSE_REASONS);

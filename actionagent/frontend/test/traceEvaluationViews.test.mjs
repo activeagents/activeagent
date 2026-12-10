@@ -312,6 +312,30 @@ test('compatible evaluations are offered, the rest explained', async () => {
   assert.equal(Boolean(button('Evaluate')), false);
 });
 
+test('a tool_called criterion whose call bounds cannot hold says why, before grading and in its result', async () => {
+  const body = indexBody({ results: [summary()] });
+  body.evaluations[0].criteria[0] = { key: 'calls_lookup_order', type: 'tool_called', expected: 'unscorable', reason: 'invalid_config' };
+  const detail = "The criterion's max_calls (0) is less than its min_calls (1), so no number of calls to lookup_order could pass it.";
+  const rows = criteriaRows();
+  rows[0] = { ...rows[0], state: 'unscorable', score: null, reason: 'invalid_config', detail };
+  respond = (url) => {
+    if (url === '/api/traces/7/evaluations') return { status: 200, body };
+    if (url === '/api/trace_evaluations/41') return { status: 200, body: { result: resultBody({ criteria: rows }) } };
+    return { status: 200, body: {} };
+  };
+  await mount('panel', { trace: trace(7), darkMode: false });
+  await open();
+  const preview = container.querySelector('[data-testid="trace-evaluation-criteria"] li').textContent;
+  assert.equal(preview, 'calls_lookup_order · cannot be scored: '
+    + 'its min_calls or max_calls is not a whole number of 0 or more, or max_calls is below min_calls');
+
+  await view.act(async () => button('Show criteria').click());
+  await settle();
+  const row = container.querySelector('[data-testid="trace-evaluation-criterion"][data-state="unscorable"]');
+  assert.deepEqual([...row.querySelectorAll('td')].map((cell) => cell.textContent), ['calls_lookup_order', 'cannot be scored', '—', detail]);
+  assert.doesNotMatch(container.textContent, /invalid_config/);
+});
+
 test('Evaluate grades exactly the chosen evaluation, and the result is polled until complete', async () => {
   mock.timers.enable({ apis: ['setInterval'] });
   let detail = pendingResult({ evaluation: { id: 4, name: 'Reply tone', version: DIGEST, current: true } });
@@ -658,6 +682,64 @@ test('a result answered after the list was asked for keeps its place in the list
   assert.equal(lists, 2);
   assert.deepEqual(names(), ['Title length', 'Reply tone', 'Reply quality'], 'the retried result is not moved to the top');
   assert.match(container.querySelectorAll('[data-testid="trace-evaluation-result"]')[2].textContent, /Grading…/);
+});
+
+test('criteria asked for before the panel was reopened are shown, but never over a later grade', async () => {
+  const shownRows = () => container.querySelectorAll('[data-testid="trace-evaluation-criterion"]').length;
+  // Show criteria is pressed, the panel is closed and reopened, and the
+  // criteria and the reopened panel's list answer in either order.
+  const reopen = async ({ listed, detailFirst }) => {
+    let releaseDetail;
+    let releaseList;
+    let lists = 0;
+    respond = (url) => {
+      if (url === '/api/trace_evaluations/41') {
+        return new Promise((resolve) => { releaseDetail = () => resolve({ status: 200, body: { result: resultBody() } }); });
+      }
+      if (url === '/api/traces/7/evaluations') {
+        lists += 1;
+        if (lists === 1) return { status: 200, body: indexBody({ results: [summary()] }) };
+        return new Promise((resolve) => { releaseList = () => resolve({ status: 200, body: indexBody({ results: [listed] }) }); });
+      }
+      return { status: 200, body: {} };
+    };
+    await mount('panel', { trace: trace(7), darkMode: false });
+    await open();
+    await view.act(async () => button('Show criteria').click());
+    await view.act(async () => button('Evaluations').click());
+    await view.act(async () => button('Evaluations').click());
+    if (detailFirst) {
+      await view.act(async () => releaseDetail());
+      await settle();
+      await view.act(async () => releaseList());
+    } else {
+      await view.act(async () => releaseList());
+      await settle();
+      await view.act(async () => releaseDetail());
+    }
+    await settle();
+    assert.equal(lists, 2);
+  };
+
+  for (const detailFirst of [false, true]) {
+    await reopen({ listed: summary(), detailFirst });
+    assert.equal(shownRows(), 2, `the criteria are shown (${detailFirst ? 'criteria' : 'list'} answered first)`);
+    assert.equal(Boolean(button('Show criteria')), false);
+    await view.act(async () => root.unmount());
+    root = null;
+  }
+
+  // The result was graded again meanwhile: the list holds the later grade,
+  // and the earlier grade's criteria are not shown under it.
+  const later = summary({ outcome: 'passed', completed_at: '2026-12-03T10:20:31Z', judge: { ...resultBody().judge, calls: 1 } });
+  for (const detailFirst of [false, true]) {
+    await reopen({ listed: later, detailFirst });
+    assert.equal(container.querySelector('[data-testid="trace-evaluation-outcome"]').textContent, 'Passed');
+    assert.equal(shownRows(), 0, `no criteria of the earlier grade (${detailFirst ? 'criteria' : 'list'} answered first)`);
+    assert.ok(button('Show criteria'));
+    await view.act(async () => root.unmount());
+    root = null;
+  }
 });
 
 test('a pending result that has gone away leaves the panel and is not polled again', async () => {

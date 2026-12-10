@@ -15,6 +15,7 @@ import {
   resultAction,
   scoreText,
   shortVersion,
+  withCriteria,
 } from '../../utils/traceEvaluations.mjs';
 
 const POLL_MS = 3000;
@@ -68,7 +69,10 @@ function TraceEvaluationsPanel({ trace, darkMode }) {
   // answer arrives, since the server has saved the write by then. A shown
   // result remembers the stamp of the answer it came from, and an answer
   // stamped earlier is dropped, so a read sent before a retry was answered
-  // cannot put back the result as it was before the retry.
+  // cannot put back the result as it was before the retry. Criteria asked
+  // for still fill in a summary of the same grade, whichever answered first
+  // (withCriteria), so a panel reopened while Show criteria was in flight
+  // keeps them.
   const stamps = useRef({ last: 0, shown: new Map() });
   const stamp = useCallback(() => {
     stamps.current.last += 1;
@@ -81,7 +85,11 @@ function TraceEvaluationsPanel({ trace, darkMode }) {
   }, []);
 
   const merge = useCallback((result, at) => {
-    if (!result || !accept(result.id, at)) return;
+    if (!result) return;
+    if (!accept(result.id, at)) {
+      setResults((list) => list.map((row) => (row.id === result.id ? withCriteria(row, result) : row)));
+      return;
+    }
     setResults((list) => (list.some((row) => row.id === result.id)
       ? list.map((row) => (row.id === result.id ? result : row))
       : [result, ...list]));
@@ -109,7 +117,7 @@ function TraceEvaluationsPanel({ trace, darkMode }) {
             ...list.filter((row) => kept.has(String(row.id)) && !listed.has(String(row.id))),
             ...(body.results || []).flatMap((row) => {
               const id = String(row.id);
-              if (!kept.has(id)) return [row];
+              if (!kept.has(id)) return [shown.has(id) ? withCriteria(row, shown.get(id)) : row];
               return shown.has(id) ? [shown.get(id)] : [];
             }),
           ];

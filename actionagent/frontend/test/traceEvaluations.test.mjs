@@ -29,12 +29,14 @@ import {
   reasonSentence,
   refusalSentence,
   reportQuery,
+  resetLine,
   resultAction,
   scoreText,
   shortVersion,
   tracePath,
   traceAnswers,
   utcMinute,
+  withCriteria,
 } from '../utils/traceEvaluations.mjs';
 
 // The badge tones that exist, read from the shared primitives.
@@ -58,7 +60,7 @@ const REASONS = [
   'content_not_captured', 'content_redacted', 'content_truncated', 'answer_empty', 'metric_missing',
   'judge_unavailable', 'budget_exhausted', 'policy_inactive', 'quota_denied', 'per_result_limit',
   'evaluation_changed', 'trace_unavailable', 'attempts_exhausted',
-  'judge_call_failed', 'judge_response_unusable',
+  'judge_call_failed', 'judge_response_unusable', 'invalid_config',
   'window_aggregate', 'unsupported_type',
 ];
 
@@ -73,8 +75,8 @@ const REFUSALS = [
   'unavailable', 'invalid', 'invalid_transition', 'cap_period_in_use', 'invalid_range', 'forbidden',
 ];
 
-test('each of the seventeen reasons has its own sentence, and an unknown one a generic sentence', () => {
-  assert.equal(REASONS.length, 17);
+test('each of the eighteen reasons has its own sentence, and an unknown one a generic sentence', () => {
+  assert.equal(REASONS.length, 18);
   assert.deepEqual([...REASON_CODES].sort(), [...REASONS].sort());
   const generic = reasonSentence('no_such_reason');
   assert.ok(generic.length > 0);
@@ -83,7 +85,7 @@ test('each of the seventeen reasons has its own sentence, and an unknown one a g
     assert.ok(sentence.length > 0, REASONS[index]);
     assert.notEqual(sentence, generic, REASONS[index]);
   });
-  assert.equal(new Set(sentences).size, 17, 'no two reasons read the same');
+  assert.equal(new Set(sentences).size, 18, 'no two reasons read the same');
   assert.equal(reasonSentence('judge_unavailable'), 'no judge is configured');
   assert.equal(reasonSentence('content_not_captured'), 'the answer was not captured');
 });
@@ -153,6 +155,10 @@ test('what grading would do with each criterion reads in words', () => {
   assert.equal(criterionPreview({ expected: 'unscorable', reason: 'content_not_captured' }), 'cannot be scored: the answer was not captured');
   assert.equal(criterionPreview({ expected: 'unscorable', reason: 'judge_unavailable' }), 'cannot be scored: no judge is configured');
   assert.equal(criterionPreview({ expected: 'not_applicable', reason: 'window_aggregate' }), 'does not apply to one trace');
+  // A tool_called criterion whose call bounds are not whole numbers, or whose max is below its min.
+  assert.equal(criterionPreview({ expected: 'unscorable', reason: 'invalid_config' }),
+    'cannot be scored: its min_calls or max_calls is not a whole number of 0 or more, or max_calls is below min_calls');
+  assert.doesNotMatch(reasonSentence('invalid_config'), /:/);
 });
 
 test('a fetched trace answers a target only when it is that trace', () => {
@@ -282,6 +288,32 @@ test('a received time reads as its UTC minute, whatever offset the API wrote it 
   assert.equal(utcMinute('2026-12-02T21:00:00-06:00'), '2026-12-03 03:00');
   assert.equal(utcMinute(null), '—');
   assert.equal(utcMinute('not a time'), '—');
+});
+
+test('every time read from the API gives the same words whether written in UTC or with an offset', () => {
+  const utc = '2026-12-10T08:15:00Z';
+  const offset = '2026-12-10T02:15:00-06:00';
+  assert.equal(utcMinute(utc), '2026-12-10 08:15');
+  assert.equal(utcMinute(offset), utcMinute(utc));
+
+  for (const cap_period of ['day', 'month']) {
+    const at = (ends_at) => resetLine({ cap_period, period: { ends_at } });
+    assert.equal(at(offset), at(utc), cap_period);
+  }
+  assert.equal(resetLine({ cap_period: 'day', period: { ends_at: utc } }), 'resets 08:15 UTC');
+  assert.equal(resetLine({ cap_period: 'month', period: { ends_at: utc } }), 'resets 2026-12-10 08:15 UTC');
+
+  // An offset that moves the instant to the next UTC day.
+  const late = '2026-12-09T23:30:00-06:00';
+  assert.equal(rangeBeforeHistory('2026-12-09', late), rangeBeforeHistory('2026-12-09', '2026-12-10T05:30:00Z'));
+  assert.equal(historyLine(late), historyLine('2026-12-10T05:30:00Z'));
+
+  // A result's criteria fill in its summary when both are of one grade,
+  // however its completion time was written.
+  const grade = { id: 41, status: 'complete', outcome: 'passed', score: 1, attempts: 1, evaluation: { version: 'v1' }, judge: { calls: 1 } };
+  const criteria = [{ position: 0, key: 'correct', state: 'passed' }];
+  const filled = withCriteria({ ...grade, completed_at: utc }, { ...grade, completed_at: offset, criteria, inputs: null });
+  assert.deepEqual(filled.criteria, criteria);
 });
 
 test('the history notice shows only for a range that starts on a day before the oldest trace, and claims no deletion', () => {

@@ -307,6 +307,20 @@ test('a name the report sends with an entry is read before any other', async () 
   assert.doesNotMatch(container.textContent, /Evaluation \d/);
 });
 
+test('an entry whose evaluation is gone sends no name, and is named from the other sources', async () => {
+  const body = reportBody();
+  const unnamed = (entry) => ({ ...entry, evaluation_name: null });
+  respond = reportFor({ ...body, coverage: body.coverage.map(unnamed), criteria: body.criteria.map(unnamed), versions: body.versions.map(unnamed) });
+  await openReport({ evaluationNames: { 6: 'Title length' } });
+  const lines = [...container.querySelectorAll('[data-testid="trace-report-coverage"]')].map((node) => node.textContent);
+  assert.match(lines[0], /^Reply quality/, "named by the report's own rows");
+  assert.match(lines[1], /^Title length/, "named by the page's list");
+  assert.match(lines[2], /^Evaluation 9/, 'named by its id when nothing else names it');
+  assert.equal(container.querySelector('[data-testid="trace-report-criterion"] td').textContent, 'Reply quality');
+  assert.match(container.textContent, /Reply quality · version 9f2c1a7b3d4e \(current\)/);
+  assert.doesNotMatch(container.textContent, /null/);
+});
+
 test('the range can be changed', async () => {
   respond = reportFor(reportBody());
   await openReport();
@@ -366,6 +380,17 @@ test('criteria and judge cost', async () => {
   assert.deepEqual(rows[1].slice(0, 4), ['Reply quality', 'calls_lookup_order · tool_called', 'Manual', '3']);
   assert.equal(rows[1][8], '—');
   assert.equal(container.querySelector('[data-testid="trace-report-judge"]').textContent, 'Judge: 159 calls, $0.0712 (0 unpriced)');
+});
+
+test('a tool_called criterion whose call bounds cannot hold reads why it was not scored', async () => {
+  const body = reportBody();
+  body.criteria[1] = { ...body.criteria[1], passed: 0, failed: 0, unscorable: 4, reasons: { invalid_config: 4 } };
+  respond = reportFor(body);
+  await openReport();
+  const cells = [...container.querySelectorAll('[data-testid="trace-report-criterion"]')[1].querySelectorAll('td')].map((cell) => cell.textContent);
+  assert.equal(cells[8], `${reasonSentence('invalid_config')}: 4`);
+  assert.notEqual(reasonSentence('invalid_config'), reasonSentence('no_such_reason'));
+  assert.doesNotMatch(container.textContent, /invalid_config/);
 });
 
 test('a row opens its result and its trace', async () => {
