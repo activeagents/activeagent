@@ -45,6 +45,20 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
 
   JudgeDown = Class.new(StandardError)
 
+  # A queue adapter whose backend is down: every enqueue raises.
+  class RefusingQueue
+    attr_reader :calls
+
+    def enqueue(*)
+      @calls = @calls.to_i + 1
+      raise "queue down"
+    end
+
+    def enqueue_at(*) = enqueue
+    # Asked when the job leaves the choice to its adapter.
+    def enqueue_after_transaction_commit? = true
+  end
+
   API = "/activeagents/api"
 
   ANSWERS = { "key" => "answers", "type" => "response_present" }.freeze
@@ -306,6 +320,21 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     assert_empty auto_jobs_during { reply_trace }, "nor once the period's results reach the result cap"
   end
 
+  test "a policy whose evaluation stops asking the judge stops counting the judge caps" do
+    freeze_time
+    policy = judged_policy(mirrored_support_agent, [ ANSWERS, CORRECT ], judge_call_cap: 1)
+    policy.update_columns(period_started_at: Budget.period_start(policy), period_judge_calls: 1)
+    assert_empty auto_jobs_during { reply_trace }, "the judge call cap is reached"
+
+    policy.evaluation.update!(criteria: [ ANSWERS ], judge_kind: "rules")
+    assert_equal [ policy.id ], auto_jobs_during { reply_trace }.map(&:last), "a rules-only evaluation ignores the judge caps"
+    assert_nil Budget.exhausted(policy.reload), "nor does the policy panel show one reached"
+
+    policy.evaluation.update!(criteria: [ ANSWERS, CORRECT ], judge_kind: "llm")
+    assert policy.reload.needs_judge
+    assert_empty auto_jobs_during { reply_trace }, "asking the judge again counts the caps again"
+  end
+
   # --- ingest never fails ------------------------------------------------------
 
   test "ingest never fails" do
@@ -337,6 +366,37 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     assert_empty auto_job_args, "nothing is enqueued while jobs run inline"
     assert_equal 0, Result.count, "nothing is performed"
     assert_equal 1, log.lines.count { |line| line.start_with?("INFO") && line.include?("inline") }, "said once per process"
+  end
+
+  test "an enqueue the queue defers to the caller's commit cannot fail the caller" do
+    rules_policy(mirrored_support_agent)
+    refusing = RefusingQueue.new
+
+    traces = nil
+    log = logged do
+      # Stubbed rather than assigned, so the job class keeps reading both
+      # settings from ActiveJob::Base once the test is over.
+      AutoJob.stub(:queue_adapter, refusing) do
+        AutoJob.stub(:enqueue_after_transaction_commit, true) do
+          assert_nothing_raised { ActiveRecord::Base.transaction { traces = 3.times.map { reply_trace } } }
+        end
+      end
+    end
+    traces.each { |trace| assert Trace.exists?(trace.id), "the trace is stored" }
+    assert_equal 1, refusing.calls, "the first enqueue ran once the caller committed, and the others stood down after it failed"
+    assert_equal 1, log.lines.count { |line| line.start_with?("WARN") && line.include?("queue down") }, log
+    stored = loaded(traces.first)
+    assert_empty statements { Trigger.call(stored) }, "the trigger stands down after the failed enqueue"
+
+    Trigger.reset!
+    rolled_back = nil
+    assert_empty auto_jobs_during {
+      ActiveRecord::Base.transaction do
+        rolled_back = reply_trace
+        raise ActiveRecord::Rollback
+      end
+    }, "a trace whose transaction rolled back is not offered"
+    assert_not Trace.exists?(rolled_back.id)
   end
 
   test "every writer of a new trace offers it" do
@@ -658,6 +718,23 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     assert_equal 0, Result.count, "another tenant's policy does not grade the trace"
     AutoJob.perform_now(trace.id, my_policy.id)
     assert_equal [ my_policy.id ], Result.pluck(:policy_id)
+  end
+
+  test "other tenants' policies cost a trace one lookup per tenant" do
+    mine, theirs = two_tenants
+    others = [ theirs, *8.times.map { |n| User.create!(email: "other-#{n}-#{SecureRandom.hex(3)}@example.com", name: "Other", age: 30) } ]
+    foreign = others.map { |user| rules_policy(tenant_agent(user)) }
+    foreign << rules_policy(foreign.first.agent)
+    Policy.where(id: foreign).update_all(state: "paused")
+    my_policy = rules_policy(tenant_agent(mine))
+    trace = loaded(reply_trace(service: "tenant-#{mine.id}"))
+    alone = statements { Trigger.call(trace) }.size
+
+    Policy.where(id: foreign).update_all(state: "active")
+    jobs = nil
+    crowded = statements { jobs = auto_jobs_during { Trigger.call(trace) } }
+    assert_equal [ [ trace.id, my_policy.id ] ], jobs
+    assert_operator crowded.size, :<=, alone + others.size, "at most one more lookup for each other tenant\n#{crowded.join("\n")}"
   end
 
   test "an incoming judge trace is not graded" do

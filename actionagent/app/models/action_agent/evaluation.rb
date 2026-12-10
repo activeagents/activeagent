@@ -43,6 +43,8 @@ module ActionAgent
     validates :sample_size, numericality: { greater_than: 0, less_than_or_equal_to: 100 }
     validate :validate_criteria
 
+    after_update :refresh_trace_policy, if: :saved_change_to_criteria?
+
     scope :recent, -> { order(updated_at: :desc) }
     # Archived evaluations keep their runs but leave the index and its
     # tiles unless asked for (see #archive!). The mark lives in the config
@@ -413,6 +415,17 @@ module ActionAgent
 
     def tool_called_in?(entries)
       Array(entries).any? { |criterion| criterion.is_a?(Hash) && criterion["type"] == "tool_called" }
+    end
+
+    # A trace grading policy keeps its own copy of whether the evaluation
+    # asks the judge (needs_judge), which trace ingest reads without loading
+    # the evaluation. It changes with the criteria, so a policy neither
+    # counts the judge caps for an evaluation that stopped asking the judge
+    # nor ignores them for one that started.
+    def refresh_trace_policy
+      return unless TraceEvaluationPolicy.table_exists?
+
+      TraceEvaluationPolicy.where(evaluation_id: id).update_all(needs_judge: llm_criteria.any?)
     end
   end
 end

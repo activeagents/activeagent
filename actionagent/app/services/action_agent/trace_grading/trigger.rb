@@ -26,8 +26,8 @@ module ActionAgent
         #
         # Nothing is enqueued while jobs run inline, since grading would
         # then run inside ingest. On a multi-tenant install a class name can
-        # belong to several tenants, so each matched policy is first
-        # confirmed against its own tenant's traces.
+        # belong to several tenants, so the matched policies are first
+        # confirmed against their own tenant's traces (#in_own_tenant).
         #
         # @param trace [TelemetryTrace] a stored trace, already attributed
         # @return [nil]
@@ -44,9 +44,10 @@ module ActionAgent
             next [] if inline_queue?
             next [] if Eligibility.reason(trace)
 
-            found
+            found = found.select { |policy| policy.covers?(trace) && !Budget.exhausted(policy) }
+            ActionAgent.multi_tenant? ? in_own_tenant(trace, found) : found
           end
-          policies.each { |policy| offer(trace, policy) }
+          enqueue(trace.id, policies.map(&:id)) if policies.any?
           nil
         rescue StandardError => e
           Rails.logger.warn("[ActionAgent] trace grading trigger skipped: #{e.class}: #{e.message}")
@@ -62,17 +63,60 @@ module ActionAgent
 
         private
 
-        def offer(trace, policy)
-          guarded do
-            next unless policy.covers?(trace)
-            next if Budget.exhausted(policy)
-            next if ActionAgent.multi_tenant? && TraceGrading.trace_for(policy.evaluation, trace.id).nil?
+        # Enqueues a job for the trace and each of +policy_ids+ once every
+        # transaction the caller holds open has committed, and at once when
+        # none is open. A queue that defers its own enqueue to the commit
+        # (enqueue_after_transaction_commit) would otherwise raise from the
+        # caller's commit, after the trace was stored and out of reach of
+        # any rescue here. A trace whose transaction rolls back is never
+        # offered.
+        #
+        # The backoff is asked again when the enqueue runs: traces stored
+        # in one transaction all wait for its commit, and once one of them
+        # fails the rest stand down rather than each failing in turn.
+        def enqueue(trace_id, policy_ids)
+          ActiveRecord.after_all_transactions_commit do
+            next if backing_off?
 
-            AutoTraceEvaluationJob.perform_later(trace.id, policy.id)
+            policy_ids.each do |policy_id|
+              AutoTraceEvaluationJob.perform_later(trace_id, policy_id)
+            rescue StandardError => e
+              @failed_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+              Rails.logger.warn("[ActionAgent] trace grading enqueue failed: #{e.class}: #{e.message}")
+            end
           end
-        rescue StandardError => e
-          @failed_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
-          Rails.logger.warn("[ActionAgent] trace grading enqueue failed: #{e.class}: #{e.message}")
+        end
+
+        # The +policies+ of the one tenant whose traces hold +trace+.
+        #
+        # Matching already applied each policy's agent; what is left to ask
+        # is whose traces this is. The policies are grouped by their
+        # agent's tenant, so a trace costs one lookup per tenant with a
+        # policy on its class rather than one per policy, and the search
+        # stops at the first tenant that holds it.
+        def in_own_tenant(trace, policies)
+          return policies if policies.empty?
+
+          ActiveRecord::Associations::Preloader.new(records: policies, associations: { evaluation: :agent }).call
+          policies = policies.select { |policy| policy.evaluation&.agent }
+          owners = owners_of(policies.map { |policy| policy.evaluation.agent })
+          tenants = policies.group_by { |policy| ActionAgent.tenant_for(owners[policy.evaluation.agent_id]) }
+          tenants.each do |tenant, held|
+            return held if ActionAgent.trace_model.for_account(tenant).exists?(id: trace.id)
+          end
+          []
+        end
+
+        # Each agent's owner by agent id, as Agent#owner reads it, in one
+        # query.
+        def owners_of(agents)
+          association = Agent.owner_association
+          owner_class = Agent.owner_class_for(association)
+          return {} if owner_class.nil?
+
+          column = :"#{association}_id"
+          found = owner_class.where(id: agents.filter_map { |agent| agent[column] }.uniq).index_by(&:id)
+          agents.to_h { |agent| [ agent.id, found[agent[column]] ] }
         end
 
         # A caller may hold a transaction open (the sample data is seeded
