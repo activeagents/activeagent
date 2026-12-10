@@ -222,6 +222,207 @@ export const reportQuery = (params = {}) => {
 // external id, which the server matches exactly.
 export const tracePath = (externalId) => `/traces?trace=${encodeURIComponent(String(externalId ?? ''))}`;
 
+// --- the trace grading policy of one evaluation ------------------------------
+
+export const POLICY_STATE_LABELS = { disabled: 'Disabled', active: 'Active', paused: 'Paused' };
+
+// The moves each state allows, as the buttons that make them. A policy that
+// was never saved is disabled.
+const POLICY_MOVES = {
+  disabled: [{ label: 'Enable', state: 'active' }],
+  active: [{ label: 'Pause', state: 'paused' }, { label: 'Disable', state: 'disabled' }],
+  paused: [{ label: 'Resume', state: 'active' }, { label: 'Disable', state: 'disabled' }],
+};
+
+export const policyMoves = (state) => POLICY_MOVES[state] || POLICY_MOVES.disabled;
+
+export const POLICY_PERMISSION_SENTENCE = 'You do not have permission to change trace grading policies.';
+
+// Why the dashboard paused a policy on its own, and what to fix before
+// resuming it.
+const PAUSE_REASONS = {
+  judge_unavailable: 'Paused by the dashboard: no judge was available for this evaluation. Add a provider key or pin a judge model the dashboard can run, then resume.',
+  evaluation_incompatible: 'Paused by the dashboard: the evaluation can no longer grade traces (it was archived, became a scenario suite, or lost its single-trace criteria). Fix the evaluation, then resume.',
+};
+
+export const PAUSE_REASON_CODES = Object.keys(PAUSE_REASONS);
+
+export const pauseReasonSentence = (code) => PAUSE_REASONS[code] || 'Paused by the dashboard. Check the evaluation and its judge, then resume.';
+
+// The cap a policy reached in its current period, as the policy reports it.
+const EXHAUSTED = {
+  judge_calls: 'The judge call cap for this period was reached: later traces are not graded until it resets.',
+  results: 'The results cap for this period was reached: later traces are not graded until it resets.',
+  cost: 'The cost cap for this period was reached: later traces are not graded until it resets.',
+  cost_unknown: 'Cost unknown: a judge call could not be priced, so the cost cap stops grading until the period resets.',
+};
+
+export const EXHAUSTED_CODES = Object.keys(EXHAUSTED);
+
+export const exhaustedSentence = (code) => EXHAUSTED[code] || 'A cap for this period was reached.';
+
+// The sentence for a refused policy change: a denied permission, a refusal
+// that names the evaluation's own refusal, values out of range with the
+// server's list, or any other code.
+export const policyAnswerSentence = (status, body = {}) => {
+  if (status === 403) return POLICY_PERMISSION_SENTENCE;
+  if (body?.code === 'incompatible' && body.detail && REFUSALS[body.detail]) return `${REFUSALS.incompatible} ${REFUSALS[body.detail]}`;
+  if (body?.code === 'invalid' && Array.isArray(body.errors) && body.errors.length) {
+    return `${REFUSALS.invalid.replace(/\.$/, '')}: ${body.errors.join('; ')}.`;
+  }
+  return answerSentence(status, body);
+};
+
+// What the form shows before a policy is first saved.
+export const POLICY_DEFAULTS = { percent: '10', judgeCallCap: '100', capPeriod: 'day', costCap: '', resultCap: '1000', agentAction: '' };
+
+const fractionPercent = (fraction) => {
+  const value = Number(fraction);
+  return Number.isFinite(value) ? String(Number((value * 100).toFixed(3))) : POLICY_DEFAULTS.percent;
+};
+
+// The form's values for a saved policy, or the defaults when there is none.
+// Every value is the text its input holds.
+export const policyForm = (policy) => {
+  if (!policy) return { ...POLICY_DEFAULTS };
+  return {
+    percent: fractionPercent(policy.grade_fraction),
+    judgeCallCap: policy.judge_call_cap == null ? '' : String(policy.judge_call_cap),
+    capPeriod: policy.cap_period || 'day',
+    costCap: policy.cost_cap_usd == null ? '' : String(Number(policy.cost_cap_usd)),
+    resultCap: policy.result_cap == null ? '' : String(policy.result_cap),
+    agentAction: policy.agent_action || '',
+  };
+};
+
+const toNumber = (text) => (String(text).trim() === '' ? null : Number(text));
+
+// Each form field and the policy param it is sent as.
+const POLICY_PARAMS = {
+  percent: ['grade_fraction', (text) => {
+    const value = toNumber(text);
+    return value == null || Number.isNaN(value) ? value : Number((value / 100).toFixed(5));
+  }],
+  judgeCallCap: ['judge_call_cap', toNumber],
+  capPeriod: ['cap_period', (text) => text],
+  costCap: ['cost_cap_usd', toNumber],
+  resultCap: ['result_cap', toNumber],
+  agentAction: ['agent_action', (text) => (text === '' ? null : text)],
+};
+
+// The params a save sends: only the fields whose value differs from the
+// saved one, so a change made elsewhere to another field is not overwritten.
+// With no saved policy every field is sent, so the policy created is the one
+// the form shows (a cost cap left blank is left out).
+export const policyChanges = (form, saved) => {
+  const params = {};
+  Object.entries(POLICY_PARAMS).forEach(([field, [param, cast]]) => {
+    const value = cast(form[field] ?? '');
+    if (saved) {
+      if (value !== cast(saved[field] ?? '')) params[param] = value;
+    } else if (value !== null) {
+      params[param] = value;
+    }
+  });
+  return params;
+};
+
+const PERIOD_WORDS = { day: 'today', month: 'this month' };
+
+// "37 of 200 judge calls used today".
+export const judgeCallsLine = (policy) => {
+  const used = policy?.period?.judge_calls ?? 0;
+  return `${count(used)} of ${count(policy?.judge_call_cap)} judge calls used ${PERIOD_WORDS[policy?.cap_period] || 'this period'}`;
+};
+
+// When the period's counters return to zero, in UTC: the time alone for a
+// daily period, the date and time for a monthly one.
+export const resetLine = (policy) => {
+  const ends = policy?.period?.ends_at;
+  if (!ends) return null;
+  const date = new Date(ends);
+  if (Number.isNaN(date.getTime())) return null;
+  const time = date.toISOString().slice(11, 16);
+  return policy.cap_period === 'month' ? `resets ${date.toISOString().slice(0, 10)} ${time} UTC` : `resets ${time} UTC`;
+};
+
+// One line per readiness problem an operator should know about before
+// enabling, or while the policy runs.
+export const policyWarnings = (readiness = {}) => {
+  const lines = [];
+  const judge = readiness.judge || {};
+  const judgeName = [judge.provider, judge.model].filter(Boolean).join(' ') || 'the judge';
+  if (readiness.evaluation_archived) lines.push({ key: 'evaluation_archived', text: 'This evaluation is archived. Unarchive it before enabling trace grading.' });
+  if (readiness.open_ingest) {
+    lines.push({ key: 'open_ingest', text: "This dashboard's ingest endpoint takes traces without a key: anyone who can reach it can add traces. Set an ingest API key to close it." });
+  }
+  if (readiness.inline_queue) {
+    lines.push({ key: 'inline_queue', text: 'Jobs run inline on this dashboard, so grading would run inside trace ingest. Configure a background queue adapter before enabling.' });
+  }
+  if (judge.needed && judge.ready === false) {
+    lines.push({ key: 'judge_not_ready', text: `The judge is not ready${judge.reason ? `: ${judge.reason}` : ''}. Add a provider key or pin a judge model.` });
+  }
+  if (judge.needed && judge.credentials === 'host') {
+    lines.push({ key: 'judge_on_host_credentials', text: `The judge (${judgeName}) runs on the host's provider credentials, not this account's.` });
+  }
+  if (judge.needed && judge.priced === false) {
+    lines.push({ key: 'judge_unpriced', text: `The judge's model (${judgeName}) has no known price: its calls are counted but their cost is not, and a cost cap cannot be set.` });
+  }
+  if (readiness.recent_reported === 0) {
+    lines.push({ key: 'recent_reported', text: "None of this agent's last 500 traces was reported by an application. Dashboard runs are not graded automatically." });
+  }
+  if (readiness.trigger_installed === false) {
+    lines.push({ key: 'trigger_installed', text: "The host's trace model does not inherit from ActionAgent::TelemetryTrace, so new traces never reach automatic grading." });
+  }
+  if (readiness.match_stale) lines.push({ key: 'match_stale', text: "The agent's class name changed. Save the policy to follow it." });
+  return lines;
+};
+
+// --- the report ----------------------------------------------------------------
+
+export const SOURCE_LABELS = { manual: 'Manual', auto: 'Automatic', scenario_replay: 'Scenario replay' };
+
+// A ratio from 0 to 1 as a whole percent, or a dash when unknown.
+export const percentText = (ratio) => {
+  if (ratio == null || ratio === '') return '—';
+  const value = Number(ratio);
+  return Number.isFinite(value) ? `${Math.round(value * 100)}%` : '—';
+};
+
+const usd = (value) => `$${Number(value).toFixed(4)}`;
+
+// "Judge: 159 calls, $0.0712 (0 unpriced)".
+export const judgeLine = (judge = {}) => {
+  const cost = judge.cost_usd == null ? 'cost unknown' : usd(judge.cost_usd);
+  return `Judge: ${plural(judge.calls, 'call')}, ${cost} (${count(judge.unpriced_calls)} unpriced)`;
+};
+
+// What the three sources leave out of the report.
+export const notIncludedLine = (notIncluded = {}) => (
+  `Not included: ${plural(notIncluded.generation_sampling_runs, 'run')} of sampling evaluations and ${plural(notIncluded.imported_runs, 'imported run')}.`
+);
+
+// The traces a policy left out of its coverage, as they read beside it.
+export const excludedLine = (excluded = {}) => (
+  `${count(excluded.not_ok)} not OK, ${plural(excluded.dashboard_service, 'dashboard run')}`
+);
+
+// "193 of 800 (24%)", or a dash when coverage cannot be computed.
+export const coverageText = (coverage = {}) => {
+  if (coverage.ratio == null || coverage.candidates == null) return `${count(coverage.graded)} graded, coverage —`;
+  return `${count(coverage.graded)} of ${count(coverage.candidates)} (${percentText(coverage.ratio)})`;
+};
+
+// Whether the range starts before the oldest trace the caller can see:
+// results are deleted with their traces, so the earlier part is incomplete.
+export const rangeBeforeHistory = (from, historyStartsAt) => {
+  if (!from || !historyStartsAt) return false;
+  const start = new Date(`${from}T00:00:00Z`);
+  const history = new Date(historyStartsAt);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(history.getTime())) return false;
+  return start < history;
+};
+
 // Whether a trace fetched for +target+ is the one asked for. The trace lookup
 // also reads a target's leading digits as a record id ("12ab…" finds record
 // 12), so a deleted trace can be answered with an unrelated one. A target

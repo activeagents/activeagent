@@ -49,7 +49,7 @@ export default function EvaluationForm({
   const [form, setForm] = useState({
     agent_id: agentId ? String(agentId) : '', name: '', sample_size: 20,
     criteria: RULE_CRITERIA.map((c) => c.key),
-    containsPattern: '', llmJudgePrompt: '',
+    containsPattern: '', llmJudgePrompt: '', toolCalled: '',
     judgeKind: 'manual', judgeModel: '', compareModels: '', scenariosText: '',
     // The `restore` requalifyModels returned for compareModels: what each
     // bare name stood for before the scenarios were cleared.
@@ -112,6 +112,12 @@ export default function EvaluationForm({
     }
     if (form.llmJudgePrompt.trim()) {
       criteria.push({ key: 'quality', type: 'llm_judge', config: { prompt: form.llmJudgePrompt.trim() } });
+    }
+    // A tool-call criterion is scored only when a saved trace is graded, and
+    // a scenario suite cannot hold one, so it is left out of a suite.
+    const tool = form.toolCalled.trim();
+    if (tool && !hasScenarios) {
+      criteria.push({ key: 'calls_' + tool.replace(/[^a-z0-9]+/gi, '_').toLowerCase(), type: 'tool_called', config: { tool } });
     }
     return criteria;
   };
@@ -294,7 +300,7 @@ export default function EvaluationForm({
               <MicroLabel style={{ display: 'block', marginBottom: 8 }}>Telemetry criteria (trace aggregates)</MicroLabel>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>{TELEMETRY_CRITERIA.map(checkbox)}</div>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className={`grid grid-cols-1 ${hasScenarios ? 'md:grid-cols-2' : 'md:grid-cols-3'} gap-4`}>
               <div>
                 <MicroLabel as="label" style={{ display: 'block', marginBottom: 6 }}>Must contain (optional pattern)</MicroLabel>
                 <input
@@ -305,6 +311,23 @@ export default function EvaluationForm({
                   style={{ ...inputStyle, width: '100%' }}
                 />
               </div>
+              {!hasScenarios && (
+                <div>
+                  <MicroLabel as="label" htmlFor={`${fieldId}-tool`} style={{ display: 'block', marginBottom: 6 }}>Must call tool (optional)</MicroLabel>
+                  <input
+                    id={`${fieldId}-tool`}
+                    type="text"
+                    aria-describedby={`${fieldId}-tool-hint`}
+                    value={form.toolCalled}
+                    onChange={(e) => update({ toolCalled: e.target.value })}
+                    placeholder="e.g. lookup_order"
+                    style={{ ...inputStyle, width: '100%', fontFamily: MONO, fontSize: 12 }}
+                  />
+                  <p id={`${fieldId}-tool-hint`} style={hintStyle}>
+                    Scored when a saved trace is graded. A run over recorded generations skips it.
+                  </p>
+                </div>
+              )}
               <div>
                 <MicroLabel as="label" style={{ display: 'block', marginBottom: 6 }}>LLM judge criterion (optional)</MicroLabel>
                 <input
