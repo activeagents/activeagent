@@ -268,6 +268,7 @@ activeagent traces get 4f1c9b2a --profile local
 | `catalogs list` / `import` / `import --preview` / `export` | MCP `catalogs_list` / `catalogs_import` / `catalogs_preview` / `catalogs_export` | API key |
 | `agents list` / `versions` | MCP `resources/list` / `agents_versions` | API key |
 | `traces list` / `attention` / `get` / `export` | MCP `traces_search` / `traces_attention` / `traces_get` / `traces_export` | API key |
+| `traces evaluate` / `evaluations` | MCP `traces_evaluate` / `trace_evaluations_report` | API key |
 | `traces import` | `POST <mount>/api/traces` | Ingest key |
 
 The MCP commands use the facade's

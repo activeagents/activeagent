@@ -32,7 +32,8 @@ module ActiveAgent
     EXIT_USAGE = 2
     # No dashboard URL or key to use.
     EXIT_CONFIG = 3
-    # An evaluation run failed, or passed fewer scenarios than --min-pass-rate.
+    # An evaluation run failed, or passed fewer scenarios than --min-pass-rate,
+    # or a graded trace did not pass.
     EXIT_GATE = 4
     # The dashboard does not offer what the command needs: an older engine,
     # or one with its dashboard tools turned off.
@@ -96,7 +97,7 @@ module ActiveAgent
       "evals" => "Evaluations: list, runs, run, calibration, report, import",
       "catalogs" => "Scenario catalogs: list, import (or preview), export",
       "agents" => "Agents: list, versions",
-      "traces" => "Telemetry traces: list, attention, get, export, import",
+      "traces" => "Telemetry traces: list, attention, get, evaluate, evaluations, export, import",
       "version" => "Print the version"
     }.freeze
 
@@ -111,7 +112,7 @@ module ActiveAgent
       when "evals" then subcommand("evals", argv, %w[list runs run calibration report import])
       when "catalogs" then subcommand("catalogs", argv, %w[list import export])
       when "agents" then subcommand("agents", argv, %w[list versions])
-      when "traces" then subcommand("traces", argv, %w[list attention get export import])
+      when "traces" then subcommand("traces", argv, %w[list attention get evaluate evaluations export import])
       else
         raise Error.new("unknown command '#{command}'. Commands: #{COMMANDS.keys.join(", ")}", exit_code: EXIT_USAGE)
       end

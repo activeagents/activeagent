@@ -652,6 +652,249 @@ class ActiveAgentCLITest < Minitest::Test
     assert_includes out, "(100 more spans; `activeagent traces export abcd1234ef` has them all)"
   end
 
+  WHOLE_TRACE = "5f0c4f1c9b2a7d3e8a6b0c1d2e3f4a5b"
+
+  # A traces_evaluate result as the facade serializes it: complete, with
+  # +outcome+ and one row per criterion, or still being graded.
+  def trace_grade(status: "complete", outcome: "passed", criteria: nil, created: false)
+    criteria ||= [
+      { position: 0, key: "calls_lookup_order", type: "tool_called", state: "passed", score: 1.0, reason: nil,
+        detail: "lookup_order was called 1 time, with no errors." },
+      { position: 1, key: "correct", type: "llm_judge", state: "passed", score: 0.9, reason: nil, detail: "The judge scored 0.9." }
+    ]
+    complete = status == "complete"
+    { result: { id: 41, source: "manual", status: status, outcome: complete ? outcome : nil, score: complete ? 0.95 : nil,
+                evaluation: { id: 3, name: "Reply quality", version: "9f2c1a3b4c5d6e7f80912a3b", current: true },
+                trace: { id: 12, trace_id: WHOLE_TRACE, agent_action: "reply", changed: false },
+                criteria: complete ? criteria : [] },
+      created: created }
+  end
+
+  # Asserts the CLI called the tool +name+ once with exactly +arguments+.
+  def assert_tool_called(name, arguments)
+    assert_requested(:post, MCP, times: 1) do |request|
+      body = JSON.parse(request.body)
+      body.dig("params", "name") == name && body.dig("params", "arguments") == arguments
+    end
+  end
+
+  def test_traces_evaluate_grades_the_whole_trace_id_and_passes
+    stub_tool("traces_evaluate", trace_grade, arguments: { "trace" => WHOLE_TRACE, "evaluation_id" => 3 })
+
+    code, out, err = cli("traces", "evaluate", WHOLE_TRACE, "--evaluation", "3")
+
+    assert_equal 0, code, err
+    assert_tool_called("traces_evaluate", { "trace" => WHOLE_TRACE, "evaluation_id" => 3 })
+    assert_includes out, "Evaluation Reply quality (version 9f2c1a3b4c5d) on trace #{WHOLE_TRACE}"
+    refute_includes out, "9f2c1a3b4c5d6"
+    assert_includes out, "Result 41: passed (score 0.95)"
+    assert_match(/^CRITERION\s+STATE\s+SCORE\s+REASON\s+DETAIL$/, out)
+    assert_match(/^calls_lookup_order\s+passed\s+1\.0\s+-\s+lookup_order was called 1 time, with no errors\.$/, out)
+    assert_match(/^correct\s+passed\s+0\.9\s+-\s+The judge scored 0\.9\.$/, out)
+  end
+
+  def test_traces_evaluate_takes_a_record_id_with_id
+    stub_tool("traces_evaluate", trace_grade)
+
+    code, _, err = cli("traces", "evaluate", "--id", "12", "--evaluation", "3")
+
+    assert_equal 0, code, err
+    assert_tool_called("traces_evaluate", { "trace_id" => 12, "evaluation_id" => 3 })
+  end
+
+  def test_traces_evaluate_refuses_a_short_trace_id_both_names_and_neither
+    stub = stub_tool("traces_evaluate", trace_grade)
+
+    code, _, err = cli("traces", "evaluate", "4f1c9b2a", "--evaluation", "3")
+    assert_equal CLI::EXIT_USAGE, code
+    assert_includes err, "`activeagent traces get`"
+    assert_includes err, "--id"
+
+    code, _, err = cli("traces", "evaluate", WHOLE_TRACE, "--id", "12", "--evaluation", "3")
+    assert_equal CLI::EXIT_USAGE, code
+    assert_includes err, "not both"
+
+    code, _, err = cli("traces", "evaluate", "--evaluation", "3")
+    assert_equal CLI::EXIT_USAGE, code
+    assert_includes err, "missing TRACE"
+
+    code, _, err = cli("traces", "evaluate", WHOLE_TRACE)
+    assert_equal CLI::EXIT_USAGE, code
+    assert_includes err, "missing --evaluation"
+
+    assert_not_requested stub
+  end
+
+  def test_traces_evaluate_exits_at_the_gate_for_every_completed_outcome_but_passed
+    unscorable = [
+      { position: 0, key: "calls_lookup_order", type: "tool_called", state: "passed", score: 1.0, reason: nil, detail: "lookup_order was called 1 time." },
+      { position: 1, key: "correct", type: "llm_judge", state: "unscorable", score: nil, reason: "content_not_captured",
+        detail: "The trace was recorded without the answer's text, so the judge was not asked." }
+    ]
+
+    %w[failed unscorable error].each do |outcome|
+      WebMock.reset!
+      stub_tool("traces_evaluate", trace_grade(outcome: outcome, criteria: outcome == "unscorable" ? unscorable : nil))
+
+      code, out, = cli("traces", "evaluate", WHOLE_TRACE, "--evaluation", "3")
+
+      assert_equal CLI::EXIT_GATE, code, outcome
+      assert_includes out, "Result 41: #{outcome}"
+      next unless outcome == "unscorable"
+
+      assert_match(/^correct\s+unscorable\s+-\s+content_not_captured\s+The trace was recorded without the answer's text/, out)
+    end
+  end
+
+  def test_traces_evaluate_without_wait_says_a_result_is_pending_and_exits_zero
+    stub_tool("traces_evaluate", trace_grade(status: "pending", created: true))
+
+    code, out, = cli("traces", "evaluate", WHOLE_TRACE, "--evaluation", "3")
+
+    assert_equal 0, code
+    assert_includes out, "Result 41: pending."
+    refute_includes out, "CRITERION"
+  end
+
+  def test_traces_evaluate_wait_asks_again_until_the_grade_is_complete
+    stub = stub_tool("traces_evaluate", trace_grade(status: "pending", created: true), trace_grade(outcome: "failed"))
+
+    code, out, = cli("traces", "evaluate", WHOLE_TRACE, "--evaluation", "3", "--wait")
+
+    assert_equal CLI::EXIT_GATE, code
+    assert_requested stub, times: 2
+    assert_equal [ 2 ], @sleeps
+    assert_includes out, "Result 41: failed"
+    refute_includes out, "pending"
+  end
+
+  def test_traces_evaluate_wait_gives_up_after_two_minutes
+    stub = stub_tool("traces_evaluate", trace_grade(status: "pending"))
+
+    code, out, err = cli("traces", "evaluate", "--id", "12", "--evaluation", "3", "--wait")
+
+    assert_equal CLI::EXIT_FAILURE, code
+    assert_includes err, "Result 41 is still pending after 120s"
+    assert_equal [ 2 ] * 60, @sleeps
+    assert_requested stub, times: 61
+    assert_equal "", out
+  end
+
+  def test_traces_evaluate_json_prints_the_tools_result
+    payload = trace_grade(outcome: "failed")
+    stub_tool("traces_evaluate", payload)
+
+    code, out, = cli("traces", "evaluate", WHOLE_TRACE, "--evaluation", "3", "--json")
+
+    assert_equal CLI::EXIT_GATE, code
+    assert_equal JSON.parse(payload.to_json), JSON.parse(out)
+  end
+
+  def test_traces_evaluate_reports_a_refusal_and_a_dashboard_without_the_tool
+    stub_tool("traces_evaluate", error: "different_agent: The trace is not one of the evaluation's agent's traces.")
+    code, _, err = cli("traces", "evaluate", WHOLE_TRACE, "--evaluation", "3")
+    assert_equal CLI::EXIT_FAILURE, code
+    assert_includes err, "traces_evaluate: different_agent:"
+
+    WebMock.reset!
+    stub_request(:post, MCP).to_return(rpc_body(nil).merge(body: { jsonrpc: "2.0", id: 1, error: { code: -32602, message: "Unknown tool: traces_evaluate" } }.to_json))
+    code, _, err = cli("traces", "evaluate", WHOLE_TRACE, "--evaluation", "3")
+    assert_equal CLI::EXIT_UNAVAILABLE, code
+    assert_includes err, "does not offer the traces_evaluate tool"
+  end
+
+  def test_traces_evaluate_on_a_dashboard_without_the_tables_is_unavailable
+    stub = stub_tool("traces_evaluate", error: "unavailable: Trace evaluation tables are missing.")
+
+    code, out, err = cli("traces", "evaluate", WHOLE_TRACE, "--evaluation", "3")
+    assert_equal CLI::EXIT_UNAVAILABLE, code
+    assert_includes err, "trace evaluation tables"
+    assert_equal "", out
+
+    code, _, err = cli("traces", "evaluate", "--id", "12", "--evaluation", "3", "--wait")
+    assert_equal CLI::EXIT_UNAVAILABLE, code
+    assert_includes err, "trace evaluation tables"
+    assert_requested stub, times: 2
+  end
+
+  def test_traces_evaluate_wait_is_unavailable_when_the_tables_go_missing
+    stub_tool("traces_evaluate", trace_grade(status: "pending", created: true))
+      .then.to_return(rpc_body(content: [], structuredContent: { error: "unavailable: Trace evaluation tables are missing." },
+                               isError: true))
+
+    code, _, err = cli("traces", "evaluate", WHOLE_TRACE, "--evaluation", "3", "--wait")
+
+    assert_equal CLI::EXIT_UNAVAILABLE, code
+    assert_includes err, "trace evaluation tables"
+    assert_equal [ 2 ], @sleeps
+  end
+
+  def test_traces_evaluations_prints_each_source_the_judge_and_the_rows
+    report = {
+      available: true, from: "2026-12-01", to: "2026-12-07", open_ingest: false, history_starts_at: "2026-11-20T08:02:11Z",
+      sources: { manual: { total: 4, passed: 2, failed: 1, unscorable: 1, error: 0, pending: 0 },
+                 auto: { total: 194, passed: 150, failed: 20, unscorable: 22, error: 1, pending: 1 },
+                 scenario_replay: { total: 30, passed: 25, failed: 4, unscorable: 0, error: 1, pending: 0 } },
+      judge: { calls: 159, unpriced_calls: 0, input_tokens: 81_400, output_tokens: 1430, cost_usd: "0.0712" },
+      rows: [ { id: 41, source: "auto", status: "complete", outcome: "unscorable", score: 1.0,
+                evaluation: { id: 3, name: "Reply quality" },
+                trace: { id: 12, trace_id: WHOLE_TRACE, received_at: "2026-12-03T10:14:07Z" } },
+              { id: 42, source: "manual", status: "pending", outcome: nil, score: nil,
+                evaluation: { id: 3, name: "Reply quality" },
+                trace: { id: 13, trace_id: "6a1d", received_at: "2026-12-03T10:15:00Z" } } ],
+      page: 1, per_page: 50, total_rows: 198
+    }
+    stub_tool("trace_evaluations_report", report)
+
+    code, out, err = cli("traces", "evaluations", "--from", "2026-12-01", "--to", "2026-12-07", "--agent", "support",
+                         "--evaluation", "3", "--source", "auto", "--outcome", "unscorable")
+
+    assert_equal 0, code, err
+    assert_tool_called("trace_evaluations_report", { "from" => "2026-12-01", "to" => "2026-12-07", "agent" => "support",
+                                                     "evaluation_id" => 3, "source" => "auto", "outcome" => "unscorable" })
+    assert_match(/^SOURCE\s+TOTAL\s+PASSED\s+FAILED\s+UNSCORABLE\s+ERROR\s+PENDING$/, out)
+    assert_match(/^manual\s+4\s+2\s+1\s+1\s+0\s+0$/, out)
+    assert_match(/^auto\s+194\s+150\s+20\s+22\s+1\s+1$/, out)
+    assert_match(/^scenario_replay\s+30\s+25\s+4\s+0\s+1\s+0$/, out)
+    assert_includes out, "Judge: 159 calls, 81400 input and 1430 output tokens, $0.0712"
+    assert_match(/^41\s+#{WHOLE_TRACE}\s+2026-12-03T10:14:07Z\s+Reply quality\s+auto\s+unscorable\s+1\.0$/, out)
+    assert_match(/^42\s+6a1d\s+2026-12-03T10:15:00Z\s+Reply quality\s+manual\s+pending\s+-$/, out)
+    assert_includes out, "(page 1 of 4, 198 results; --page 2 for the next)"
+
+    assert_equal JSON.parse(report.to_json), JSON.parse(cli("traces", "evaluations", "--from", "2026-12-01", "--to", "2026-12-07", "--json")[1])
+    assert_tool_called("trace_evaluations_report", { "from" => "2026-12-01", "to" => "2026-12-07" })
+  end
+
+  def test_traces_evaluations_needs_the_range_and_known_filters
+    stub = stub_tool("trace_evaluations_report", { available: true })
+
+    code, _, err = cli("traces", "evaluations", "--to", "2026-12-07")
+    assert_equal CLI::EXIT_USAGE, code
+    assert_includes err, "missing --from"
+    assert_equal CLI::EXIT_USAGE, cli("traces", "evaluations", "--from", "2026-12-01").first
+    assert_equal CLI::EXIT_USAGE, cli("traces", "evaluations", "--from", "2026-12-01", "--to", "2026-12-07", "--source", "scenario").first
+    assert_not_requested stub
+  end
+
+  def test_traces_evaluations_on_a_dashboard_without_the_tables_is_unavailable
+    stub_tool("trace_evaluations_report", { available: false })
+
+    code, _, err = cli("traces", "evaluations", "--from", "2026-12-01", "--to", "2026-12-07")
+
+    assert_equal CLI::EXIT_UNAVAILABLE, code
+    assert_includes err, "trace evaluation tables"
+  end
+
+  def test_help_lists_the_trace_grading_commands
+    code, out, = cli("help")
+    assert_equal 0, code
+    assert_match(/^\s+traces\s+Telemetry traces: list, attention, get, evaluate, evaluations, export, import$/, out)
+
+    code, out, = cli("traces")
+    assert_equal CLI::EXIT_USAGE, code
+    assert_includes out, "activeagent traces <list|attention|get|evaluate|evaluations|export|import>"
+  end
+
   def test_traces_export_writes_the_ingest_payload
     payload = { traces: [ { trace_id: "abcd1234ef", service_name: "app", timestamp: "2026-10-22T10:00:00.000000Z", spans: [] } ],
                 sdk: { name: "activeagent", version: "1.9.3" } }
