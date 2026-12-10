@@ -22,7 +22,7 @@ const EXTERNAL_ID = '5f0c2b7d9e8a4c1b5f0c2b7d9e8a4c1b';
 const row = (overrides = {}) => ({
   id: 41, source: 'auto', status: 'complete', outcome: 'unscorable', score: 1.0,
   evaluation: { id: 3, name: 'Reply quality', version: DIGEST, current: true },
-  trace: { id: 12, trace_id: EXTERNAL_ID, agent_action: 'reply', received_at: '2026-12-03T10:14:07Z', changed: false },
+  trace: { id: 12, trace_id: EXTERNAL_ID, agent_action: 'reply', received_at: '2026-12-03T10:14:07Z', changed: null },
   agent: { id: 7, name: 'SupportAgent.reply' }, agent_version: { id: 9, number: 4 },
   policy_id: 2, policy_state: 'active', policy: null,
   judge: { provider: null, model: null, calls: 0, unpriced_calls: 0, input_tokens: 0, output_tokens: 0, cost_usd: null },
@@ -54,11 +54,14 @@ const reportBody = (overrides = {}) => ({
       excluded: { not_ok: 41, dashboard_service: 6 },
       window: { from: '2026-12-02T09:14:00Z', to: '2026-12-07T23:59:59Z' },
       denominator: 'Traces of SupportAgent.reply received since this policy was last enabled, with status OK, not run by the dashboard.' },
+    // Never enabled: nothing is counted.
     { policy_id: 4, evaluation_id: 6, state: 'disabled', grade_fraction: '0.5', skipped: false,
-      candidates: null, graded: 0, pending: 0, ratio: null, excluded: { not_ok: 0, dashboard_service: 0 },
-      window: null, denominator: 'Traces of SupportAgent.title received since this policy was last enabled.' },
-    { policy_id: 8, evaluation_id: 9, state: 'active', grade_fraction: '1', skipped: true,
-      candidates: null, graded: null, pending: null, ratio: null, excluded: null, window: null, denominator: null },
+      candidates: null, graded: null, pending: null, ratio: null, excluded: null,
+      window: null, denominator: "This policy has never been enabled, so none of its agent's traces are counted." },
+    // Past the policies whose coverage is computed.
+    { policy_id: 8, evaluation_id: 9, state: 'active', grade_fraction: '1.0', skipped: true,
+      candidates: null, graded: null, pending: null, ratio: null, excluded: null, window: null,
+      denominator: "Not computed: coverage is computed for 20 policies at a time. Narrow the report to this policy's evaluation to see it." },
   ],
   versions: [{ evaluation_id: 3, version: DIGEST, results: 198, current: true, judge_models: ['claude-haiku-4-5'] }],
   rows: [
@@ -243,8 +246,50 @@ test('coverage with its denominator', async () => {
   assert.match(first, /41 not OK, 6 dashboard runs/);
   assert.match(second, /coverage —/, 'a null ratio shows a dash');
   assert.doesNotMatch(second, /\(\d+%\)/);
+  assert.match(second, /This policy has never been enabled/);
   assert.match(third, /not computed/);
+  assert.match(third, /Narrow the report to this policy's evaluation to see it\./, 'the way to see it shows');
   assert.doesNotMatch(third, /graded|not OK/);
+});
+
+test('a grade fraction reads as precisely as the policy form takes it, and a small ratio never as 0%', async () => {
+  const [first] = reportBody().coverage;
+  respond = reportFor(reportBody({ coverage: [
+    { ...first, grade_fraction: '0.004', candidates: 1000, graded: 4, ratio: 0.004 },
+    { ...first, policy_id: 5, grade_fraction: '0.125' },
+  ] }));
+  await openReport();
+  const [small, eighth] = [...container.querySelectorAll('[data-testid="trace-report-coverage"]')].map((node) => node.textContent);
+  assert.match(small, /grading 0\.4%/);
+  assert.match(small, /4 of 1,000 \(0\.4%\)/);
+  assert.match(eighth, /grading 12\.5%/);
+});
+
+test('coverage, criteria and versions are named from the evaluations the page holds, whatever rows the page shows', async () => {
+  const names = { 3: 'Reply quality', 6: 'Title length', 9: 'Shipping mentions' };
+  respond = reportFor(reportBody({ rows: [], total_rows: 0 }));
+  await openReport({ evaluationNames: names });
+  const lines = [...container.querySelectorAll('[data-testid="trace-report-coverage"]')].map((node) => node.textContent);
+  assert.match(lines[0], /^Reply quality/);
+  assert.match(lines[1], /^Title length/, 'a policy never enabled, with no row');
+  assert.match(lines[2], /^Shipping mentions/);
+  const criterion = container.querySelector('[data-testid="trace-report-criterion"] td');
+  assert.equal(criterion.textContent, 'Reply quality');
+  assert.doesNotMatch(container.textContent, /Evaluation \d/);
+  await unmount();
+
+  // The empty range shows coverage with no rows at all.
+  respond = reportFor({ ...emptyBody(), coverage: reportBody().coverage });
+  await openReport({ evaluationNames: names });
+  assert.match(container.querySelector('[data-testid="trace-report-coverage"]').textContent, /^Reply quality/);
+  await unmount();
+
+  // Without the page's list, a name comes from the rows, then the id.
+  respond = reportFor(reportBody());
+  await openReport();
+  const fallback = [...container.querySelectorAll('[data-testid="trace-report-coverage"]')].map((node) => node.textContent);
+  assert.match(fallback[0], /^Reply quality/);
+  assert.match(fallback[1], /^Evaluation 6/);
 });
 
 test('the range can be changed', async () => {
@@ -258,15 +303,35 @@ test('the range can be changed', async () => {
   assert.equal(reports().length, 2, 'one request for the change');
   assert.deepEqual(params(reports().at(-1)), { from: '2026-11-19', to });
   assert.equal(container.querySelector('[data-testid="trace-report-history"]').textContent,
-    'Results before 2026-11-20 were deleted with their traces.');
+    'The oldest trace kept is from 2026-11-20; results for any traces before then are not counted.');
 
+  // A range that starts on the oldest trace's own day has nothing before it.
+  await change(field('From'), '2026-11-20');
+  assert.equal(Boolean(container.querySelector('[data-testid="trace-report-history"]')), false);
+
+  // The API's own sentence says what is wrong with the range.
   respond = (url) => (url.startsWith('/api/trace_evaluations?')
-    ? { status: 400, body: { error: 'to - from is more than 92 days', code: 'invalid_range' } }
+    ? { status: 400, body: { error: 'The range is longer than 92 days.', code: 'invalid_range' } }
     : { status: 200, body: {} });
   await change(field('From'), '2025-01-01');
-  assert.equal(reports().length, 3);
-  assert.equal(container.querySelector('[role="alert"]').textContent, refusalSentence('invalid_range'));
+  assert.equal(reports().length, 4);
+  assert.equal(container.querySelector('[role="alert"]').textContent, 'The range is longer than 92 days.');
   assert.equal(Boolean(container.querySelector('[data-testid="trace-report-sources"]')), false);
+
+  // A cleared date sends no from; the API asks for one.
+  respond = (url) => (url.startsWith('/api/trace_evaluations?')
+    ? { status: 400, body: { error: 'Give from as a date, YYYY-MM-DD.', code: 'invalid_range' } }
+    : { status: 200, body: {} });
+  await change(field('From'), '');
+  assert.equal(params(reports().at(-1)).from, undefined);
+  assert.equal(container.querySelector('[role="alert"]').textContent, 'Give from as a date, YYYY-MM-DD.');
+
+  // A 400 without a sentence falls back to the code's.
+  respond = (url) => (url.startsWith('/api/trace_evaluations?')
+    ? { status: 400, body: { code: 'invalid_range' } }
+    : { status: 200, body: {} });
+  await change(field('From'), '2025-01-01');
+  assert.equal(container.querySelector('[role="alert"]').textContent, refusalSentence('invalid_range'));
 
   respond = reportFor(reportBody());
   await change(field('To'), '2025-01-31');
@@ -279,11 +344,11 @@ test('criteria and judge cost', async () => {
   await openReport();
   const rows = [...container.querySelectorAll('[data-testid="trace-report-criterion"]')].map((node) => [...node.querySelectorAll('td')].map((cell) => cell.textContent));
   assert.equal(rows.length, 2, 'a row per criterion and source');
-  assert.deepEqual(rows[0].slice(0, 8), ['Reply quality', 'correct', 'Automatic', '140', '18', '34', '1', '0']);
+  assert.deepEqual(rows[0].slice(0, 8), ['Reply quality', 'correct · llm_judge', 'Automatic', '140', '18', '34', '1', '0']);
   assert.equal(rows[0][8], [
     `${reasonSentence('content_not_captured')}: 30`, `${reasonSentence('budget_exhausted')}: 4`, `${reasonSentence('judge_call_failed')}: 1`,
   ].join('; '));
-  assert.deepEqual(rows[1].slice(0, 4), ['Reply quality', 'calls_lookup_order', 'Manual', '3']);
+  assert.deepEqual(rows[1].slice(0, 4), ['Reply quality', 'calls_lookup_order · tool_called', 'Manual', '3']);
   assert.equal(rows[1][8], '—');
   assert.equal(container.querySelector('[data-testid="trace-report-judge"]').textContent, 'Judge: 159 calls, $0.0712 (0 unpriced)');
 });
@@ -423,6 +488,7 @@ test('the evaluations page shows the report once above the list, and the policy 
     if (url.startsWith('/api/evaluations?') || url === '/api/evaluations') return { status: 200, body: { evaluations: [suite, sampling], model_providers: [] } };
     if (url === '/api/evaluations/3') return { status: 200, body: { evaluation: { ...sampling, runs: [], run_count: 0 } } };
     if (url === '/api/evaluations/5') return { status: 200, body: { evaluation: suite } };
+    if (url.startsWith('/api/trace_evaluations?')) return { status: 200, body: reportBody({ rows: [], total_rows: 0 }) };
     return { status: 200, body: {} };
   };
   await mount('page', { embedded: true });
@@ -448,4 +514,61 @@ test('the evaluations page shows the report once above the list, and the policy 
   assert.equal(Boolean(suiteCard.querySelector('[data-testid="trace-policy"]')), false, 'a suite has none');
   assert.equal(reports().length, 0, 'the report loads nothing until opened');
   assert.equal(calls.some((call) => call.url.includes('/trace_policy')), false, 'the policy loads nothing until opened');
+
+  // Opened, the report names a policy's evaluation from the page's list, with no row to take it from.
+  await view.act(async () => report[0].querySelector(':scope > button').click());
+  await settle();
+  assert.equal(reports().length, 1);
+  assert.match(report[0].querySelector('[data-testid="trace-report-coverage"]').textContent, /^Reply quality/);
+});
+
+test('a criterion whose type changed in the range is two told-apart rows, and a version with one result says so', async () => {
+  const errors = [];
+  const original = console.error;
+  console.error = (...args) => { errors.push(args.join(' ')); };
+  try {
+    const base = { evaluation_id: 3, key: 'answers', source: 'auto', passed: 1, failed: 0, unscorable: 0, judge_error: 0, not_applicable: 0, reasons: {} };
+    respond = reportFor(reportBody({
+      criteria: [{ ...base, type: 'response_present' }, { ...base, type: 'contains' }],
+      versions: [
+        { evaluation_id: 3, version: DIGEST, results: 1, current: true, judge_models: [] },
+        { evaluation_id: 3, version: DIGEST.replace('9f', '0a'), results: 3, current: false, judge_models: [] },
+      ],
+    }));
+    await openReport();
+  } finally {
+    console.error = original;
+  }
+  const keys = [...container.querySelectorAll('[data-testid="trace-report-criterion"]')].map((node) => node.querySelectorAll('td')[1].textContent);
+  assert.deepEqual(keys, ['answers · response_present', 'answers · contains']);
+  assert.equal(errors.filter((line) => /same key/.test(line)).length, 0, 'no duplicate React key');
+  assert.match(container.textContent, /· 1 result(?!s)/);
+  assert.match(container.textContent, /· 3 results/);
+});
+
+test('a row reads its received time in UTC and does not repeat an action its agent is named for', async () => {
+  respond = reportFor(reportBody({ rows: [
+    row({ trace: { ...row().trace, received_at: '2026-12-02T21:00:00-06:00' } }),
+    row({ id: 43, agent: { id: 8, name: 'Support' }, trace: { ...row().trace, id: 14, received_at: null } }),
+  ] }));
+  await openReport();
+  const cells = (id) => [...container.querySelector(`[data-testid="trace-report-row"][data-result-id="${id}"]`).querySelectorAll('td')].map((node) => node.textContent);
+  assert.equal(cells(41)[0], '2026-12-03 03:00');
+  assert.equal(cells(41)[2], 'SupportAgent.reply');
+  assert.equal(cells(43)[0], '—');
+  assert.equal(cells(43)[2], 'Support · reply');
+});
+
+test('a range that holds only scenario replays says why no row is listed, and blames filters only when one is set', async () => {
+  const zero = { total: 0, passed: 0, failed: 0, unscorable: 0, error: 0, pending: 0 };
+  respond = reportFor(reportBody({
+    sources: { manual: zero, auto: zero, scenario_replay: { total: 5, passed: 2, failed: 1, unscorable: 0, error: 1, pending: 1 } },
+    criteria: [], coverage: [], versions: [], rows: [], total_rows: 0,
+  }));
+  await openReport();
+  assert.ok(container.querySelector('[data-testid="trace-report-sources"]'), 'the replays are counted');
+  assert.equal(container.querySelector('[data-testid="trace-report-no-rows"]').textContent,
+    'No saved trace was graded in this range; scenario replays are counted above but not listed.');
+  await change(field('Outcome'), 'failed');
+  assert.equal(container.querySelector('[data-testid="trace-report-no-rows"]').textContent, 'No result matches these filters.');
 });

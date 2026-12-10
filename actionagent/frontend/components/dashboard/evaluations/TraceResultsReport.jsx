@@ -5,13 +5,16 @@ import {
   OUTCOME_LABELS,
   SOURCE_LABELS,
   STATE_LABELS,
+  agentActionSuffix,
   coverageText,
   defaultRange,
   excludedLine,
+  fractionText,
+  historyLine,
   judgeLine,
   notIncludedLine,
   outcomeTone,
-  percentText,
+  plural,
   rangeBeforeHistory,
   reasonSentence,
   refusalSentence,
@@ -19,6 +22,7 @@ import {
   scoreText,
   shortVersion,
   tracePath,
+  utcMinute,
 } from '../../../utils/traceEvaluations.mjs';
 
 const HEADERS = { Accept: 'application/json' };
@@ -43,8 +47,10 @@ const capitalize = (text) => (text ? text.charAt(0).toUpperCase() + text.slice(1
 // and outcome, coverage of each automatic policy with what it counted, the
 // criterion breakdown, the judge's spend, and the results themselves, each
 // opening to its criteria and its trace. Closed until opened; every change
-// of range, filter or page is one request.
-export default function TraceResultsReport({ agentId = null }) {
+// of range, filter or page is one request. Coverage, criteria and versions
+// carry only an evaluation's id: +evaluationNames+ (id to name, from the
+// page's own list) names them, then the rows on this page do.
+export default function TraceResultsReport({ agentId = null, evaluationNames = null }) {
   const [open, setOpen] = useState(false);
   const [range, setRange] = useState(null);
   const [source, setSource] = useState('');
@@ -82,7 +88,8 @@ export default function TraceResultsReport({ agentId = null }) {
     request(query)
       .then(({ ok, status, body }) => {
         if (!current || !alive.current) return;
-        if (status === 400) { setProblem(body?.code ? refusalSentence(body.code) : (body?.error || refusalSentence('invalid_range'))); setPhase('invalid'); return; }
+        // The API names what is wrong with the range; its sentence is shown.
+        if (status === 400) { setProblem(body?.error || refusalSentence(body?.code || 'invalid_range')); setPhase('invalid'); return; }
         if (!ok) { setPhase('failed'); return; }
         if (body.available === false) { setPhase('unavailable'); return; }
         // A new body may carry a row whose status has moved on since its
@@ -171,14 +178,14 @@ export default function TraceResultsReport({ agentId = null }) {
     const totals = SOURCES.reduce((sum, key) => sum + Number(sources[key]?.total || 0), 0);
     const names = {};
     rows.forEach((row) => { if (row.evaluation?.id != null && row.evaluation.name) names[row.evaluation.id] = row.evaluation.name; });
-    const evaluationName = (id) => names[id] || `Evaluation ${id}`;
+    const evaluationName = (id) => evaluationNames?.[id] || names[id] || `Evaluation ${id}`;
     const pages = Math.max(1, Math.ceil(Number(report.total_rows || 0) / Number(report.per_page || 50)));
 
     const notices = (
       <>
         {rangeBeforeHistory(report.from || range.from, report.history_starts_at) && (
           <p style={{ margin: 0, ...cell, color: 'var(--color-warning-text)' }} data-testid="trace-report-history">
-            Results before {String(report.history_starts_at).slice(0, 10)} were deleted with their traces.
+            {historyLine(report.history_starts_at)}
           </p>
         )}
         {report.open_ingest && (
@@ -197,10 +204,10 @@ export default function TraceResultsReport({ agentId = null }) {
             <li key={row.policy_id} data-testid="trace-report-coverage" style={{ ...cell, display: 'flex', flexDirection: 'column', gap: 2 }}>
               <span>
                 <strong>{evaluationName(row.evaluation_id)}</strong>
-                {' '}({POLICY_STATES[row.state] || row.state}, grading {percentText(row.grade_fraction)}):{' '}
+                {' '}({POLICY_STATES[row.state] || row.state}, grading {fractionText(row.grade_fraction)}):{' '}
                 {row.skipped ? 'not computed' : coverageText(row)}
               </span>
-              {!row.skipped && row.denominator && <span style={{ color: 'var(--color-text-secondary)' }}>{row.denominator}</span>}
+              {row.denominator && <span style={{ color: 'var(--color-text-secondary)' }}>{row.denominator}</span>}
               {!row.skipped && row.excluded && <span style={muted}>Excluded: {excludedLine(row.excluded)}</span>}
             </li>
           ))}
@@ -260,9 +267,12 @@ export default function TraceResultsReport({ agentId = null }) {
             </thead>
             <tbody>
               {criteria.map((row) => (
-                <tr key={`${row.evaluation_id}-${row.key}-${row.source}`} data-testid="trace-report-criterion">
+                <tr key={`${row.evaluation_id}-${row.key}-${row.type}-${row.source}`} data-testid="trace-report-criterion">
                   <td style={td}>{evaluationName(row.evaluation_id)}</td>
-                  <td style={{ ...td, fontFamily: MONO, fontSize: 12 }}>{row.key}</td>
+                  <td style={{ ...td, fontFamily: MONO, fontSize: 12 }}>
+                    {row.key}
+                    {row.type && <span style={muted}> · {row.type}</span>}
+                  </td>
                   <td style={td}>{SOURCE_LABELS[row.source] || row.source}</td>
                   {CRITERION_COUNTS.map(([key]) => <td key={key} style={num}>{Number(row[key] || 0).toLocaleString('en-US')}</td>)}
                   <td style={{ ...td, color: 'var(--color-text-secondary)' }}>
@@ -279,7 +289,7 @@ export default function TraceResultsReport({ agentId = null }) {
             {versions.map((row) => (
               <li key={`${row.evaluation_id}-${row.version}`} style={muted}>
                 {evaluationName(row.evaluation_id)} · version {shortVersion(row.version)}{row.current ? ' (current)' : ' (older)'}
-                {' '}· {Number(row.results || 0).toLocaleString('en-US')} results
+                {' '}· {plural(row.results, 'result')}
                 {(row.judge_models || []).length > 0 && ` · judged by ${row.judge_models.join(', ')}`}
               </li>
             ))}
@@ -304,8 +314,13 @@ export default function TraceResultsReport({ agentId = null }) {
           </label>
         </div>
 
+        {/* Scenario replays are counted above but never listed as rows. */}
         {rows.length === 0 ? (
-          <p style={{ margin: 0, ...cell }}>No result matches these filters.</p>
+          <p style={{ margin: 0, ...cell }} data-testid="trace-report-no-rows">
+            {source || outcome
+              ? 'No result matches these filters.'
+              : 'No saved trace was graded in this range; scenario replays are counted above but not listed.'}
+          </p>
         ) : (
           <table style={{ borderCollapse: 'collapse', width: '100%' }} data-testid="trace-report-rows">
             <thead>
@@ -323,9 +338,12 @@ export default function TraceResultsReport({ agentId = null }) {
                 return (
                   <React.Fragment key={row.id}>
                     <tr data-testid="trace-report-row" data-result-id={row.id}>
-                      <td style={{ ...td, ...muted }}>{row.trace?.received_at ? String(row.trace.received_at).replace('T', ' ').slice(0, 16) : '—'}</td>
+                      <td style={{ ...td, ...muted }}>{utcMinute(row.trace?.received_at)}</td>
                       <td style={td}>{row.evaluation?.name || evaluationName(row.evaluation?.id)}</td>
-                      <td style={td}>{row.agent?.name || '—'}{row.trace?.agent_action ? <span style={muted}> · {row.trace.agent_action}</span> : null}</td>
+                      <td style={td}>
+                        {row.agent?.name || '—'}
+                        {agentActionSuffix(row.agent?.name, row.trace?.agent_action) && <span style={muted}> · {row.trace.agent_action}</span>}
+                      </td>
                       <td style={td}>{SOURCE_LABELS[row.source] || row.source}</td>
                       <td style={td}><Badge tone={outcomeTone(label)}>{OUTCOME_LABELS[label] || label}</Badge></td>
                       <td style={num}>{complete ? scoreText(row.score) : '—'}</td>

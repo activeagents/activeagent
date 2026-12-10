@@ -4,7 +4,8 @@
 // print, and every code the API can answer with, is testable directly.
 
 const count = (value) => Number(value || 0).toLocaleString('en-US');
-const plural = (value, one, many = `${one}s`) => `${count(value)} ${Number(value) === 1 ? one : many}`;
+// "1 result", "198 results".
+export const plural = (value, one, many = `${one}s`) => `${count(value)} ${Number(value) === 1 ? one : many}`;
 
 // A result's outcome, as its badge reads.
 export const OUTCOME_LABELS = {
@@ -107,7 +108,7 @@ const REFUSALS = {
   invalid: 'Some values are not valid.',
   invalid_transition: 'The policy cannot move to that state from its current one.',
   cap_period_in_use: 'The period cannot change while this one has usage; wait for it to end.',
-  invalid_range: 'Choose a range of at most 92 days, with the start before the end.',
+  invalid_range: 'Choose a start on or before the end, at most 92 days apart.',
   forbidden: 'You do not have permission to do this.',
 };
 
@@ -446,11 +447,51 @@ export const policyWarnings = (readiness = {}, { multiTenant = false } = {}) => 
 
 export const SOURCE_LABELS = { manual: 'Manual', auto: 'Automatic', scenario_replay: 'Scenario replay' };
 
-// A ratio from 0 to 1 as a whole percent, or a dash when unknown.
+// A ratio from 0 to 1 as a whole percent, or a dash when unknown. A ratio
+// that is neither none nor all never rounds to 0% or 100%: it keeps one
+// decimal there ("0.4%", "99.9%"), or reads "<0.1%" below that.
 export const percentText = (ratio) => {
   if (ratio == null || ratio === '') return '—';
   const value = Number(ratio);
-  return Number.isFinite(value) ? `${Math.round(value * 100)}%` : '—';
+  if (!Number.isFinite(value)) return '—';
+  const percent = value * 100;
+  const whole = Math.round(percent);
+  if ((whole === 0 && percent > 0) || (whole === 100 && percent < 100)) {
+    const tenths = Number(percent.toFixed(1));
+    if (tenths === 0) return '<0.1%';
+    return `${tenths === 100 ? 99.9 : tenths}%`;
+  }
+  return `${whole}%`;
+};
+
+// A policy's grade fraction as a percent, as precise as the policy form
+// takes it ("0.4%", "12.5%"), or a dash when unknown.
+export const fractionText = (fraction) => {
+  if (fraction == null || fraction === '') return '—';
+  const value = Number(fraction);
+  return Number.isFinite(value) ? `${Number((value * 100).toFixed(3))}%` : '—';
+};
+
+// A timestamp as its UTC day and minute, "2026-12-03 03:00", whatever
+// offset it was written with, or a dash when missing or unreadable.
+export const utcMinute = (value) => {
+  if (value == null || value === '') return '—';
+  const time = new Date(value);
+  return Number.isNaN(time.getTime()) ? '—' : time.toISOString().slice(0, 16).replace('T', ' ');
+};
+
+// The UTC day of a timestamp, "2026-12-03", or null when unreadable.
+const timestampDay = (value) => {
+  if (value == null || value === '') return null;
+  const time = new Date(value);
+  return Number.isNaN(time.getTime()) ? null : time.toISOString().slice(0, 10);
+};
+
+// An agent's name with its action after it, unless the name already ends
+// in that action (an observed agent is named "Class.action").
+export const agentActionSuffix = (agentName, action) => {
+  if (!action) return null;
+  return agentName && String(agentName).endsWith(`.${action}`) ? null : action;
 };
 
 const usd = (value) => `$${Number(value).toFixed(4)}`;
@@ -477,15 +518,21 @@ export const coverageText = (coverage = {}) => {
   return `${count(coverage.graded)} of ${count(coverage.candidates)} (${percentText(coverage.ratio)})`;
 };
 
-// Whether the range starts before the oldest trace the caller can see:
-// results are deleted with their traces, so the earlier part is incomplete.
+// Whether the range starts on a UTC day before that of the oldest trace
+// the caller can see. The oldest trace kept may be the first ever received
+// or the oldest left by retention: the report cannot tell which, so this
+// says only that nothing before it is counted. The range's own first day
+// never counts as before.
 export const rangeBeforeHistory = (from, historyStartsAt) => {
-  if (!from || !historyStartsAt) return false;
-  const start = new Date(`${from}T00:00:00Z`);
-  const history = new Date(historyStartsAt);
-  if (Number.isNaN(start.getTime()) || Number.isNaN(history.getTime())) return false;
-  return start < history;
+  if (!from || !/^\d{4}-\d{2}-\d{2}$/.test(String(from))) return false;
+  const historyDay = timestampDay(historyStartsAt);
+  return historyDay != null && String(from) < historyDay;
 };
+
+// The notice for a range that starts before the oldest trace kept.
+export const historyLine = (historyStartsAt) => (
+  `The oldest trace kept is from ${timestampDay(historyStartsAt)}; results for any traces before then are not counted.`
+);
 
 // Whether a trace fetched for +target+ is the one asked for. The trace lookup
 // also reads a target's leading digits as a record id ("12ab…" finds record

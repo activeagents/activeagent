@@ -491,8 +491,9 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
         </div>
       )}
 
-      {/* Saved traces graded by hand or by a policy, across the evaluations listed. */}
-      <TraceResultsReport agentId={agentId} />
+      {/* Saved traces graded by hand or by a policy, across the evaluations listed.
+          The report's coverage, criteria and versions are named from this list. */}
+      <TraceResultsReport agentId={agentId} evaluationNames={Object.fromEntries(evaluations.map((e) => [e.id, e.name]))} />
 
       {showForm && (
         <EvaluationForm

@@ -10,16 +10,22 @@ import {
   REASON_CODES,
   REFUSAL_CODES,
   STATE_LABELS,
+  agentActionSuffix,
   answerSentence,
   causeSentence,
   criterionPreview,
   defaultRange,
   enableRefusal,
+  fractionText,
+  historyLine,
   inputLine,
   outcomeTone,
+  percentText,
+  plural,
   policyAnswerSentence,
   policyRefusalSentence,
   policyWarnings,
+  rangeBeforeHistory,
   reasonSentence,
   refusalSentence,
   reportQuery,
@@ -28,6 +34,7 @@ import {
   shortVersion,
   tracePath,
   traceAnswers,
+  utcMinute,
 } from '../utils/traceEvaluations.mjs';
 
 // The badge tones that exist, read from the shared primitives.
@@ -250,4 +257,48 @@ test('readiness warnings say what is true of the judge', () => {
   assert.match(single.text, /provider key in this dashboard's configuration/);
   const [multi] = policyWarnings({ judge: host }, { multiTenant: true });
   assert.match(multi.text, /host's provider credentials, not this account's/);
+});
+
+test('the report reads a grade fraction as the policy form takes it, and a ratio never as 0% or 100% unless it is', () => {
+  assert.equal(fractionText('0.004'), '0.4%');
+  assert.equal(fractionText('0.125'), '12.5%');
+  assert.equal(fractionText('0.00001'), '0.001%');
+  assert.equal(fractionText('1.0'), '100%');
+  assert.equal(fractionText(null), '—');
+  assert.equal(percentText(0.241), '24%');
+  assert.equal(percentText(0.004), '0.4%');
+  assert.equal(percentText(0.0004), '<0.1%');
+  assert.equal(percentText(0), '0%');
+  assert.equal(percentText(0.999), '99.9%');
+  assert.equal(percentText(0.9999), '99.9%');
+  assert.equal(percentText(1.0), '100%');
+  assert.equal(percentText(null), '—');
+  assert.equal(plural(1, 'result'), '1 result');
+  assert.equal(plural(198, 'result'), '198 results');
+});
+
+test('a received time reads as its UTC minute, whatever offset the API wrote it with', () => {
+  assert.equal(utcMinute('2026-12-03T10:14:07Z'), '2026-12-03 10:14');
+  assert.equal(utcMinute('2026-12-02T21:00:00-06:00'), '2026-12-03 03:00');
+  assert.equal(utcMinute(null), '—');
+  assert.equal(utcMinute('not a time'), '—');
+});
+
+test('the history notice shows only for a range that starts on a day before the oldest trace, and claims no deletion', () => {
+  assert.equal(rangeBeforeHistory('2026-12-02', '2026-12-02T08:01:00Z'), false, "the range's own first day is not before");
+  assert.equal(rangeBeforeHistory('2026-12-01', '2026-12-02T08:01:00Z'), true);
+  assert.equal(rangeBeforeHistory('2026-12-03', '2026-12-02T08:01:00Z'), false);
+  assert.equal(rangeBeforeHistory('2026-12-02', '2026-12-02T21:00:00-06:00'), true, 'compared by UTC day');
+  assert.equal(rangeBeforeHistory('2026-12-01', null), false);
+  assert.equal(rangeBeforeHistory('', '2026-12-02T08:01:00Z'), false);
+  assert.equal(historyLine('2026-11-20T08:02:11Z'), 'The oldest trace kept is from 2026-11-20; results for any traces before then are not counted.');
+  assert.doesNotMatch(historyLine('2026-11-20T08:02:11Z'), /deleted/);
+});
+
+test("an agent's action follows its name unless the name already ends in it", () => {
+  assert.equal(agentActionSuffix('SupportAgent.reply', 'reply'), null);
+  assert.equal(agentActionSuffix('Support', 'reply'), 'reply');
+  assert.equal(agentActionSuffix('SupportAgent.title', 'reply'), 'reply');
+  assert.equal(agentActionSuffix(null, 'reply'), 'reply');
+  assert.equal(agentActionSuffix('SupportAgent.reply', null), null);
 });

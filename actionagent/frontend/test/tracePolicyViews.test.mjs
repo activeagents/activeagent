@@ -34,7 +34,7 @@ const readiness = (overrides = {}) => ({
   refusal: null, evaluation_archived: false, judge_calls_per_trace: 0,
   judge: { needed: false, ready: false, provider: null, model: null, model_source: null, priced: false, credentials: null, reason: NO_PROVIDER },
   actions: ['reply', 'title'], recent_reported: 412,
-  inline_queue: false, open_ingest: false, match_stale: false,
+  inline_queue: false, open_ingest: false, trigger_installed: true, match_stale: false,
   ...overrides,
 });
 
