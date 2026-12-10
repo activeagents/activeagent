@@ -65,11 +65,15 @@ function TraceEvaluationsPanel({ trace, darkMode }) {
   }, []);
 
   // Answers about a result can arrive out of order. Each one is stamped with a
-  // rising number: a read when it is sent, a write (Evaluate, Retry) when its
-  // answer arrives, since the server has saved the write by then. A shown
-  // result remembers the stamp of the answer it came from, and an answer
-  // stamped earlier is dropped, so a read sent before a retry was answered
-  // cannot put back the result as it was before the retry. Criteria asked
+  // rising number: a read when it is sent, a write when its answer arrives,
+  // since the server has saved the write by then. Retry and an Evaluate that
+  // creates a result (answered 202) are writes. An Evaluate answered 200 found
+  // a result the trace already has and wrote nothing, so it is stamped when
+  // it is sent, like a read: its answer is the result as the server read it,
+  // which a poll answered in between may have overtaken. A shown result
+  // remembers the stamp of the answer it came from, and an answer stamped
+  // earlier is dropped, so a read sent before a retry was answered cannot put
+  // back the result as it was before the retry. Criteria asked
   // for still fill in a summary of the same grade, whichever answered first
   // (withCriteria), so a panel reopened while Show criteria was in flight
   // keeps them.
@@ -167,13 +171,14 @@ function TraceEvaluationsPanel({ trace, darkMode }) {
     if (!chosen) return;
     setBusy(true);
     setNotice(null);
+    const at = stamp();
     request(`/api/traces/${encodeURIComponent(trace.id)}/evaluations`, {
       method: 'POST',
       body: JSON.stringify({ evaluation_id: chosen.id }),
     })
       .then(({ ok, status, body }) => {
         if (!alive.current) return;
-        if (ok && body.result) merge(body.result, stamp());
+        if (ok && body.result) merge(body.result, status === 202 ? stamp() : at);
         else setNotice(answerSentence(status, body));
       })
       .catch(() => { if (alive.current) setNotice('Could not reach the dashboard.'); })

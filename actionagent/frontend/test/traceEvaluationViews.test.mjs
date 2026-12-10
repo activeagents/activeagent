@@ -650,6 +650,73 @@ test('a read sent before a Retry was answered does not put the old result back',
   assert.match(container.textContent, /Grading…/, 'the list was asked for before the retry was answered');
 });
 
+test('an Evaluate answered after a newer grade was read does not put the older grade back', async () => {
+  mock.timers.enable({ apis: ['setInterval'] });
+  // Evaluate on an evaluation the trace already has a result for writes
+  // nothing: it answers with the result as the server read it. That answer
+  // is slow here, and arrives after a Retry was graded and polled.
+  let releaseEvaluate;
+  let graded = false;
+  respond = (url, init = {}) => {
+    const method = init.method || 'GET';
+    if (url === '/api/traces/7/evaluations' && method === 'POST') {
+      return new Promise((resolve) => { releaseEvaluate = () => resolve({ status: 200, body: { result: resultBody({ outcome: 'error', retryable: true }) } }); });
+    }
+    if (url === '/api/traces/7/evaluations') return { status: 200, body: indexBody({ results: [summary({ outcome: 'error', retryable: true })] }) };
+    if (url === '/api/trace_evaluations/41/retry') return { status: 202, body: { result: pendingResult() } };
+    if (url === '/api/trace_evaluations/41') return { status: 200, body: { result: graded ? resultBody({ outcome: 'passed', score: 1.0 }) : pendingResult() } };
+    return { status: 200, body: {} };
+  };
+  await mount('panel', { trace: trace(7), darkMode: false });
+  await open();
+  await view.act(async () => button('Evaluate').click());
+  await view.act(async () => button('Retry').click());
+  await settle();
+  graded = true;
+  await tick(3000);
+  assert.equal(container.querySelector('[data-testid="trace-evaluation-outcome"]').textContent, 'Passed');
+
+  await view.act(async () => releaseEvaluate());
+  await settle();
+  assert.equal(container.querySelector('[data-testid="trace-evaluation-outcome"]').textContent, 'Passed', 'the Evaluate answer was read before the retry was graded');
+  assert.equal(Boolean(button('Retry')), false);
+});
+
+test('a result Evaluate creates stays when a list read before it existed answers later', async () => {
+  mock.timers.enable({ apis: ['setInterval'] });
+  let releaseEvaluate;
+  let releaseList;
+  let lists = 0;
+  let reads = 0;
+  respond = (url, init = {}) => {
+    const method = init.method || 'GET';
+    if (url === '/api/traces/7/evaluations' && method === 'POST') {
+      return new Promise((resolve) => { releaseEvaluate = () => resolve({ status: 202, body: { result: pendingResult({ id: 44 }) } }); });
+    }
+    if (url === '/api/traces/7/evaluations') {
+      lists += 1;
+      // The list was read before Evaluate saved its result.
+      if (lists === 1) return { status: 200, body: indexBody() };
+      return new Promise((resolve) => { releaseList = () => resolve({ status: 200, body: indexBody() }); });
+    }
+    if (url === '/api/trace_evaluations/44') { reads += 1; return { status: 200, body: { result: pendingResult({ id: 44 }) } }; }
+    return { status: 200, body: {} };
+  };
+  await mount('panel', { trace: trace(7), darkMode: false });
+  await open();
+  await view.act(async () => button('Evaluate').click());
+  await view.act(async () => button('Evaluations').click());
+  await view.act(async () => button('Evaluations').click());
+  await view.act(async () => releaseEvaluate());
+  await view.act(async () => releaseList());
+  await settle();
+  assert.equal(lists, 2);
+  assert.equal(container.querySelectorAll('[data-testid="trace-evaluation-result"]').length, 1, 'the created result is kept');
+  assert.match(container.textContent, /Grading…/);
+  await tick(3000);
+  assert.equal(reads, 1, 'the created result is polled');
+});
+
 test('a result answered after the list was asked for keeps its place in the list', async () => {
   let releaseRetry;
   let releaseList;

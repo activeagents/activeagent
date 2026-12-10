@@ -343,7 +343,7 @@ test('a policy the dashboard paused says why and what to fix', async () => {
     await unmount();
   }
   assert.match(pauseReasonSentence('judge_unavailable'), /provider key/);
-  assert.match(pauseReasonSentence('evaluation_incompatible'), /Fix the evaluation/);
+  assert.match(pauseReasonSentence('evaluation_incompatible'), /fix the evaluation/);
 });
 
 test('a policy paused because its judge may no longer be asked says what to fix, and can be resumed once it is', async () => {
@@ -351,10 +351,10 @@ test('a policy paused because its judge may no longer be asked says what to fix,
   // Every reason but the last arises after the answers were acknowledged.
   const acknowledged = { provider_ack_at: '2026-12-01T08:00:00Z' };
   const cases = [
-    ['judge_call_cap_zero', { ...acknowledged, judge_call_cap: 0 }, /judge call cap is 0.*Raise it above 0/],
-    ['judge_on_host_credentials', acknowledged, /host's provider credentials.*Add a provider API key for the judge's provider, or ask the host to allow it/],
-    ['cost_cap_unpriced', { ...acknowledged, cost_cap_usd: '2.5' }, /no known price.*Pin a priced judge model or remove the cost cap/],
-    ['acknowledgement_required', {}, /sent to the judge's provider.*Tick the box below/],
+    ['judge_call_cap_zero', { ...acknowledged, judge_call_cap: 0 }, /judge call cap was 0.*raise it above 0/],
+    ['judge_on_host_credentials', acknowledged, /host's provider credentials.*add a provider API key for the judge's provider or ask the host to allow it/],
+    ['cost_cap_unpriced', { ...acknowledged, cost_cap_usd: '2.5' }, /no known price.*pin a priced judge model or remove the cost cap/],
+    ['acknowledgement_required', {}, /sent to the judge's provider.*If a box below asks to send captured answers to the judge's provider, tick it/],
   ];
   const sentences = [];
   for (const [reason, settings, words] of cases) {
@@ -397,6 +397,40 @@ test('a policy paused because its judge may no longer be asked says what to fix,
     await unmount();
   }
   assert.equal(new Set(sentences).size, cases.length, 'each reason reads differently');
+});
+
+test('a pause sentence stays true once its cause is fixed without resuming', async () => {
+  // A save never clears pause_reason, so the sentence is still shown after
+  // the operator fixed what it names. It must not state the old cause as
+  // still holding, nor point at a box the panel no longer shows.
+  const acknowledged = { provider_ack_at: '2026-12-01T08:00:00Z' };
+  const cases = [
+    ['judge_unavailable', acknowledged, { judge: readyJudge() }, /evaluation\. Add a provider key/],
+    ['evaluation_incompatible', acknowledged, { judge: readyJudge() }, /can no longer grade/],
+    ['judge_call_cap_zero', { ...acknowledged, judge_call_cap: 50 }, { judge: readyJudge() }, /cap is 0/],
+    ['judge_on_host_credentials', acknowledged, { judge: readyJudge() }, /would now run/],
+    ['cost_cap_unpriced', { ...acknowledged, cost_cap_usd: '2.5' }, { judge: readyJudge() }, /cap is set|has no known price/],
+    // The judge criterion was removed: the evaluation is rules-only, and no box asks for the acknowledgement.
+    ['acknowledgement_required', {}, {}, /now asks|nobody has confirmed|Tick the box below/],
+  ];
+  for (const [reason, settings, ready, stale] of cases) {
+    respond = policyServer(policyBody({
+      policy: savedPolicy({ state: 'paused', pause_reason: reason, activated_at: '2026-12-01T08:00:00Z', ...settings }),
+      ready: { refusal: null, ...ready },
+    }));
+    await openPanel();
+    const line = container.querySelector('[data-testid="trace-policy-pause-reason"]').textContent;
+    assert.equal(line, pauseReasonSentence(reason));
+    assert.doesNotMatch(line, stale, reason);
+    assert.match(line, /\bIf\b/, `${reason}: what to do is asked only if the cause still holds`);
+    assert.match(line, /then resume\.$/);
+    assert.doesNotMatch(container.textContent, /would be refused/, reason);
+    assert.equal(Boolean(field('Send captured answers to the judge')), false, reason);
+    await press('Resume');
+    assert.deepEqual(puts().at(-1), { policy: { state: 'active' } });
+    assert.equal(stateBadge(), 'Active');
+    await unmount();
+  }
 });
 
 test('each readiness problem is its own warning line', async () => {

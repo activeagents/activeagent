@@ -295,15 +295,19 @@ export const POLICY_PERMISSION_SENTENCE = 'You do not have permission to change 
 
 // Why the dashboard paused a policy on its own, and what to fix before
 // resuming it.
+// Each sentence describes the cause as it was when the policy was paused, and
+// what to do only if it still holds: a save keeps the reason until the next
+// move, so the cause may already be fixed. Whatever still stops a resume is
+// named on its own line (or asked for by the acknowledgement box).
 const PAUSE_REASONS = {
-  judge_unavailable: 'Paused by the dashboard: no judge was available for this evaluation. Add a provider key or pin a judge model the dashboard can run, then resume.',
-  evaluation_incompatible: 'Paused by the dashboard: the evaluation can no longer grade traces (it was archived, became a scenario suite, or lost its single-trace criteria). Fix the evaluation, then resume.',
+  judge_unavailable: 'Paused by the dashboard: no judge was available for this evaluation. If there still is none, add a provider key or pin a judge model the dashboard can run, then resume.',
+  evaluation_incompatible: 'Paused by the dashboard: the evaluation could no longer grade traces (it was archived, became a scenario suite, or lost its single-trace criteria). If it still cannot, fix the evaluation, then resume.',
   // The judge rules enabling checks, met again when a sampled trace was
   // about to be sent to the judge.
-  judge_call_cap_zero: 'Paused by the dashboard: the judge call cap is 0, so the judge could not be asked. Raise it above 0 and save, then resume.',
-  judge_on_host_credentials: "Paused by the dashboard: the judge would now run on the host's provider credentials, which this dashboard does not allow. Add a provider API key for the judge's provider, or ask the host to allow it, then resume.",
-  cost_cap_unpriced: "Paused by the dashboard: a cost cap is set and the judge's model has no known price, so the cap could not hold. Pin a priced judge model or remove the cost cap, then resume.",
-  acknowledgement_required: "Paused by the dashboard: the evaluation now asks the judge, and nobody has confirmed that sampled answers are sent to the judge's provider. Tick the box below to confirm it, then resume.",
+  judge_call_cap_zero: 'Paused by the dashboard: the judge call cap was 0, so the judge could not be asked. If it still is, raise it above 0 and save, then resume.',
+  judge_on_host_credentials: "Paused by the dashboard: the judge would have run on the host's provider credentials, which this dashboard does not allow. If it still would, add a provider API key for the judge's provider or ask the host to allow it, then resume.",
+  cost_cap_unpriced: "Paused by the dashboard: a cost cap was set and the judge's model had no known price, so the cap could not hold. If that is still so, pin a priced judge model or remove the cost cap, then resume.",
+  acknowledgement_required: "Paused by the dashboard: the evaluation asked the judge, and nobody had confirmed that sampled answers are sent to the judge's provider. If a box below asks to send captured answers to the judge's provider, tick it, then resume.",
 };
 
 export const PAUSE_REASON_CODES = Object.keys(PAUSE_REASONS);
