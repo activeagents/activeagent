@@ -165,11 +165,20 @@ module TraceEvaluationHelpers
   #                dashboard run does; without it the registrar attributes it
   #
   # @return [ActionAgent::TelemetryTrace]
-  def reply_trace(agent: nil, answer: "Your order shipped on Tuesday.", prompt: SUPPORT_PROMPT, tools: [ "lookup_order" ],
-                  tool_error: nil, capture: true, action: "reply", agent_class: "SupportAgent", sdk_info: {},
-                  content_on: :llm_span, family: :native, status: "OK", llm_status: "OK", service: SUPPORT_SERVICE,
-                  duration_ms: 812.4, output_tokens: 96, awaiting_input: false, eval_tag: false, timestamp: nil,
-                  extra_spans: [])
+  def reply_trace(agent: nil, sdk_info: {}, **options)
+    store_payload(reply_payload(**options), sdk_info, agent: agent)
+  end
+
+  # The payload #reply_trace stores, as a reporter posts it to the ingest
+  # endpoint, without storing it. Takes #reply_trace's options but +agent+
+  # and +sdk_info+, which belong to the storing.
+  #
+  # @return [Hash]
+  def reply_payload(answer: "Your order shipped on Tuesday.", prompt: SUPPORT_PROMPT, tools: [ "lookup_order" ],
+                    tool_error: nil, capture: true, action: "reply", agent_class: "SupportAgent",
+                    content_on: :llm_span, family: :native, status: "OK", llm_status: "OK", service: SUPPORT_SERVICE,
+                    duration_ms: 812.4, output_tokens: 96, awaiting_input: false, eval_tag: false, timestamp: nil,
+                    extra_spans: [])
     finished = timestamp || Time.current
     started = finished - ((duration_ms || 800.0) / 1000.0)
     trace_id = SecureRandom.hex(16)
@@ -208,7 +217,7 @@ module TraceEvaluationHelpers
                          tool_error: tool_error, tokens: tokens.call(0, 0))
     end
 
-    store_trace(trace_id, service, finished, spans + extra_spans.map(&:deep_stringify_keys), sdk_info, agent: agent)
+    trace_payload(trace_id, service, finished, spans + extra_spans.map(&:deep_stringify_keys))
   end
 
   # Stores the trace a run started from the dashboard leaves for +agent+:
@@ -218,13 +227,13 @@ module TraceEvaluationHelpers
   # value, so no span carries one. Tool spans hang off the root, and a
   # failed tool is marked `tool.error` with its status left alone
   # (+tool_error+ :attribute; :span_status sets the status instead).
+  # +service+ stores the same trace under another service name.
   #
   # @return [ActionAgent::TelemetryTrace]
-  def dashboard_run_trace(agent:, tools: [], tool_error: nil)
+  def dashboard_run_trace(agent:, tools: [], tool_error: nil, service: ActionAgent::AgentExecutionService::SERVICE_NAME)
     finished = Time.current
     started = finished - 0.9
     trace_id = SecureRandom.hex(16)
-    service = ActionAgent::AgentExecutionService::SERVICE_NAME
     zero = { "input" => 0, "output" => 0, "thinking" => 0, "total" => 0 }
 
     root = trace_span(trace_id, "#{agent.telemetry_agent_class}.prompt", "root", at: started, duration_ms: 900.0, tokens: zero, attributes: {
@@ -311,13 +320,22 @@ module TraceEvaluationHelpers
     span
   end
 
-  # Stores the payload through the model's own ingest, naming the agent only
-  # when one is given.
+  # Builds one trace's payload and stores it through #store_payload.
   def store_trace(trace_id, service, finished, spans, sdk_info, agent: nil, resource_attributes: {})
-    payload = {
+    store_payload(trace_payload(trace_id, service, finished, spans, resource_attributes: resource_attributes), sdk_info, agent: agent)
+  end
+
+  # One trace in the reporter's wire format.
+  def trace_payload(trace_id, service, finished, spans, resource_attributes: {})
+    {
       "trace_id" => trace_id, "service_name" => service, "environment" => "production",
       "timestamp" => finished.utc.iso8601(6), "resource_attributes" => resource_attributes, "spans" => spans
     }
+  end
+
+  # Stores +payload+ through the model's own ingest, naming the agent only
+  # when one is given.
+  def store_payload(payload, sdk_info, agent: nil)
     ActionAgent::TelemetryTrace.create_from_payload(payload, sdk_info, **(agent ? { agent: agent } : {}))
   end
 end

@@ -40,7 +40,8 @@ class TraceEvaluationPoliciesApiTest < ActionDispatch::IntegrationTest
   HOST_CONFIG = { anthropic: { access_token: "synthetic" } }.freeze
 
   READINESS_KEYS = %w[
-    refusal evaluation_archived judge_calls_per_trace judge actions recent_reported inline_queue open_ingest match_stale
+    refusal evaluation_archived judge_calls_per_trace judge actions recent_reported inline_queue open_ingest trigger_installed
+    match_stale
   ].freeze
   POLICY_KEYS = %w[
     id evaluation_id agent_id agent_action state pause_reason grade_fraction judge_call_cap cost_cap_usd result_cap cap_period

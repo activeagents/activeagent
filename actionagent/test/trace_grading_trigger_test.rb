@@ -1,0 +1,639 @@
+# frozen_string_literal: true
+
+require "test_helper"
+require_relative "support/trace_evaluation_helpers"
+
+# A stored trace that an active policy covers is graded in the background,
+# once: storing it only enqueues an AutoTraceEvaluationJob, and the job
+# checks everything again before it grades. Ingest is never slowed or made
+# to fail by any of it.
+class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
+  include ActiveJob::TestHelper
+  include TraceEvaluationHelpers
+
+  Trigger = ActionAgent::TraceGrading::Trigger
+  Grading = ActionAgent::TraceGrading
+  Budget = ActionAgent::TraceGrading::Budget
+  AutoJob = ActionAgent::AutoTraceEvaluationJob
+  Job = ActionAgent::TraceEvaluationJob
+  Policy = ActionAgent::TraceEvaluationPolicy
+  Result = ActionAgent::TraceEvaluationResult
+  CriterionResult = ActionAgent::TraceEvaluationCriterionResult
+  Trace = ActionAgent::TelemetryTrace
+
+  # A trace model whose tenant is its service name, so a multi-tenant scope
+  # can be exercised without an account column on the dummy app's table.
+  class TenantTrace < ActionAgent::TelemetryTrace
+    def self.for_account(account)
+      where(service_name: "tenant-#{account&.id}")
+    end
+  end
+
+  # A host's own trace model, built on the dashboard's.
+  class HostTrace < ActionAgent::TelemetryTrace
+  end
+
+  # A host trace model that does not inherit from the dashboard's, so its
+  # traces never pass the dashboard's ingest.
+  class ForeignTrace < ActiveRecord::Base
+    self.table_name = ActionAgent::TelemetryTrace.table_name
+
+    def self.for_account(_account)
+      all
+    end
+  end
+
+  JudgeDown = Class.new(StandardError)
+
+  API = "/activeagents/api"
+
+  ANSWERS = { "key" => "answers", "type" => "response_present" }.freeze
+  CALLS_LOOKUP = { "key" => "calls_lookup_order", "type" => "tool_called", "config" => { "tool" => "lookup_order" } }.freeze
+  CORRECT = { "key" => "correct", "type" => "llm_judge", "config" => { "prompt" => "Is the answer correct?" } }.freeze
+  POLITE = { "key" => "polite", "type" => "llm_judge", "config" => { "prompt" => "Is the answer polite?" } }.freeze
+
+  CONSENT = { acknowledge_provider_processing: true, acknowledge_open_ingest: true }.freeze
+
+  setup do
+    Result.delete_all
+    Policy.delete_all
+    Trace.delete_all
+    ActionAgent::Evaluation.delete_all
+    ActionAgent::Agent.delete_all
+    ActionAgent::ProviderKey.delete_all
+    Trigger.reset!
+  end
+
+  teardown do
+    Trigger.reset!
+    ActionAgent.multi_tenant = false
+    ActionAgent.user_class = nil
+    ActionAgent.account_class = nil
+    ActionAgent.trace_model_class = nil
+    ActionAgent.current_account_resolver = nil
+  end
+
+  # --- helpers -----------------------------------------------------------------
+
+  def loaded(trace)
+    Trace.find(trace.id)
+  end
+
+  def rows(result)
+    CriterionResult.where(trace_evaluation_result_id: result.id).order(:position).index_by(&:criterion_key)
+  end
+
+  # [trace id, policy id] of every AutoTraceEvaluationJob enqueued so far.
+  def auto_job_args
+    enqueued_jobs.select { |job| job["job_class"] == AutoJob.name }.map { |job| job["arguments"] }
+  end
+
+  # The AutoTraceEvaluationJobs the block enqueued.
+  def auto_jobs_during
+    before = auto_job_args.size
+    yield
+    auto_job_args.drop(before)
+  end
+
+  def grading_job_ids
+    enqueued_jobs.select { |job| job["job_class"] == Job.name }.map { |job| job["arguments"].first }
+  end
+
+  def post_traces(*payloads)
+    post "#{API}/traces", params: { traces: payloads }, as: :json
+  end
+
+  # The SQL statements the block sent to the database, leaving out the
+  # schema reads and, unless +internal+, the transaction statements (BEGIN,
+  # SAVEPOINT and the like). The query cache is off meanwhile, so a lookup
+  # an earlier statement already made is sent again and counted.
+  def statements(internal: false)
+    sql = []
+    ignored = internal ? %w[SCHEMA] : %w[SCHEMA TRANSACTION]
+    callback = ->(*, payload) { sql << payload[:sql] unless ignored.include?(payload[:name]) }
+    Trace.uncached { ActiveSupport::Notifications.subscribed(callback, "sql.active_record") { yield } }
+    sql
+  end
+
+  # What the block logged, one "SEVERITY message" line per entry.
+  def logged
+    io = StringIO.new
+    original = Rails.logger
+    Rails.logger = ActiveSupport::Logger.new(io).tap do |logger|
+      logger.formatter = ->(severity, _time, _program, message) { "#{severity} #{message}\n" }
+    end
+    yield
+    io.string
+  ensure
+    Rails.logger = original
+  end
+
+  # An active rules-only policy grading every trace of +agent+.
+  def rules_policy(agent = support_agent, criteria = [ ANSWERS ], **settings)
+    active_policy(support_evaluation(agent, criteria), grade_fraction: 1, **settings)
+  end
+
+  # An active policy whose evaluation asks the judge, grading every trace.
+  def judged_policy(agent = support_agent, criteria = [ ANSWERS, CORRECT ], **settings)
+    evaluation = support_evaluation(agent, criteria)
+    with_judge(counting_judge) { active_policy(evaluation, grade_fraction: 1, judge_call_cap: 10, **settings) }
+  end
+
+  def auto_results(trace)
+    Result.where(telemetry_trace_id: trace.id, source: "auto")
+  end
+
+  # A multi-tenant install with two tenants, signed in as the first.
+  def two_tenants
+    ActionAgent.user_class = "User"
+    ActionAgent.account_class = "User"
+    ActionAgent.multi_tenant = true
+    ActionAgent.trace_model_class = "TraceGradingTriggerTest::TenantTrace"
+    mine = User.create!(email: "mine-#{SecureRandom.hex(3)}@example.com", name: "Mine", age: 30)
+    theirs = User.create!(email: "theirs-#{SecureRandom.hex(3)}@example.com", name: "Theirs", age: 30)
+    ActionAgent.current_account_resolver = ->(_controller) { mine }
+    [ mine, theirs ]
+  end
+
+  def tenant_agent(user)
+    ActionAgent::Agent.create!(name: "Support", agent_class_name: "SupportAgent", provider: "openai", model: "gpt-4o-mini", user_id: user.id)
+  end
+
+  # A policy row written straight to the table, past every check a policy
+  # is saved or activated through.
+  def forced_policy(evaluation)
+    now = Time.current
+    Policy.insert_all([ {
+      evaluation_id: evaluation.id, agent_id: evaluation.agent_id, state: "active", grade_fraction: 1, judge_call_cap: 10,
+      result_cap: 1_000, cap_period: "day", needs_judge: false, trace_agent_class: nil, activated_at: now,
+      created_at: now, updated_at: now
+    } ])
+    Policy.find_by!(evaluation_id: evaluation.id)
+  end
+
+  # --- storing a trace ---------------------------------------------------------
+
+  test "an eligible trace is graded in the background" do
+    post_traces(reply_payload)
+    plain = [ response.status, response.body ]
+    assert_empty auto_job_args
+
+    policy = judged_policy
+    judge = counting_judge
+    trace = nil
+    with_judge(judge) do
+      assert_difference -> { Trace.count } do
+        post_traces(reply_payload)
+      end
+      trace = Trace.order(:id).last
+    end
+
+    assert_equal plain, [ response.status, response.body ], "the response is the one without a policy"
+    assert_equal [ [ trace.id, policy.id ] ], auto_job_args
+    assert_equal 0, Result.count, "nothing is written before the job runs"
+    assert_empty judge.prompts, "the judge is not asked during ingest"
+
+    with_judge(judge) { perform_enqueued_jobs(only: AutoJob) }
+    assert_equal [ "complete", "passed" ], auto_results(trace).sole.then { |result| [ result.status, result.outcome ] }
+    assert_equal 1, judge.prompts.size
+  end
+
+  test "no policy costs one lookup" do
+    trace = loaded(reply_trace)
+
+    sql = statements { assert_nil Trigger.call(trace) }
+    assert_equal 1, sql.size, sql.inspect
+    assert_includes sql.first, Policy.table_name
+
+    trace.agent_class = nil
+    assert_empty statements { assert_nil Trigger.call(trace) }, "no query for a trace with no agent class"
+
+    trace.agent_class = "SupportAgent"
+    without_trace_evaluation_tables do
+      assert_empty statements { assert_nil Trigger.call(trace) }
+    end
+  end
+
+  test "the trigger works in a savepoint inside a caller's transaction" do
+    trace = loaded(reply_trace)
+    assert Trace.connection.transaction_open?, "a transactional test holds a transaction open"
+
+    sql = statements(internal: true) { Trigger.call(trace) }
+    assert_equal 1, sql.count { |statement| statement.start_with?("SAVEPOINT") }, sql.inspect
+  end
+
+  test "ineligible traces are not enqueued" do
+    agent = mirrored_support_agent
+    policy = rules_policy(agent)
+
+    assert_equal [ policy.id ], auto_jobs_during { reply_trace }.map(&:last), "an eligible trace is enqueued"
+    assert_empty auto_jobs_during { reply_trace(status: "ERROR") }, "status ERROR"
+    assert_empty auto_jobs_during { reply_trace(status: "UNSET") }, "status UNSET"
+    assert_empty auto_jobs_during { Trace.ingest_otlp(reply_payload, { "protocol" => "otlp" }) }, "an OTLP first batch"
+    assert_empty auto_jobs_during { reply_trace(awaiting_input: true) }, "awaiting input"
+    tagged = trace_span(SecureRandom.hex(16), "eval.replay", "span", parent: { "span_id" => SecureRandom.hex(8) }, at: Time.current,
+                        attributes: { "eval.run_id" => "run-1" })
+    assert_empty auto_jobs_during { reply_trace(extra_spans: [ tagged ]) }, "eval.run_id on a child span"
+    assert_empty auto_jobs_during { reply_trace(timestamp: 25.hours.ago) }, "25 hours old"
+    assert_empty auto_jobs_during { dashboard_run_trace(agent: agent) }, "a dashboard run"
+
+    control = nil
+    assert_equal 1, auto_jobs_during { control = dashboard_run_trace(agent: agent, service: SUPPORT_SERVICE) }.size,
+                 "the same trace under the application's service name is enqueued"
+    assert_equal [ agent.id, SUPPORT_SERVICE ], [ control.agent_id, control.service_name ]
+  end
+
+  test "a policy grades its own agent's traces only" do
+    observed = support_agent
+    own = rules_policy(observed)
+    assert_empty auto_jobs_during { reply_trace(agent_class: "BillingAgent") }, "a trace of another class"
+    assert_empty auto_jobs_during { reply_trace(action: "title") }, "an observed reply agent does not grade a title trace"
+    assert_equal [ own.id ], auto_jobs_during { reply_trace }.map(&:last)
+    own.transition!("disabled")
+
+    mirrored = rules_policy(mirrored_support_agent, agent_action: "reply")
+    reply = nil
+    assert_equal [ mirrored.id ], auto_jobs_during { reply = reply_trace }.map(&:last)
+    assert_equal observed.id, reply.agent_id, "the registrar attributed the reply trace to the observed record"
+    assert_empty auto_jobs_during { reply_trace(action: "title") }, "the policy names the reply action"
+    mirrored.transition!("disabled")
+
+    named = rules_policy(ActionAgent::Agent.create!(name: "Support", provider: "openai", model: "gpt-4o-mini"))
+    assert_equal [ named.id ], auto_jobs_during { reply_trace }.map(&:last), "an agent named Support owns SupportAgent's traces"
+  end
+
+  test "the sample is applied at the trigger" do
+    policy = rules_policy(mirrored_support_agent, grade_fraction: 0)
+    assert_empty auto_jobs_during { 20.times { reply_trace } }
+
+    policy.update_settings!({ grade_fraction: 1 })
+    assert_equal 20, auto_jobs_during { 20.times { reply_trace } }.size
+
+    policy.update_settings!({ grade_fraction: 0.5 })
+    traces = []
+    enqueued = auto_jobs_during { 40.times { traces << reply_trace } }
+    sampled = traces.select { |trace| policy.samples?(trace) }.map(&:id)
+    assert_equal sampled, enqueued.map(&:first)
+    assert_includes 1..39, sampled.size, "the sample is neither empty nor every trace"
+  end
+
+  test "disabling and pausing stop new grading jobs" do
+    policy = rules_policy
+    policy.transition!("paused")
+    assert_empty auto_jobs_during { reply_trace }, "paused"
+    policy.transition!("disabled")
+    assert_empty auto_jobs_during { reply_trace }, "disabled"
+
+    queued = rules_policy(mirrored_support_agent)
+    trace = reply_trace
+    assert_equal [ [ trace.id, queued.id ] ], auto_job_args.last(1)
+    queued.transition!("disabled")
+    perform_enqueued_jobs(only: AutoJob)
+    assert_equal 0, Result.count, "a job queued while the policy was active writes nothing once it is disabled"
+
+    judged = judged_policy(support_agent, [ CORRECT ])
+    pending = 2.times.map { Result.claim!(trace: loaded(reply_trace), evaluation: judged.evaluation, source: "auto", policy: judged).first }
+    clear_enqueued_jobs
+    judge = counting_judge
+    put "#{API}/evaluations/#{judged.evaluation_id}/trace_policy", params: { policy: { state: "disabled" } }, as: :json
+    assert_response :ok
+    assert_equal pending.map(&:id).sort, grading_job_ids.sort
+
+    with_judge(judge) { perform_enqueued_jobs(only: Job) }
+    assert_equal %w[complete complete], pending.map { |result| result.reload.status }
+    assert_equal %w[policy_inactive policy_inactive], pending.map { |result| rows(result)["correct"].reason }
+    assert_empty judge.prompts, "no judge call after the policy was disabled"
+  end
+
+  test "a cap the loaded counters show reached is not enqueued for" do
+    freeze_time
+    judged = judged_policy(support_agent, [ CORRECT ], judge_call_cap: 5)
+    judged.update_columns(period_started_at: Budget.period_start(judged), period_judge_calls: 5)
+    rules = rules_policy(mirrored_support_agent)
+    rules.update_columns(period_started_at: Budget.period_start(rules), period_judge_calls: 5)
+
+    assert_equal [ rules.id ], auto_jobs_during { reply_trace }.map(&:last), "only the rules-only policy ignores the judge cap"
+
+    rules.update_columns(period_results: rules.result_cap)
+    assert_empty auto_jobs_during { reply_trace }, "nor once the period's results reach the result cap"
+  end
+
+  # --- ingest never fails ------------------------------------------------------
+
+  test "ingest never fails" do
+    rules_policy
+    trace = nil
+    log = logged { Policy.stub(:matching, ->(*) { raise "boom" }) { trace = reply_trace } }
+    assert trace.persisted?
+    assert_equal trace, Trace.find(trace.id)
+    assert_equal 1, log.lines.count { |line| line.start_with?("WARN") && line.include?("boom") }, log
+
+    rules_policy(support_agent, [ CALLS_LOOKUP ])
+    offered = []
+    refusing = lambda do |*args|
+      offered << args
+      raise "queue down"
+    end
+    log = logged { AutoJob.stub(:perform_later, refusing) { trace = reply_trace } }
+    assert Trace.exists?(trace.id), "the trace is stored"
+    assert_equal 2, offered.size, "both matching policies were offered"
+    assert_equal 2, log.lines.count { |line| line.start_with?("WARN") && line.include?("queue down") }, log
+    stored = loaded(trace)
+    assert_empty statements { Trigger.call(stored) }, "the trigger stands down after a failed enqueue"
+    assert_empty auto_job_args
+
+    Trigger.reset!
+    log = logged do
+      AutoJob.stub(:queue_adapter_name, "inline") { 2.times { reply_trace } }
+    end
+    assert_empty auto_job_args, "nothing is enqueued while jobs run inline"
+    assert_equal 0, Result.count, "nothing is performed"
+    assert_equal 1, log.lines.count { |line| line.start_with?("INFO") && line.include?("inline") }, "said once per process"
+  end
+
+  test "every writer of a new trace offers it" do
+    rules_policy(mirrored_support_agent)
+
+    store = ActiveAgent::Telemetry::Configuration.new.tap { |config| config.local_storage = true }.local_store
+    assert_equal 1, auto_jobs_during { store.call(reply_payload, {}) }.size, "the framework's local store"
+
+    ActionAgent.trace_model_class = "TraceGradingTriggerTest::HostTrace"
+    assert_equal 1, auto_jobs_during { post_traces(reply_payload) }.size, "a host's subclass of the trace model"
+    ActionAgent.trace_model_class = nil
+
+    arriving = reply_trace(sdk_info: { "protocol" => "otlp" })
+    late = trace_span(arriving.trace_id, "tool.lookup_order", "tool", parent: arriving.spans.first, at: Time.current)
+    assert_empty auto_jobs_during { arriving.absorb_otlp_spans!([ late ]) }, "later OpenTelemetry spans"
+
+    whole = reply_trace
+    segment = trace_span(whole.trace_id, "SupportAgent.reply", "root", at: 1.minute.from_now, attributes: { "agent.action" => "reply" })
+    assert_empty auto_jobs_during { whole.append_segment!([ segment ]) }, "a resumed run's later segment"
+  end
+
+  # --- one result per trace ------------------------------------------------------
+
+  test "duplicate deliveries give one result" do
+    policy = judged_policy
+    judge = counting_judge
+    payload = reply_payload
+
+    with_judge(judge) { 2.times { post_traces(payload) } }
+    assert_equal 1, auto_job_args.size
+    args = auto_job_args.sole
+
+    with_judge(judge) do
+      perform_enqueued_jobs(only: AutoJob)
+      AutoJob.perform_now(*args)
+    end
+    assert_equal 1, Result.count
+    assert_equal 1, judge.prompts.size
+    assert_equal 1, policy.reload.period_results
+  end
+
+  test "the automatic result names its policy and rubric" do
+    policy = judged_policy
+    trace = reply_trace
+    with_judge(counting_judge) { perform_enqueued_jobs(only: AutoJob) }
+
+    result = auto_results(trace).sole
+    assert_equal [ "auto", policy.evaluation_id, policy.id ], [ result.source, result.evaluation_id, result.policy_id ]
+    assert_equal Grading.digest(policy.evaluation), result.evaluation_digest
+    assert_equal policy.reload.snapshot, result.policy_snapshot
+  end
+
+  test "a trace points to all its results" do
+    policy = rules_policy
+    trace = reply_trace
+    post "#{API}/traces/#{trace.id}/evaluations", params: { evaluation_id: policy.evaluation_id }, as: :json
+    assert_response :accepted
+    perform_enqueued_jobs
+
+    get "#{API}/traces/#{trace.id}/evaluations"
+    assert_response :ok
+    listed = response.parsed_body["results"]
+    assert_equal Result.where(telemetry_trace_id: trace.id).pluck(:id).sort, listed.map { |row| row["id"] }.sort
+    assert_equal %w[auto manual], listed.map { |row| row["source"] }.sort
+  end
+
+  # --- the job -------------------------------------------------------------------
+
+  test "the job checks again" do
+    policy = rules_policy(mirrored_support_agent)
+    trace = reply_trace
+    AutoJob.perform_now(trace.id, policy.id)
+    assert_equal 1, auto_results(trace).count, "control: a job for an eligible trace grades it"
+    Result.delete_all
+
+    Grading.stub(:available?, false) { AutoJob.perform_now(trace.id, policy.id) }
+    assert_equal 0, Result.count, "the tables are not available"
+
+    errored = reply_trace(status: "ERROR")
+    AutoJob.perform_now(errored.id, policy.id)
+    waiting = reply_trace(awaiting_input: true)
+    AutoJob.perform_now(waiting.id, policy.id)
+    assert_equal 0, Result.count, "an ERROR trace and a trace awaiting input"
+
+    policy.transition!("paused")
+    AutoJob.perform_now(trace.id, policy.id)
+    assert_equal 0, Result.count, "the policy is paused"
+    policy.transition!("active")
+
+    policy.agent.update!(agent_class_name: "BillingAgent")
+    AutoJob.perform_now(trace.id, policy.id)
+    assert_equal 0, Result.count, "the trace's class no longer matches the agent"
+    policy.agent.update!(agent_class_name: "SupportAgent")
+
+    gone = reply_trace
+    Trace.where(id: gone.id).delete_all
+    AutoJob.perform_now(gone.id, policy.id)
+    assert_equal 0, Result.count, "the trace was deleted"
+
+    policy.destroy!
+    AutoJob.perform_now(trace.id, policy.id)
+    assert_equal 0, Result.count, "the policy is gone"
+
+    judge_trace = reply_trace(agent_class: ActionAgent::EvaluationRunnerService::JUDGE_AGENT_NAME, action: "score")
+    judge_agent = ActionAgent::Agent.find(loaded(judge_trace).agent_id)
+    forced = forced_policy(support_evaluation(judge_agent, [ ANSWERS ]))
+    AutoJob.perform_now(judge_trace.id, forced.id)
+    assert_equal 0, Result.count, "the judge's own trace"
+  end
+
+  test "the job brings what its policy matches on up to date" do
+    policy = judged_policy(mirrored_support_agent)
+    assert_equal [ "SupportAgent", true ], [ policy.trace_agent_class, policy.needs_judge ]
+    trace = reply_trace
+
+    policy.agent.update!(agent_class_name: "BillingAgent")
+    policy.evaluation.update!(criteria: [ ANSWERS ], judge_kind: "rules")
+    AutoJob.perform_now(trace.id, policy.id)
+
+    policy.reload
+    assert_equal [ "BillingAgent", false ], [ policy.trace_agent_class, policy.needs_judge ]
+    assert_equal 0, Result.count, "the trace's class no longer matches the agent"
+  end
+
+  test "a trace not yet committed is tried once more" do
+    freeze_time
+    policy = rules_policy
+    missing = Trace.maximum(:id).to_i + 1_000
+
+    AutoJob.perform_now(missing, policy.id)
+    assert_enqueued_with(job: AutoJob, args: [ missing, policy.id, true ], at: 30.seconds.from_now)
+    assert_equal 1, auto_job_args.size
+
+    AutoJob.perform_now(missing, policy.id, true)
+    assert_equal 1, auto_job_args.size, "the second try does not enqueue again"
+    assert_equal 0, Result.count
+  end
+
+  test "a policy that cannot grade is paused, not run" do
+    rules = rules_policy(mirrored_support_agent)
+    trace = reply_trace
+    rules.evaluation.archive!
+    perform_enqueued_jobs(only: AutoJob)
+    assert_equal 0, auto_results(trace).count
+    assert_equal [ "paused", "evaluation_incompatible" ], rules.reload.then { |row| [ row.state, row.pause_reason ] }
+    assert_empty auto_jobs_during { reply_trace }, "a paused policy enqueues nothing"
+
+    judged = judged_policy(support_agent, [ CORRECT ])
+    trace = reply_trace
+    assert_equal [ judged.id ], auto_job_args.map(&:last).last(1)
+    ActiveAgent.stub(:configuration, {}) { perform_enqueued_jobs(only: AutoJob) }
+    assert_equal 0, auto_results(trace).count
+    assert_equal [ "paused", "judge_unavailable" ], judged.reload.then { |row| [ row.state, row.pause_reason ] }
+    assert_empty auto_jobs_during { reply_trace }, "a paused policy enqueues nothing"
+  end
+
+  test "the result cap bounds the results of a period" do
+    policy = rules_policy(support_agent, result_cap: 2)
+    traces = 3.times.map { reply_trace }
+    assert_equal 3, auto_job_args.size, "the loaded counters show room for each"
+
+    perform_enqueued_jobs(only: AutoJob)
+    assert_equal 2, Result.count
+    assert_equal 2, policy.reload.period_results
+
+    graded = traces.find { |trace| auto_results(trace).exists? }
+    AutoJob.perform_now(graded.id, policy.id)
+    assert_equal 2, policy.reload.period_results, "a trace that has its result reserves nothing"
+  end
+
+  test "the sweep finishes stuck results" do
+    policy = rules_policy
+    stuck = Result.claim!(trace: loaded(reply_trace), evaluation: policy.evaluation, source: "auto", policy: policy).first
+    recent = Result.claim!(trace: loaded(reply_trace), evaluation: policy.evaluation, source: "auto", policy: policy).first
+    stuck.update_columns(updated_at: 10.minutes.ago)
+    recent.update_columns(updated_at: 1.minute.ago)
+    trace = reply_trace
+    clear_enqueued_jobs
+
+    AutoJob.perform_now(trace.id, policy.id)
+    assert_equal "complete", auto_results(trace).sole.status
+    assert_equal [ stuck.id ], grading_job_ids
+  end
+
+  # --- scope ---------------------------------------------------------------------
+
+  test "another tenant's trace is not graded" do
+    mine, theirs = two_tenants
+    my_policy = rules_policy(tenant_agent(mine))
+    their_policy = rules_policy(tenant_agent(theirs))
+
+    trace = nil
+    assert_equal [ my_policy.id ], auto_jobs_during { trace = reply_trace(service: "tenant-#{mine.id}") }.map(&:last)
+
+    AutoJob.perform_now(trace.id, their_policy.id)
+    assert_equal 0, Result.count, "another tenant's policy does not grade the trace"
+    AutoJob.perform_now(trace.id, my_policy.id)
+    assert_equal [ my_policy.id ], Result.pluck(:policy_id)
+  end
+
+  test "an incoming judge trace is not graded" do
+    rules_policy(support_agent, agent_action: "reply")
+    judge_class = ActionAgent::EvaluationRunnerService::JUDGE_AGENT_NAME
+    judge_trace = nil
+    assert_empty auto_jobs_during { judge_trace = reply_trace(agent_class: judge_class, action: "score") }
+
+    judge_agent = ActionAgent::Agent.find(loaded(judge_trace).agent_id)
+    assert_equal judge_class, judge_agent.reported_agent_class
+    evaluation = support_evaluation(judge_agent, [ ANSWERS ])
+    forced_policy(support_evaluation(judge_agent, [ ANSWERS ]))
+    assert_empty auto_jobs_during { reply_trace(agent_class: judge_class, action: "score") },
+                 "not even with an active policy row forced onto the judge's agent"
+
+    put "#{API}/evaluations/#{evaluation.id}/trace_policy", params: { policy: { state: "active", grade_fraction: 1, **CONSENT } }, as: :json
+    assert_response :unprocessable_entity
+    assert_equal [ "incompatible", "judge_agent" ], response.parsed_body.values_at("code", "detail")
+  end
+
+  # --- retry ---------------------------------------------------------------------
+
+  test "a retried automatic result asks only what may come out differently" do
+    travel_to Time.utc(2026, 12, 1, 9, 0, 0)
+    policy = judged_policy(support_agent, [ CORRECT, POLITE ], judge_call_cap: 1)
+    post_traces(reply_payload)
+    with_judge(counting_judge(raises: JudgeDown)) { perform_enqueued_jobs(only: AutoJob) }
+    result = Result.find_by!(policy_id: policy.id)
+    before = rows(result)
+    assert_equal [ "judge_error", "judge_call_failed" ], [ before["correct"].state, before["correct"].reason ]
+    assert_equal [ "unscorable", "budget_exhausted" ], [ before["polite"].state, before["polite"].reason ]
+
+    travel 1.day
+    judge = counting_judge
+    post "#{API}/trace_evaluations/#{result.id}/retry", as: :json
+    assert_response :accepted
+    with_judge(judge) { perform_enqueued_jobs(only: Job) }
+
+    after = rows(result)
+    assert_equal 1, judge.prompts.size, "only the judge_error criterion was asked again"
+    assert_includes judge.prompts.sole, CORRECT["config"]["prompt"]
+    assert_equal "passed", after["correct"].state
+    assert_equal before["polite"].attributes, after["polite"].attributes, "the budget_exhausted row is unchanged"
+  end
+
+  # --- an install without the tables ---------------------------------------------
+
+  test "an install that has not migrated stores traces as before" do
+    post_traces(reply_payload)
+    plain = [ response.status, response.body ]
+    Trace.delete_all
+
+    without_trace_evaluation_tables do
+      post_traces(reply_payload)
+      assert_equal plain, [ response.status, response.body ], "the response is the one with the tables"
+    end
+    assert_equal 1, Trace.count
+    assert_empty auto_job_args
+  end
+
+  test "readiness says whether stored traces reach the trigger" do
+    evaluation = support_evaluation(support_agent, [ ANSWERS ])
+    get "#{API}/evaluations/#{evaluation.id}/trace_policy"
+    assert_equal true, response.parsed_body.dig("readiness", "trigger_installed")
+
+    ActionAgent.trace_model_class = "TraceGradingTriggerTest::HostTrace"
+    assert_equal true, ActionAgent::TraceEvaluationSerializer.readiness(evaluation, nil)[:trigger_installed]
+    ActionAgent.trace_model_class = "TraceGradingTriggerTest::ForeignTrace"
+    assert_equal false, ActionAgent::TraceEvaluationSerializer.readiness(evaluation, nil)[:trigger_installed]
+  end
+end
+
+# The trigger outside any transaction a caller holds.
+class TraceGradingTriggerOutsideTransactionTest < ActiveSupport::TestCase
+  self.use_transactional_tests = false
+
+  setup { ActionAgent::TraceGrading::Trigger.reset! }
+
+  test "the trigger takes no savepoint when no transaction is open" do
+    assert_not ActionAgent::TelemetryTrace.connection.transaction_open?
+    sql = []
+    callback = ->(*, payload) { sql << payload[:sql] unless payload[:name] == "SCHEMA" }
+    ActiveSupport::Notifications.subscribed(callback, "sql.active_record") do
+      ActionAgent::TraceGrading::Trigger.call(ActionAgent::TelemetryTrace.new(agent_class: "SupportAgent", agent_id: 1))
+    end
+
+    assert_empty sql.select { |statement| statement.start_with?("SAVEPOINT") }, sql.inspect
+    assert_equal 1, sql.count { |statement| statement.include?(ActionAgent::TraceEvaluationPolicy.table_name) }, "the lookup still ran"
+  end
+end

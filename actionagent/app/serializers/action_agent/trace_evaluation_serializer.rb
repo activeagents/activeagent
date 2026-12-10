@@ -186,7 +186,9 @@ module ActionAgent
     # `actions` and `recent_reported` come from one read of the agent's
     # RECENT_TRACES newest traces, by id: their distinct actions (at most
     # RECENT_ACTIONS), and how many of them an application reported (not
-    # the dashboard's own runs) with status OK.
+    # the dashboard's own runs) with status OK. `trigger_installed` says
+    # whether the install's trace model inherits from TelemetryTrace: only
+    # its traces are offered to automatic grading as they are stored.
     #
     # @return [Hash]
     def readiness(evaluation, policy)
@@ -203,6 +205,7 @@ module ActionAgent
         recent_reported: rows.count { |_action, service, status| status == "OK" && service != AgentExecutionService::SERVICE_NAME },
         inline_queue: TraceEvaluationPolicy.inline_queue?,
         open_ingest: TraceEvaluationPolicy.open_ingest?,
+        trigger_installed: (ActionAgent.trace_model <= ActionAgent::TelemetryTrace) || false,
         match_stale: policy ? policy.match_stale? : false
       }
     end

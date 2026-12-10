@@ -1,0 +1,109 @@
+# frozen_string_literal: true
+
+module ActionAgent
+  module TraceGrading
+    # Offers a trace that was just stored to the active policies that cover
+    # it: for each, an AutoTraceEvaluationJob is enqueued, and the job does
+    # the grading.
+    #
+    # It runs inside trace ingest, so it must never slow ingest down or make
+    # it fail. It writes nothing and calls no provider. A trace with no agent
+    # class costs no query, and one no active policy matches costs one
+    # indexed lookup: that is all an install without a policy ever pays.
+    # Whatever goes wrong is logged and swallowed. When an enqueue raises
+    # (the queue backend is down, in practice), no trace is offered for
+    # ENQUEUE_BACKOFF seconds, so the failure is paid for once rather than
+    # once per trace.
+    module Trigger
+      # Seconds the trigger stands down after an enqueue raised.
+      ENQUEUE_BACKOFF = 30
+
+      class << self
+        # Enqueues an AutoTraceEvaluationJob for +trace+ and each active
+        # policy that grades it: the trace is eligible (Eligibility.reason),
+        # the policy covers it (TraceEvaluationPolicy#covers?) and its
+        # loaded counters show no cap reached (Budget.exhausted).
+        #
+        # Nothing is enqueued while jobs run inline, since grading would
+        # then run inside ingest. On a multi-tenant install a class name can
+        # belong to several tenants, so each matched policy is first
+        # confirmed against its own tenant's traces.
+        #
+        # @param trace [TelemetryTrace] a stored trace, already attributed
+        # @return [nil]
+        def call(trace)
+          # First, before any query: .matching would compare a nil class.
+          return if trace.agent_class.blank?
+          return if backing_off?
+
+          policies = guarded do
+            next [] unless TraceEvaluationPolicy.table_exists?
+
+            found = TraceEvaluationPolicy.matching(trace).to_a
+            next [] if found.empty?
+            next [] if inline_queue?
+            next [] if Eligibility.reason(trace)
+
+            found
+          end
+          policies.each { |policy| offer(trace, policy) }
+          nil
+        rescue StandardError => e
+          Rails.logger.warn("[ActionAgent] trace grading trigger skipped: #{e.class}: #{e.message}")
+          nil
+        end
+
+        # Forgets a failed enqueue and the note about inline jobs, as a
+        # process that just started would.
+        def reset!
+          @failed_at = nil
+          @inline_noted = false
+        end
+
+        private
+
+        def offer(trace, policy)
+          guarded do
+            next unless policy.covers?(trace)
+            next if Budget.exhausted(policy)
+            next if ActionAgent.multi_tenant? && TraceGrading.trace_for(policy.evaluation, trace.id).nil?
+
+            AutoTraceEvaluationJob.perform_later(trace.id, policy.id)
+          end
+        rescue StandardError => e
+          @failed_at = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          Rails.logger.warn("[ActionAgent] trace grading enqueue failed: #{e.class}: #{e.message}")
+        end
+
+        # A caller may hold a transaction open (the sample data is seeded
+        # inside one). A failed statement would leave that transaction
+        # unusable on PostgreSQL even though Ruby rescued the error, so the
+        # work runs in a savepoint then.
+        def guarded(&block)
+          if TraceEvaluationPolicy.connection.transaction_open?
+            TraceEvaluationPolicy.transaction(requires_new: true, &block)
+          else
+            block.call
+          end
+        end
+
+        # Whether an enqueue raised less than ENQUEUE_BACKOFF seconds ago.
+        def backing_off?
+          @failed_at.present? && Process.clock_gettime(Process::CLOCK_MONOTONIC) - @failed_at < ENQUEUE_BACKOFF
+        end
+
+        # Whether grading jobs would run inline, inside ingest. Said once
+        # per process in the log, since it explains why nothing is graded.
+        def inline_queue?
+          return false unless AutoTraceEvaluationJob.queue_adapter_name.to_s == "inline"
+
+          unless @inline_noted
+            @inline_noted = true
+            Rails.logger.info("[ActionAgent] trace grading skipped: jobs run inline, so grading would run inside trace ingest")
+          end
+          true
+        end
+      end
+    end
+  end
+end

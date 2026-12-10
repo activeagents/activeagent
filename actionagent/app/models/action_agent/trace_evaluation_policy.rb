@@ -100,6 +100,20 @@ module ActionAgent
       trace_agent_class != agent_trace_class
     end
 
+    # Copies what a trace is matched on (the agent and the class its traces
+    # carry) and whether the evaluation asks the judge from the evaluation
+    # again, and writes the columns that changed, and nothing else.
+    #
+    # @return [Boolean] whether anything changed
+    def refresh_match!
+      copy_from_evaluation
+      changed = changes_to_save.slice("agent_id", "trace_agent_class", "needs_judge").transform_values(&:last)
+      return false if changed.empty?
+
+      update_columns(changed)
+      true
+    end
+
     # The settings a result created under this policy keeps, as they are now.
     #
     # @return [Hash] JSON-safe; the decimals are strings
