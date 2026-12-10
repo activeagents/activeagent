@@ -84,17 +84,17 @@ module ActionAgent
       # When llm spans carry answers, as a trace with one llm span per model
       # call does, the model call that started last decides: an earlier
       # call's text is not the answer of a trace whose last call failed or
-      # said nothing. A call's answer is on its own llm span, else on the
-      # latest llm span nested in it (#model_call_spans). Only when no llm
-      # span carries one is the root's read, where the adapter family
-      # writes it.
+      # said nothing. Within that call the request that started last
+      # decides in the same way, unless a span wrapping it carries the
+      # answer itself (#model_call_spans). Only when no llm span carries one
+      # is the root's read, where the adapter family writes it.
       #
       # @return [Value]
       def answer
         @answer ||= safely(ABSENT) do
           call = model_call_spans
           found = if latest_on(llm_spans, ANSWER_KEYS)
-            latest_on(call.first(1), ANSWER_KEYS) || latest_on(call, ANSWER_KEYS)
+            latest_on(call.last(1), ANSWER_KEYS)
           else
             latest_on(generation_spans, ANSWER_KEYS)
           end
@@ -243,23 +243,32 @@ module ActionAgent
         spans.select { |span| span["type"] == "llm" }
       end
 
-      # The llm spans of the model call that started last, its own span
-      # first, or none. Two instrumentations often cover one model call (a
-      # framework's llm span around the provider SDK's), so an llm span
-      # under another llm span is part of that call, not a later one. Of
-      # the llm spans with no llm span above them, the one that started last
-      # is the call, and the llm spans beneath it through llm spans alone
-      # belong to it. An llm span reached through another kind of span (an
-      # agent a tool ran) is neither.
+      # The llm spans from the model call that started last down to the
+      # request that decides its answer, outermost first, or none. An llm
+      # span under another llm span is part of that call, not a later one:
+      # two instrumentations often cover one request (a framework's llm span
+      # around the provider SDK's), and a call that called a tool makes a
+      # request before the tool and another after it. Of the llm spans with
+      # no llm span above them, the one that started last is the call.
+      # Going down, a span that carries an answer decides (the wrapping span
+      # records the request's final answer); otherwise, of the llm spans
+      # directly beneath it, the one that started last is followed, so a
+      # request that failed or said nothing is not covered by an earlier
+      # request's text. An llm span reached through another kind of span
+      # (an agent a tool ran) is not part of the call.
       def model_call_spans
         calls = llm_spans.reject { |span| ancestors(span).any? { |above| above["type"] == "llm" } }
         call = latest_of(calls.presence || llm_spans)
         return [] unless call
 
-        nested = llm_spans.select do |span|
-          ancestors(span).take_while { |above| above["type"] == "llm" }.any? { |above| above.equal?(call) }
+        path = [ call ]
+        until latest_on(path.last(1), ANSWER_KEYS)
+          inner = latest_of(llm_spans.select { |span| ancestors(span).first.equal?(path.last) })
+          break if inner.nil? || path.any? { |seen| seen.equal?(inner) }
+
+          path << inner
         end
-        [ call, *nested ]
+        path
       end
 
       # The spans above +span+, nearest first, following parent_span_id
@@ -324,7 +333,8 @@ module ActionAgent
       # The answer when no generation span carries one: empty when the trace
       # shows an answer would have been stored, otherwise absent with the
       # first cause that explains why none was. The latest model call
-      # failed when any of its llm spans (+call+) is not OK.
+      # failed when the request that decides it, or a span wrapping that
+      # request (+call+), is not OK; a request it retried does not count.
       def missing_answer(call)
         return Value.new("absent", nil, nil, "capture_off") unless capture?
         return Value.new("absent", nil, nil, "not_stored_by_dashboard_runs") if dashboard_run?

@@ -82,7 +82,9 @@ module ActionAgent
         # The sum is kept at the column's six decimal places, so the cap
         # compared in CALL_ROOM is the cost the row reads back.
         #
-        # @param period [Time] the period_start the call was reserved in
+        # @param period [Time] the period_start worked out when the call was
+        #   reserved; the cost is recorded when the row's period is this one
+        #   or a later one
         # @param cost [Numeric, nil] USD
         def settle(policy, period:, cost:)
           scope = TraceEvaluationPolicy.where(id: policy.id).where("period_started_at >= ?", period)

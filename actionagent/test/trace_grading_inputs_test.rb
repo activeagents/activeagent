@@ -120,6 +120,32 @@ class TraceGradingInputsTest < ActiveSupport::TestCase
     assert_equal Inputs::Value.new("empty", nil, 0, nil), nested_in.call(reply_payload(answer: nil)).answer
   end
 
+  test "within one model call the request that started last decides" do
+    # An outer llm span that carries no answer, with two requests nested in
+    # it: the first before the tool call, the second after it.
+    requests_in = lambda do |payload, first, second|
+      outer = payload["spans"].find { |span| span["type"] == "llm" }
+      started = Time.zone.parse(outer["start_time"])
+      [ [ first, 0.001 ], [ second, 0.3 ] ].each do |(options, offset)|
+        request = extra_span("llm.chat", "llm", at: started + offset, **options)
+        payload["spans"] << request.merge("parent_span_id" => outer["span_id"]).deep_stringify_keys
+      end
+      inputs(store_payload(payload, {}))
+    end
+    preamble = { attributes: { "llm.output.message" => "Let me look that order up for you." } }
+
+    failed_last = requests_in.call(reply_payload(answer: nil, status: "ERROR", llm_status: "ERROR"), preamble, { status: "ERROR" })
+    assert_equal Inputs::Value.new("absent", nil, nil, "generation_failed"), failed_last.answer,
+                 "an earlier request's preamble is not the answer of a call whose last request failed"
+
+    retried = requests_in.call(reply_payload(answer: nil), { status: "ERROR" }, {})
+    assert_equal Inputs::Value.new("empty", nil, 0, nil), retried.answer,
+                 "a request that failed before the one that decides does not make the call failed"
+
+    answered = requests_in.call(reply_payload(answer: nil), preamble, { attributes: { "llm.output.message" => ANSWER } })
+    assert_equal Inputs::Value.new("present", ANSWER, ANSWER.length, nil), answered.answer
+  end
+
   test "what a capture-off trace still shows" do
     read = inputs(reply_trace(capture: false))
     report = read.report

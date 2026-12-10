@@ -311,6 +311,9 @@ class McpTraceEvaluationToolsTest < ActionDispatch::IntegrationTest
     traces.each { |trace| structured(call_tool("traces_evaluate", { trace_id: trace.id, evaluation_id: evaluation.id })) }
     structured(call_tool("traces_evaluate", { trace_id: traces.first.id, evaluation_id: other.id }))
     perform_enqueued_jobs
+    # Both reports end their coverage window at the current time, which
+    # has to be after the policy was enabled for the window to be open.
+    travel_to 1.second.from_now
     today = Time.current.utc.to_date.iso8601
 
     get "/activeagents/api/trace_evaluations", params: { from: today, to: today }
@@ -323,6 +326,7 @@ class McpTraceEvaluationToolsTest < ActionDispatch::IntegrationTest
     end
     assert_equal 4, tool.dig("sources", "manual", "total")
     assert_equal 1, tool["coverage"].size
+    assert_not_nil tool.dig("coverage", 0, "window"), "the coverage compared is a real window"
     assert_equal api["rows"].map { |row| row["id"] }, tool["rows"].map { |row| row["id"] }
 
     narrowed = structured(call_tool("trace_evaluations_report", { from: today, to: today, evaluation_id: other.id }))

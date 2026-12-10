@@ -27,7 +27,8 @@ module ActionAgent
         # Nothing is enqueued while jobs run inline, since grading would
         # then run inside ingest. On a multi-tenant install a class name can
         # belong to several tenants, so the matched policies are first
-        # confirmed against their own tenant's traces (#in_own_tenant).
+        # confirmed against their own tenant's traces, and the policies of
+        # every tenant whose traces hold the trace are kept (#in_own_tenant).
         #
         # @param trace [TelemetryTrace] a stored trace, already attributed
         # @return [nil]
@@ -87,13 +88,15 @@ module ActionAgent
           end
         end
 
-        # The +policies+ of the one tenant whose traces hold +trace+.
+        # The +policies+ of every tenant whose traces hold +trace+.
         #
         # Matching already applied each policy's agent; what is left to ask
         # is whose traces this is. The policies are grouped by their
         # agent's tenant, so a trace costs one lookup per tenant with a
-        # policy on its class rather than one per policy, and the search
-        # stops at the first tenant that holds it.
+        # policy on its class rather than one per policy. Every tenant is
+        # asked: a host's tenant scopes may overlap (a parent account whose
+        # traces include its child accounts'), and then each of them grades
+        # the trace with its own policies.
         def in_own_tenant(trace, policies)
           return policies if policies.empty?
 
@@ -101,10 +104,9 @@ module ActionAgent
           policies = policies.select { |policy| policy.evaluation&.agent }
           owners = owners_of(policies.map { |policy| policy.evaluation.agent })
           tenants = policies.group_by { |policy| ActionAgent.tenant_for(owners[policy.evaluation.agent_id]) }
-          tenants.each do |tenant, held|
-            return held if ActionAgent.trace_model.for_account(tenant).exists?(id: trace.id)
+          tenants.flat_map do |tenant, held|
+            ActionAgent.trace_model.for_account(tenant).exists?(id: trace.id) ? held : []
           end
-          []
         end
 
         # Each agent's owner by agent id, as Agent#owner reads it, in one

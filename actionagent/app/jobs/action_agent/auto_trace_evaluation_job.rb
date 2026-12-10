@@ -96,13 +96,11 @@ module ActionAgent
     end
 
     # Enqueues grading for up to TraceGrading::SWEEP_LIMIT of the policy's
-    # results that never completed, hold no live lease and have not changed
-    # for a lease's length: their job was lost or stopped.
+    # stalled results (TraceEvaluationResult.stalled): they never completed,
+    # hold no live lease and have not changed for a lease's length, so their
+    # job was lost or stopped.
     def sweep(policy, except:)
-      now = Time.current
-      TraceEvaluationResult.where(policy_id: policy.id, status: %w[pending running]).where.not(id: except)
-        .where("lease_expires_at IS NULL OR lease_expires_at < ?", now)
-        .where(updated_at: ...(now - TraceGrading::LEASE))
+      TraceEvaluationResult.stalled.where(policy_id: policy.id).where.not(id: except)
         .order(:updated_at).limit(TraceGrading::SWEEP_LIMIT).pluck(:id)
         .each { |id| TraceEvaluationJob.perform_later(id) }
     end

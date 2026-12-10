@@ -104,6 +104,8 @@ module ActionAgent
     # waited in the queue that long. A claim, a release and every write of a
     # grade touch `updated_at`, so a result whose job raised and waits
     # TraceEvaluationJob::RETRY_WAIT for its next try is not among them.
+    # The automatic job's sweep and a repeat grade request both enqueue
+    # these again.
     def self.stalled(now = Time.current)
       where(status: %w[pending running])
         .where("lease_expires_at IS NULL OR lease_expires_at <= ?", now)

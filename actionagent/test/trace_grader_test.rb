@@ -1062,6 +1062,18 @@ class TraceGraderTest < ActiveSupport::TestCase
     end
   end
 
+  test "a result's judge cost is stored at the column's six decimal places" do
+    concise = { "key" => "concise", "type" => "llm_judge", "config" => { "prompt" => "Is the answer concise?" } }
+    result, = auto_result([ CORRECT, POLITE, concise ])
+    with_judge(counting_judge(input_tokens: 120, output_tokens: 8)) { Grader.call(result) }
+
+    cost = ActionAgent::ModelPricing.estimate(model: "claude-haiku-4-5", provider: :anthropic, input_tokens: 120, output_tokens: 8)
+    total = (cost.to_d * 3).round(6)
+    assert_not_equal total.to_f, cost.to_f + cost.to_f + cost.to_f, "three of this cost do not add up exactly in floating point"
+    stored = Result.connection.select_value("SELECT judge_cost_usd FROM #{Result.quoted_table_name} WHERE id = #{result.id}")
+    assert_equal total, BigDecimal(stored.to_s), "the stored sum carries nothing past the column's scale"
+  end
+
   private
 
   # Installs generation instrumentation on +agent_class+ alone, a judge

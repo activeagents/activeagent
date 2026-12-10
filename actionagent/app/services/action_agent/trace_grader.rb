@@ -617,7 +617,8 @@ module ActionAgent
     # cost is settled on the policy's period as well. A call that raised
     # reported no usage, though the provider may have billed it (a timeout
     # after the answer was generated), so it is an unpriced call: its cost
-    # is unknown, and a cost cap closes on it.
+    # is unknown, and a cost cap closes on it. The cost is summed at the
+    # column's six decimal places, as Budget.settle sums the period's.
     #
     # @return [String, nil] the model the call is recorded under
     def record_call!(response, input_tokens, output_tokens, period)
@@ -635,7 +636,7 @@ module ActionAgent
         values.push(input_tokens, output_tokens)
       end
       if cost
-        sets << "judge_cost_usd = COALESCE(judge_cost_usd, 0) + ?"
+        sets << "judge_cost_usd = ROUND(COALESCE(judge_cost_usd, 0) + ?, 6)"
         values << cost.to_d
       else
         sets << "judge_unpriced_calls = judge_unpriced_calls + 1"

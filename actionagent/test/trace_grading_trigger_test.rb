@@ -503,9 +503,13 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     assert_equal [ "active", nil, observed_reserved ], observed.reload.then { |row| [ row.state, row.pause_reason, row.period_results ] },
                  "the judge's trace takes nothing from the budget and leaves the policy active"
 
+    # A trace whose result is already claimed takes nothing from the budget,
+    # so the budget's own check for an active policy is not what stops it.
+    held = Result.claim!(trace: loaded(trace), evaluation: policy.evaluation, source: "auto", policy: policy).first
     policy.transition!("paused")
     AutoJob.perform_now(trace.id, policy.id)
-    assert_equal 0, Result.count, "the policy is paused"
+    assert_not held.reload.complete?, "the policy is paused"
+    Result.delete_all
     policy.transition!("active")
 
     policy.agent.update!(agent_class_name: "BillingAgent")
@@ -680,6 +684,22 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     assert_equal [ stuck.id ], grading_job_ids
   end
 
+  test "the sweep picks up the results a repeat request would enqueue again" do
+    freeze_time
+    policy = rules_policy
+    claim = -> { Result.claim!(trace: loaded(reply_trace), evaluation: policy.evaluation, source: "auto", policy: policy).first }
+    expired = claim.call
+    held = claim.call
+    expired.update_columns(status: "running", lease_expires_at: Time.current, updated_at: 10.minutes.ago)
+    held.update_columns(status: "running", lease_expires_at: 1.second.from_now, updated_at: 10.minutes.ago)
+    trace = reply_trace
+    clear_enqueued_jobs
+
+    AutoJob.perform_now(trace.id, policy.id)
+    assert_equal [ expired.id ], grading_job_ids, "a lease that ends now holds the result no longer"
+    assert_equal [ expired.id ], Result.stalled.where(policy_id: policy.id).pluck(:id)
+  end
+
   test "a result whose grading raised is handed to a grading job" do
     freeze_time
     policy = rules_policy
@@ -718,6 +738,24 @@ class TraceGradingTriggerTest < ActionDispatch::IntegrationTest
     assert_equal 0, Result.count, "another tenant's policy does not grade the trace"
     AutoJob.perform_now(trace.id, my_policy.id)
     assert_equal [ my_policy.id ], Result.pluck(:policy_id)
+  end
+
+  test "a trace that several tenants' traces hold is offered to each of their policies" do
+    parent, child = two_tenants
+    parent_policy = rules_policy(tenant_agent(parent))
+    child_policy = rules_policy(tenant_agent(child))
+    # The parent's traces hold its child's as well.
+    nested = ->(account) { TenantTrace.where(service_name: [ "tenant-#{account&.id}", *("tenant-#{child.id}" if account&.id == parent.id) ]) }
+
+    TenantTrace.stub(:for_account, nested) do
+      trace = nil
+      jobs = auto_jobs_during { trace = reply_trace(service: "tenant-#{child.id}") }
+      assert_equal [ [ trace.id, child_policy.id ], [ trace.id, parent_policy.id ] ].sort, jobs.sort
+
+      parent_only = nil
+      jobs = auto_jobs_during { parent_only = reply_trace(service: "tenant-#{parent.id}") }
+      assert_equal [ [ parent_only.id, parent_policy.id ] ], jobs, "the child's traces do not hold the parent's"
+    end
   end
 
   test "other tenants' policies cost a trace one lookup per tenant" do
