@@ -142,6 +142,11 @@ module ActionAgent
   #                           subject is its first session)
   #   :manage_recordings      delete a session recording
   #   :replace_scenarios      replace or merge an evaluation's scenarios
+  #   :evaluate_trace         grade a saved trace with an evaluation, or retry
+  #                           a result (the subject is the trace)
+  #   :manage_evaluation_policies
+  #                           create, change, enable, pause or disable an
+  #                           evaluation's trace grading policy
   PERMISSION_ACTIONS = %i[
     manage_credentials
     manage_github
@@ -153,6 +158,8 @@ module ActionAgent
     chat_code_session
     manage_recordings
     replace_scenarios
+    evaluate_trace
+    manage_evaluation_policies
   ].freeze
 
   class << self

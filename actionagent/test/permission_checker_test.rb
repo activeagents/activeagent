@@ -29,6 +29,7 @@ class PermissionCheckerTest < ActionDispatch::IntegrationTest
     assert_equal %i[
       manage_credentials manage_github manage_api_keys publish_pull_request answer_input_request
       manage_project_secrets take_over_browser chat_code_session manage_recordings replace_scenarios
+      evaluate_trace manage_evaluation_policies
     ], ActionAgent::PERMISSION_ACTIONS
   end
 

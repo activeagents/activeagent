@@ -30,7 +30,13 @@ module ActionAgent
     ].freeze
     # Scored from the agent's telemetry traces (aggregate, not per-sample).
     TELEMETRY_CRITERION_TYPES = %w[trace_error_rate trace_latency].freeze
-    CRITERION_TYPES = (RULE_CRITERION_TYPES + TELEMETRY_CRITERION_TYPES + %w[llm_judge]).freeze
+    # Scored from one saved trace's tool spans, when a trace is graded.
+    TRACE_CRITERION_TYPES = %w[tool_called].freeze
+    CRITERION_TYPES = (RULE_CRITERION_TYPES + TELEMETRY_CRITERION_TYPES + TRACE_CRITERION_TYPES + %w[llm_judge]).freeze
+
+    # What #run! records on an evaluation a generation-sampling run has
+    # nothing to score for.
+    TRACE_ONLY_RUN_MESSAGE = "This evaluation's criteria are scored on saved traces. Open a trace and choose Evaluate."
 
     validates :name, presence: true, uniqueness: { scope: :agent_id }
     validates :judge_kind, inclusion: { in: JUDGE_KINDS }
@@ -145,6 +151,16 @@ module ActionAgent
     # its scenarios (`scenario_ids`, `keys`, `group`) and/or to specific
     # `models`; it is ignored by a generation-sampling evaluation.
     def run!(run: nil, **selection)
+      # Criteria scored from a saved trace have nothing to score in a sample
+      # of recorded generations, so an evaluation made only of them records
+      # a failed run that says where it is scored, in the shape the sampling
+      # runner gives a run it cannot score. A failed run never becomes the
+      # headline, and like every new run this one brings an archived
+      # evaluation back (EvaluationRun's after_create).
+      if run.nil? && trace_only?
+        return evaluation_runs.create!(status: :failed, error_message: TRACE_ONLY_RUN_MESSAGE, completed_at: Time.current)
+      end
+
       # A run created ahead of time (run_later!) is the scenario runner's even
       # if the suite has since lost its scenarios: it fails that run with
       # "No scenarios selected" rather than leaving it pending forever.
@@ -287,6 +303,15 @@ module ActionAgent
       { prompt: attrs["prompt"], group: attrs["group"], notes: attrs["notes"], expectations: attrs["expectations"] || {} }
     end
 
+    # Whether every criterion is one only a saved trace can answer, on an
+    # evaluation that samples generations: not a scenario suite, and not one
+    # whose judge has yet to author its criteria.
+    def trace_only?
+      return false if scenario_suite? || judge_defined? || criteria.empty?
+
+      criteria.all? { |criterion| criterion.is_a?(Hash) && TRACE_CRITERION_TYPES.include?(criterion["type"]) }
+    end
+
     def validate_criteria
       if criteria.blank?
         # judge_defined evaluations start empty — the judge authors the KPIs
@@ -305,7 +330,45 @@ module ActionAgent
         unless CRITERION_TYPES.include?(criterion["type"])
           errors.add(:criteria, "unknown criterion type #{criterion['type']}")
         end
+
+        validate_tool_name(criterion) if criterion["type"] == "tool_called"
       end
+
+      validate_tool_called_outside_a_suite
+    end
+
+    # A tool_called criterion names the tool it looks for, as the string a
+    # call's name is compared with: a number, a list or a name with
+    # whitespace around it would be stored and never match a call.
+    def validate_tool_name(criterion)
+      config = criterion["config"]
+      tool = config["tool"] if config.is_a?(Hash)
+
+      if !tool.is_a?(String) || tool.blank?
+        errors.add(:criteria, "tool_called needs the tool's name")
+      elsif tool != tool.strip
+        errors.add(:criteria, "tool_called's tool name cannot begin or end with whitespace")
+      end
+    end
+
+    # A tool_called criterion is scored from a saved trace's tool spans. A
+    # scenario suite scores its own replays and would keep the criterion
+    # without ever scoring it, so a suite is refused one.
+    #
+    # The rule is applied when the evaluation takes its first tool_called
+    # criterion, not on every save. Scenarios are added to a saved evaluation
+    # without saving the evaluation (#replace_scenarios!, #merge_scenarios!),
+    # so one can come to hold both; it then has to stay saveable, because
+    # archiving it, pinning its judge and starting a run all save it.
+    def validate_tool_called_outside_a_suite
+      return unless tool_called_in?(criteria) && !tool_called_in?(criteria_in_database)
+      return unless scenarios.any?
+
+      errors.add(:criteria, "tool_called is scored on saved traces and cannot be part of a scenario suite")
+    end
+
+    def tool_called_in?(entries)
+      Array(entries).any? { |criterion| criterion.is_a?(Hash) && criterion["type"] == "tool_called" }
     end
   end
 end
