@@ -5,6 +5,88 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+A dashboard evaluation can now grade a trace an application already
+reported, without running the agent again: one trace by hand, or incoming
+traces automatically under a policy with a sampling fraction and caps on
+judge calls, results and cost, with a report of the grades by source.
+
+Upgrading: dashboard migration 040 `create_active_agent_trace_evaluations`
+adds three tables. Run `bin/rails generate action_agent:install --skip` and
+`bin/rails db:migrate`, then restart the web and job processes; a process
+started before the migration reports trace grading as not set up until it
+restarts. Nothing changes for an install that does not use it.
+
+### Added
+
+- Grading a saved trace with an evaluation. A trace's **Evaluations** panel,
+  on the Traces page and under a generation on the Interactions screen,
+  shows what the trace captured (each input as present, truncated,
+  redacted, empty or absent, and why an answer is absent), the evaluations
+  that can grade it with what will happen to each criterion, and the
+  trace's results. Each criterion is passed, failed, unscorable,
+  judge_error or not_applicable, with a reason and a sentence; a missing
+  answer is unscorable, never a fail. The answer graded is the last model
+  call's, and a trace on which no span reported output or thinking tokens
+  leaves `token_budget` unscorable. Results name the evaluation version that
+  graded them and the spans they read, and can be retried where that can
+  change them. Asking again for a grade returns the same result, and
+  enqueues it again only when its job was lost (it has stood unchanged for
+  five minutes). Result and policy times are sent in UTC. See
+  [Evaluating saved traces](docs/framework/evaluations.md#evaluating-saved-traces).
+- Automatic trace grading policies: one per generation-sampling evaluation,
+  grading a deterministic fraction of its agent's eligible incoming traces
+  (optionally of one action) in the background, with a judge-call cap, a
+  result cap and an optional cost cap per UTC day or month. Enabling asks
+  for an acknowledgement that sampled answers go to the judge's provider,
+  and another while the ingest endpoint takes traces without a key. A
+  policy can be paused (the queued backlog is dropped) or disabled. It
+  pauses itself, with the reason, when its evaluation can no longer grade
+  traces or its judge may no longer be asked on the terms enabling
+  requires; those terms are checked by every automatic job, and again
+  before every automatic judge call, where a judge that could be asked
+  but not on those terms pauses the policy and gives the result back
+  pending. Grading jobs are enqueued after the caller's transaction commits,
+  so trace ingest never fails on the queue; after a queue raises or refuses
+  a job, no trace is offered for grading for 30 seconds.
+  OpenTelemetry-protocol traces, resumed runs, dashboard runs and backdated
+  traces are not graded automatically.
+- The trace evaluation report: grades by source (manual, automatic and
+  scenario replays), outcome and criterion, the judge's calls and cost,
+  each policy's coverage with its stated denominator and excluded counts,
+  the versions graded, and the results with links to their traces. Its
+  entries name their evaluation (`evaluation_name`).
+- The `tool_called` criterion: passes when the trace called a tool (matched
+  by full or base name) between `min_calls` and `max_calls` times, without
+  an errored call unless `require_success` is false. The bounds are whole
+  numbers of 0 or more, with `max_calls` not below `min_calls`; a stored
+  criterion that breaks this is unscorable (`invalid_config`). It is scored
+  on saved traces only; sampling runs skip it and scenario suites refuse
+  it. The new evaluation form offers it as **Must call tool**.
+- The permissions `:evaluate_trace` (grade or retry, asked about the trace)
+  and `:manage_evaluation_policies`.
+- `ActionAgent.trace_grading_on_host_credentials`, false by default: on a
+  multi-tenant install, whether a tenant's automatic grading may run its
+  judge on the host's own provider key. It covers automatic grading only; a
+  manual grade, like an evaluation run, uses the host's key when the tenant
+  has none. Judge calls are reported to `usage_recorder` and asked of
+  `quota_checker` as `:trace_evaluation`; a checker that raises for that
+  kind denies.
+- MCP tools `traces_evaluate` and `trace_evaluations_report`.
+- CLI commands `activeagent traces evaluate` (exit 4 when the grade is
+  failed, unscorable or error) and `activeagent traces evaluations`.
+- Dashboard migration 040 `create_active_agent_trace_evaluations`: run the
+  install generator, migrate, then restart the web and job processes.
+
+### Fixed
+
+- A dashboard link to a trace older than the Traces page's window now opens
+  that trace instead of an empty page.
+- The Interactions screen and a trace link no longer show a different trace
+  when the one asked for is gone: `GET /api/traces/:id` can answer an id
+  such as `12ab…` with record 12, and both now check the trace they got.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a

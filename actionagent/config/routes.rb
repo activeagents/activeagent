@@ -258,6 +258,12 @@ ActionAgent::Engine.routes.draw do
     # The signed-in user's own good/bad mark on a trace.
     put "traces/:trace_id/review", to: "trace_reviews#update", as: :trace_review
     delete "traces/:trace_id/review", to: "trace_reviews#destroy"
+    # One saved trace graded with one evaluation, by the trace's record id.
+    get "traces/:trace_id/evaluations", to: "trace_evaluations#index", constraints: { trace_id: /\d+/ }
+    post "traces/:trace_id/evaluations", to: "trace_evaluations#create", constraints: { trace_id: /\d+/ }
+    get "trace_evaluations", to: "trace_evaluations#report"
+    get "trace_evaluations/:id", to: "trace_evaluations#show", constraints: { id: /\d+/ }
+    post "trace_evaluations/:id/retry", to: "trace_evaluations#retry", constraints: { id: /\d+/ }
     resource :metrics, only: [ :show ], controller: "metrics"
 
     # Conversations (contexts, messages, generations) behind Interactions.
@@ -286,6 +292,9 @@ ActionAgent::Engine.routes.draw do
     get "evaluations/:evaluation_id/calibration", to: "evaluation_calibrations#show", as: :evaluation_calibration
     post "evaluations/:evaluation_id/calibration", to: "evaluation_calibrations#create"
     post "evaluations/:evaluation_id/calibration/apply", to: "evaluation_calibrations#apply"
+    # An evaluation's standing order to grade its agent's incoming traces.
+    get "evaluations/:evaluation_id/trace_policy", to: "trace_evaluation_policies#show", as: :evaluation_trace_policy
+    put "evaluations/:evaluation_id/trace_policy", to: "trace_evaluation_policies#update"
 
     # Scenario catalogs: YAML catalogs of scenarios (products, sets), imported
     # from a document, a file or a connected repository, exported as YAML,

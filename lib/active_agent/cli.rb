@@ -19,8 +19,9 @@ module ActiveAgent
   # ingest endpoints the framework's own reporters post to (the report
   # collector at <mount>/api/evaluation_reports, trace ingest at
   # <mount>/api/traces) with the ingest key. A dashboard that does not offer
-  # what a command needs (an older engine, or one that turned the dashboard
-  # tools off) exits EXIT_UNAVAILABLE saying so.
+  # what a command needs (an older engine, one that turned the dashboard
+  # tools off, or one without trace grading set up) exits EXIT_UNAVAILABLE
+  # saying so.
   #
   # CLI.start returns the exit code rather than exiting, so it can be called
   # from Ruby and tested in process.
@@ -32,10 +33,12 @@ module ActiveAgent
     EXIT_USAGE = 2
     # No dashboard URL or key to use.
     EXIT_CONFIG = 3
-    # An evaluation run failed, or passed fewer scenarios than --min-pass-rate.
+    # An evaluation run failed, or passed fewer scenarios than --min-pass-rate,
+    # or a graded trace completed as failed, unscorable or error.
     EXIT_GATE = 4
     # The dashboard does not offer what the command needs: an older engine,
-    # or one with its dashboard tools turned off.
+    # one with its dashboard tools turned off, or one without trace grading
+    # set up (no trace evaluation tables).
     EXIT_UNAVAILABLE = 5
 
     # Every failure a command reports: the message is printed and the exit
@@ -96,7 +99,7 @@ module ActiveAgent
       "evals" => "Evaluations: list, runs, run, calibration, report, import",
       "catalogs" => "Scenario catalogs: list, import (or preview), export",
       "agents" => "Agents: list, versions",
-      "traces" => "Telemetry traces: list, attention, get, export, import",
+      "traces" => "Telemetry traces: list, attention, get, evaluate, evaluations, export, import",
       "version" => "Print the version"
     }.freeze
 
@@ -111,7 +114,7 @@ module ActiveAgent
       when "evals" then subcommand("evals", argv, %w[list runs run calibration report import])
       when "catalogs" then subcommand("catalogs", argv, %w[list import export])
       when "agents" then subcommand("agents", argv, %w[list versions])
-      when "traces" then subcommand("traces", argv, %w[list attention get export import])
+      when "traces" then subcommand("traces", argv, %w[list attention get evaluate evaluations export import])
       else
         raise Error.new("unknown command '#{command}'. Commands: #{COMMANDS.keys.join(", ")}", exit_code: EXIT_USAGE)
       end
@@ -143,8 +146,9 @@ module ActiveAgent
         parser.separator ""
         parser.separator "Environment: ACTIVEAGENT_URL, ACTIVEAGENT_API_KEY, ACTIVEAGENT_INGEST_KEY and"
         parser.separator "ACTIVEAGENT_PROFILE override the stored profile (for CI)."
-        parser.separator "Exit codes: 0 ok, 1 failed, 2 usage, 3 not configured, 4 evaluation gate failed,"
-        parser.separator "5 not available on this dashboard (an older engine, or its dashboard tools turned off)."
+        parser.separator "Exit codes: 0 ok, 1 failed, 2 usage, 3 not configured, 4 evaluation gate failed or a graded"
+        parser.separator "trace completed as failed, unscorable or error, 5 not available on this dashboard (an older"
+        parser.separator "engine, its dashboard tools turned off, or trace grading not set up there)."
       end
     end
 

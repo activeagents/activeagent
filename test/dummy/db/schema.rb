@@ -10,7 +10,7 @@
 #
 # It's strongly recommended that you check this file into your version control system.
 
-ActiveRecord::Schema[8.0].define(version: 39) do
+ActiveRecord::Schema[8.0].define(version: 40) do
   create_table "active_agent_agent_contexts", force: :cascade do |t|
     t.string "action_name", null: false
     t.string "agent_name", null: false
@@ -786,6 +786,89 @@ ActiveRecord::Schema[8.0].define(version: 39) do
     t.index [ "trace_id" ], name: "index_active_agent_telemetry_traces_on_trace_id", unique: true
   end
 
+  create_table "active_agent_trace_evaluation_criterion_results", force: :cascade do |t|
+    t.datetime "created_at", null: false
+    t.string "criterion_key", limit: 128, null: false
+    t.string "criterion_type", limit: 32, null: false
+    t.text "detail"
+    t.json "evidence"
+    t.integer "position", null: false
+    t.string "reason", limit: 32
+    t.decimal "score", precision: 4, scale: 3
+    t.string "state", limit: 16, null: false
+    t.integer "trace_evaluation_result_id", null: false
+    t.datetime "updated_at", null: false
+    t.index [ "criterion_key", "state" ], name: "index_active_agent_trace_eval_criteria_on_key_state"
+    t.index [ "trace_evaluation_result_id", "position" ], name: "index_active_agent_trace_eval_criteria_identity", unique: true
+  end
+
+  create_table "active_agent_trace_evaluation_policies", force: :cascade do |t|
+    t.datetime "activated_at"
+    t.string "agent_action", limit: 255
+    t.bigint "agent_id", null: false
+    t.string "cap_period", limit: 8, default: "day", null: false
+    t.decimal "cost_cap_usd", precision: 12, scale: 4
+    t.datetime "created_at", null: false
+    t.datetime "deactivated_at"
+    t.integer "evaluation_id", null: false
+    t.decimal "grade_fraction", precision: 6, scale: 5, default: "0.0", null: false
+    t.integer "judge_call_cap", default: 0, null: false
+    t.boolean "needs_judge", default: false, null: false
+    t.datetime "open_ingest_ack_at"
+    t.string "pause_reason", limit: 32
+    t.decimal "period_cost_usd", precision: 14, scale: 6, default: "0.0", null: false
+    t.integer "period_judge_calls", default: 0, null: false
+    t.integer "period_results", default: 0, null: false
+    t.datetime "period_started_at"
+    t.integer "period_unpriced_calls", default: 0, null: false
+    t.datetime "provider_ack_at"
+    t.integer "result_cap", default: 1000, null: false
+    t.string "state", limit: 16, default: "disabled", null: false
+    t.string "trace_agent_class", limit: 255
+    t.datetime "updated_at", null: false
+    t.bigint "updated_by_id"
+    t.index [ "evaluation_id" ], name: "index_active_agent_trace_eval_policies_on_evaluation", unique: true
+    t.index [ "state", "agent_id" ], name: "index_active_agent_trace_eval_policies_on_state_agent"
+    t.index [ "state", "trace_agent_class" ], name: "index_active_agent_trace_eval_policies_on_state_class"
+  end
+
+  create_table "active_agent_trace_evaluation_results", force: :cascade do |t|
+    t.string "agent_action", limit: 255
+    t.bigint "agent_id"
+    t.bigint "agent_version_id"
+    t.integer "attempts", default: 0, null: false
+    t.datetime "completed_at"
+    t.datetime "created_at", null: false
+    t.string "evaluation_digest", limit: 64, null: false
+    t.integer "evaluation_id", null: false
+    t.json "evaluation_snapshot", null: false
+    t.string "identity_key", limit: 32, null: false
+    t.json "inputs"
+    t.integer "judge_calls", default: 0, null: false
+    t.decimal "judge_cost_usd", precision: 12, scale: 6
+    t.integer "judge_input_tokens", default: 0, null: false
+    t.string "judge_model", limit: 255
+    t.integer "judge_output_tokens", default: 0, null: false
+    t.string "judge_provider", limit: 64
+    t.integer "judge_unpriced_calls", default: 0, null: false
+    t.datetime "lease_expires_at"
+    t.string "lease_token", limit: 36
+    t.string "outcome", limit: 16
+    t.bigint "policy_id"
+    t.json "policy_snapshot"
+    t.bigint "requested_by_id"
+    t.decimal "score", precision: 4, scale: 3
+    t.string "source", limit: 16, null: false
+    t.string "status", limit: 16, default: "pending", null: false
+    t.integer "telemetry_trace_id", null: false
+    t.string "trace_fingerprint", limit: 64
+    t.datetime "trace_received_at", null: false
+    t.datetime "updated_at", null: false
+    t.index [ "evaluation_id", "source", "trace_received_at" ], name: "index_active_agent_trace_eval_results_report"
+    t.index [ "policy_id", "status" ], name: "index_active_agent_trace_eval_results_policy_status"
+    t.index [ "telemetry_trace_id", "evaluation_id", "identity_key" ], name: "index_active_agent_trace_eval_results_identity", unique: true
+  end
+
   create_table "active_storage_attachments", force: :cascade do |t|
     t.bigint "blob_id", null: false
     t.datetime "created_at", null: false
@@ -964,4 +1047,9 @@ ActiveRecord::Schema[8.0].define(version: 39) do
   add_foreign_key "posts", "users"
   add_foreign_key "profiles", "users"
   add_foreign_key "active_agent_interaction_feedbacks", "active_agent_telemetry_traces", column: "telemetry_trace_id", on_delete: :cascade
+  add_foreign_key "active_agent_trace_evaluation_criterion_results", "active_agent_trace_evaluation_results", column: "trace_evaluation_result_id", on_delete: :cascade
+  add_foreign_key "active_agent_trace_evaluation_policies", "active_agent_evaluations", column: "evaluation_id", on_delete: :cascade
+  add_foreign_key "active_agent_trace_evaluation_results", "active_agent_evaluations", column: "evaluation_id", on_delete: :cascade
+  add_foreign_key "active_agent_trace_evaluation_results", "active_agent_telemetry_traces", column: "telemetry_trace_id", on_delete: :cascade
+  add_foreign_key "active_agent_trace_evaluation_results", "active_agent_trace_evaluation_policies", column: "policy_id", on_delete: :nullify
 end

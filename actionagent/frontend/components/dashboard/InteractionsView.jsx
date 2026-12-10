@@ -25,6 +25,7 @@ import {
   parseInteractionsLocation,
 } from '../../utils/codeConversations.mjs';
 import ReplayLink from './replay/ReplayLink';
+import { traceAnswers } from '../../utils/traceEvaluations.mjs';
 import {
   Chevron,
   META_COLUMN,
@@ -124,7 +125,7 @@ const timeAgo = (iso) => {
 // and what it charged for, collapsed to a metadata line and a span bar. Every
 // generation is one trace, so expanding it opens the very panel the Traces
 // view opens — waterfall, per-span contents, context pressure and all.
-function GenerationRow({ generation, darkMode, maxMs, expanded, onToggle }) {
+export function GenerationRow({ generation, darkMode, maxMs, expanded, onToggle }) {
   const colors = telemetryColors(darkMode);
   const [trace, setTrace] = useState(null);
   const [failed, setFailed] = useState(false);
@@ -136,7 +137,14 @@ function GenerationRow({ generation, darkMode, maxMs, expanded, onToggle }) {
     let alive = true;
     fetch(`/api/traces/${encodeURIComponent(traceId)}`)
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error('not found'))))
-      .then(({ trace: detail }) => alive && setTrace(detail))
+      .then(({ trace: detail }) => {
+        if (!alive) return;
+        // The lookup can answer with another trace when this one was deleted
+        // (it reads the id's leading digits as a record id); show only the
+        // trace this generation names.
+        if (traceAnswers(traceId, detail)) setTrace(detail);
+        else setFailed(true);
+      })
       .catch(() => alive && setFailed(true));
     return () => {
       alive = false;

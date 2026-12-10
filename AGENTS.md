@@ -405,6 +405,7 @@ cycle. (Both gemspecs declare `railties`; that one is not part of the split.)
   key as the Bearer token) also serves the dashboard's own tools
   (`Api::MCPDashboardTools`: `evaluations_*`, `evaluation_runs_*`,
   `scenarios_merge`, `explorations_submit`, `traces_search|get|export`,
+  `traces_evaluate`, `trace_evaluations_report`,
   `catalogs_list|import|preview|export`, `catalog_set_run`,
   `agents_versions`, `input_requests_*`). A new one is added in four
   places — `NAMES`, `DEFINITIONS` (its JSON schema),

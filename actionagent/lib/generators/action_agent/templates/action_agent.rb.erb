@@ -105,7 +105,10 @@ ActionAgent.configure do |config|
   # Who may perform the dashboard's privileged actions: storing provider
   # credentials (:manage_credentials), connecting GitHub (:manage_github),
   # creating and revoking API keys (:manage_api_keys), answering a paused
-  # run's request for input (:answer_input_request), and the rest of
+  # run's request for input (:answer_input_request), grading a saved trace
+  # with an evaluation or retrying its result (:evaluate_trace, asked about
+  # the trace), changing an evaluation's trace grading policy
+  # (:manage_evaluation_policies), and the rest of
   # ActionAgent::PERMISSION_ACTIONS. Called with the signed-in user, the
   # action and the record it applies to; true allows, false denies with a
   # 403. Unset, anyone who passes authentication may do all of them. With
@@ -179,6 +182,31 @@ ActionAgent.configure do |config|
   # ActionAgent::AgentRunExpiryJob to fail the lost runs nobody looks at.
   #
   # config.run_lease_duration = 30.minutes
+
+  # ==========================================================================
+  # Trace grading
+  # ==========================================================================
+  #
+  # Grading a saved trace with an evaluation asks the evaluation's judge on
+  # the agent owner's provider key, then config/active_agent.yml. Each judge
+  # call is reported to usage_recorder as :trace_evaluation, and
+  # quota_checker is asked about :trace_evaluation when a manual grade is
+  # requested and again before the judge is asked: a denial refuses a
+  # manual grade request (a 402 over the API; over MCP a quota_denied
+  # error, unless the trace already has that grade, which is returned as it
+  # is and not enqueued again) and leaves the judge criteria of a grade
+  # under way unscorable (quota_denied). A
+  # quota_checker that raises for this kind denies.
+  #
+  # On a multi-tenant install a tenant cannot enable automatic grading
+  # whose judge would run on this app's own provider key (the tenant has
+  # none of its own for the judge's provider), and an active policy that
+  # comes to need it is paused. This covers automatic grading only: a
+  # manual grade, like an evaluation run, uses this app's key when the
+  # tenant has none, bounded by quota_checker above. Allow automatic
+  # grading on it:
+  #
+  # config.trace_grading_on_host_credentials = true
 
   # ==========================================================================
   # Host integration
