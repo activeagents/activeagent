@@ -155,6 +155,16 @@ module ActionAgent
     replace_scenarios
   ].freeze
 
+  # The keys of a subscription, a payment method and an invoice that reach
+  # the browser.
+  SUBSCRIPTION_KEYS = %i[plan_name status price renews_on cancel_at_period_end manage_url].freeze
+  SUBSCRIPTION_PAYMENT_METHOD_KEYS = %i[brand last4 expires].freeze
+  SUBSCRIPTION_INVOICE_KEYS = %i[id date amount status url].freeze
+
+  # How many invoices the Billing tab is handed; the host's own billing
+  # page (manage_url) has the rest.
+  SUBSCRIPTION_INVOICE_LIMIT = 24
+
   class << self
     # Deprecation warnings for this gem, routed through Rails' machinery so a
     # host app can silence or escalate them like any other.
@@ -780,6 +790,32 @@ module ActionAgent
     # @return [Proc, nil]
     attr_accessor :usage_resolver
 
+    # Tells the dashboard which plan an owner is on, for the Billing tab in
+    # Settings and the plan card on the Organization page. Receives (owner)
+    # and returns a Hash, or nil for an owner with no subscription:
+    #
+    #   config.subscription_resolver = ->(account) {
+    #     { plan_name: "Enterprise", status: "active", price: "$269/month",
+    #       renews_on: account.subscription.current_period_end,
+    #       cancel_at_period_end: false,
+    #       manage_url: "/billing",
+    #       payment_method: { brand: "Visa", last4: "4242", expires: "04/2028" },
+    #       invoices: [ { id: "in_1", date: Date.new(2026, 12, 1), amount: "$269.00",
+    #                     status: "paid", url: "/billing/invoices/in_1" } ] }
+    #   }
+    #
+    # Only :plan_name is required; every other key is optional and the tab
+    # leaves out what it was not given. Amounts are display strings, since
+    # the host knows its currency. Dates may be Date, Time or String. Any
+    # other key is dropped before it reaches the browser, and a URL that is
+    # neither a path on this site nor http(s) is dropped too.
+    #
+    # Unset, or nil, or when it raises (logged), the dashboard shows no
+    # Billing tab: the engine has no billing of its own. See
+    # {.subscription_for}.
+    # @return [Proc, nil]
+    attr_accessor :subscription_resolver
+
     # What a dashboard with no usage_resolver reports: no limit, nothing
     # counted, always allowed.
     UNLIMITED_USAGE = {
@@ -1206,6 +1242,50 @@ module ActionAgent
       {}
     end
 
+    # The subscription ActionAgent.subscription_resolver reports for +owner+,
+    # reduced to the keys the dashboard renders. Nil when no resolver is set,
+    # it returned nothing or no plan name, or it raised (logged): the
+    # dashboard then shows no billing at all. Never raises, since a billing
+    # outage must not take the dashboard down with it.
+    #
+    # @return [Hash, nil]
+    def subscription_for(owner)
+      return nil if subscription_resolver.nil?
+
+      raw = subscription_resolver.call(owner)
+      return nil unless raw.respond_to?(:to_h)
+
+      given = raw.to_h.symbolize_keys
+      plan_name = given[:plan_name].to_s.strip
+      return nil if plan_name.empty?
+
+      subscription = given.slice(*SUBSCRIPTION_KEYS).merge(plan_name: plan_name)
+      subscription[:renews_on] = subscription_date(subscription[:renews_on]) if subscription.key?(:renews_on)
+      subscription[:manage_url] = subscription_url(subscription[:manage_url]) if subscription.key?(:manage_url)
+      subscription[:cancel_at_period_end] = subscription[:cancel_at_period_end] ? true : false if subscription.key?(:cancel_at_period_end)
+
+      if given[:payment_method].respond_to?(:to_h)
+        payment_method = given[:payment_method].to_h.symbolize_keys.slice(*SUBSCRIPTION_PAYMENT_METHOD_KEYS).compact
+        subscription[:payment_method] = payment_method if payment_method.any?
+      end
+
+      unless given[:invoices].nil?
+        subscription[:invoices] = Array(given[:invoices]).first(SUBSCRIPTION_INVOICE_LIMIT).filter_map do |invoice|
+          next unless invoice.respond_to?(:to_h)
+
+          row = invoice.to_h.symbolize_keys.slice(*SUBSCRIPTION_INVOICE_KEYS)
+          row[:date] = subscription_date(row[:date]) if row.key?(:date)
+          row[:url] = subscription_url(row[:url]) if row.key?(:url)
+          row.compact.presence
+        end
+      end
+
+      subscription.compact
+    rescue StandardError => e
+      Rails.logger.warn("[ActionAgent] subscription_resolver failed: #{e.class}: #{e.message}")
+      nil
+    end
+
     # The members ActionAgent.members_resolver lists for +owner+, each
     # reduced to id, name, email and role. Nil when no resolver is set or it
     # raised (logged), so the caller can list the signed-in user instead.
@@ -1382,6 +1462,7 @@ module ActionAgent
       @trace_owner_resolver = nil
       @usage_recorder = nil
       @usage_resolver = nil
+      @subscription_resolver = nil
       @upgrade_url = nil
       @sign_out_path = nil
       @user_menu_links = nil
@@ -1481,6 +1562,28 @@ module ActionAgent
 
     def resolve_concerns(entries)
       Array(entries).map { |entry| entry.is_a?(Module) ? entry : entry.to_s.constantize }
+    end
+
+    # A subscription date as the browser reads it: ISO 8601 for a Date or a
+    # Time, and the host's own wording for anything else.
+    def subscription_date(value)
+      case value
+      when nil then nil
+      when ::Time, ::DateTime then value.to_date.iso8601
+      when ::Date then value.iso8601
+      else value.respond_to?(:to_date) && !value.is_a?(String) ? value.to_date.iso8601 : value.to_s.presence
+      end
+    end
+
+    # A link the Billing tab may render: a path on this site or an http(s)
+    # URL. Anything else (javascript:, data:, a protocol-relative //host) is
+    # dropped rather than handed to an href.
+    def subscription_url(value)
+      url = value.to_s.strip
+      return nil if url.empty?
+      return url if url.match?(%r{\A/(?!/)}) || url.match?(%r{\Ahttps?://}i)
+
+      nil
     end
 
     # What +recorder+ is called with: the quantity when there is one and it
