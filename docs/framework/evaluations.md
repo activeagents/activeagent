@@ -1682,11 +1682,24 @@ Capture is **on** when any span carries a message body (`llm.output.message`,
 `prompt.input.messages`, `llm.completion`, `tool.result` and the like) and
 **off** otherwise. Tool spans, durations and token counts are recorded with
 capture off too, so `tool_called`, `max_latency_ms` and `token_budget` can
-be scored on a trace that holds no text.
+be scored on a trace that holds no text. A span starts with every token
+count at zero and keeps them when the provider reports no usage or the call
+raises, so token counts are read only when some span counts a token above
+zero. A trace whose counts are all zero shows its output tokens `absent`,
+and its `token_budget` criterion is `unscorable` (`metric_missing`).
+
+The answer is the last model call's: when a trace holds several, the one
+that started last decides, so an earlier call's text is never graded for a
+trace whose last call failed or said nothing. `llm` spans nested under
+another `llm` span count as one model call, and within it the request that
+started last decides, unless the outer span itself carries the final
+answer.
 
 A missing answer is `empty` only when capture is on, the trace is not a
-dashboard run, and both the trace and its latest `llm` span have status
-`OK`. Otherwise it is `absent`, with the first cause that applies:
+dashboard run, and the trace, the request that decides and any `llm` span
+wrapping it have status `OK`; an earlier request of the same call that
+failed and was tried again does not count. Otherwise it is `absent`, with
+the first cause that applies:
 
 | Cause | Why there is no answer |
 | --- | --- |
@@ -1715,9 +1728,10 @@ Each criterion of a result ends in exactly one state:
 The unscorable reasons are `content_not_captured`, `content_redacted`,
 `content_truncated`, `answer_empty`, `metric_missing`, `judge_unavailable`,
 `budget_exhausted`, `policy_inactive`, `quota_denied`, `per_result_limit`,
-`evaluation_changed`, `trace_unavailable` and `attempts_exhausted`. Every
-criterion also stores a one-sentence `detail` and the evidence it rests on;
-the answer's text is never stored.
+`evaluation_changed`, `trace_unavailable`, `attempts_exhausted` and
+`invalid_config` (a `tool_called` call bound that cannot be applied; see
+below). Every criterion also stores a one-sentence `detail` and the
+evidence it rests on; the answer's text is never stored.
 
 The result's **outcome**, over the criteria that are not `not_applicable`:
 `failed` if any failed; otherwise `error` if any is `judge_error` (or a
@@ -1763,8 +1777,22 @@ truncated answer as captured.
 | --- | --- |
 | `tool` | the tool's name (required, with no surrounding whitespace) |
 | `min_calls` | the fewest matching calls; 1 when unset |
-| `max_calls` | the most matching calls; no limit when unset |
+| `max_calls` | the most matching calls, not below `min_calls`; no limit when unset |
 | `require_success` | when not `false` (the default), any matching call that errored fails the criterion |
+
+A bound left out, `null` or blank (as a form with an empty field sends it)
+is unset. A set bound is a whole number of 0 or more: an Integer, a whole
+Float such as `2.0`, or a String of digits. `max_calls` cannot be below
+`min_calls`, which counts as 1 when unset, so `max_calls: 0` needs
+`min_calls: 0`. Saving an evaluation refuses a new or changed `tool_called`
+criterion that breaks either rule, with a message naming the rule broken.
+A criterion already stored as it stands is not checked again, so archiving
+the evaluation, pinning its judge and starting a run still save it; such a
+criterion is offered as one that cannot be scored, and grading leaves it
+`unscorable` with the reason `invalid_config` while the other criteria are
+decided. To clear it, correct the bounds and save the evaluation (the
+change is checked then); that is a new evaluation version, so grade the
+trace again.
 
 A call matches when its name or its base name equals `tool`, so
 `lookup_order` matches `mcp__orders__lookup_order` and
@@ -1799,6 +1827,13 @@ A trace has one manual result per evaluation version. Choosing Evaluate
 again returns that result rather than asking the judge again; use Retry to
 grade it again where that can change it.
 
+A repeat request (Evaluate, the JSON `POST`, `traces_evaluate`) enqueues
+that result again only when it is stalled: not complete, held by no live
+grading lease, and unchanged for the lease's length, five minutes. That is
+how a result whose grading job was lost looks. Concurrent requests enqueue
+it once, and a request about a finished, running or recently queued grade
+enqueues and writes nothing.
+
 ### Grading incoming traces
 
 Each generation-sampling evaluation can carry one **policy** that grades its
@@ -1830,11 +1865,22 @@ result (`cap_period_in_use`).
   period has had one no call is made under a cost cap. A policy with a cost
   cap cannot be enabled while its judge's model has no known price
   (`cost_cap_unpriced`).
+- A call still out when its period ends is recorded on the period the
+  policy's counters hold when the call settles. When they have already
+  rolled over (a call or result was reserved in the new period, perhaps by
+  a server whose clock is ahead), that is the new period: the cost counts
+  toward the new period's cap and, when it could not be priced, it closes
+  the new period's cost cap (`cost_unknown`), which can show just after UTC
+  midnight or the start of a month. Otherwise it is recorded on the period
+  it was reserved in. Spend may be counted in a later period; it is never
+  lost.
 - When the evaluation has judge criteria and the period's judge budget is
   spent, later traces are not graded at all until the period ends, their
   rule and tool criteria included. A judge criterion of a trace already
   being graded becomes `unscorable` (`budget_exhausted`). A policy whose
-  evaluation has rule criteria only ignores the two judge caps.
+  evaluation has rule criteria only ignores the two judge caps; when the
+  evaluation gains or loses a judge criterion, its policy starts or stops
+  counting those caps at once.
 - One result never makes more than 12 judge calls in its lifetime, retries
   included.
 
@@ -1852,9 +1898,32 @@ disabled.
 
 Pausing drops the queued backlog: traces that were waiting to be graded
 when the policy was paused are not graded when it resumes. The policy
-pauses itself, and shows why, when its evaluation can no longer grade
-traces (it was archived, say: `evaluation_incompatible`) or its judge can
-no longer be asked (`judge_unavailable`).
+pauses itself, and the panel explains why, when its evaluation can no
+longer grade traces (it was archived, say: `evaluation_incompatible`) or
+its judge may no longer be asked on the terms enabling requires. The
+automatic job checks those terms each time it runs, before it takes
+anything from the budget. The grading of an automatic result (a Retry, or
+a result finishing after a resume, included) checks the judge's terms
+again before each judge call, before the call is counted or the host's
+quota is asked: when the judge could be asked but not on those terms
+(`judge_call_cap_zero`, `judge_on_host_credentials`, `cost_cap_unpriced`,
+`acknowledgement_required`), it pauses the policy and gives the result
+back pending, to finish after the policy is resumed. When the judge cannot
+be asked at all, the grading does not pause the policy: a judge criterion
+it decides becomes `unscorable` (`judge_unavailable`), as in a manual
+grade, the result completes, and the automatic job pauses the policy with
+`judge_unavailable` the next time it runs. So a setting enabling would
+refuse, such as a judge call cap of 0, is saved on an active policy and
+pauses it at its next grading.
+
+| Pause reason | What to do before resuming |
+| --- | --- |
+| `evaluation_incompatible` | make the evaluation able to grade traces again (unarchive it, say) |
+| `judge_unavailable` | fix what keeps the judge from being asked: no provider key for its provider, a judge signed in through a local CLI, or an activeagent older than 1.5.0 |
+| `judge_call_cap_zero` | raise the judge call cap above 0 |
+| `judge_on_host_credentials` | add a provider key for the judge's provider, or have the host allow its own credentials (multi-tenant) |
+| `cost_cap_unpriced` | pin a judge model with a known price, or remove the cost cap |
+| `acknowledgement_required` | acknowledge, when resuming, that sampled answers go to the judge's provider (the evaluation gained a judge criterion after a policy without one was enabled) |
 
 Enabling is refused with the first that applies of: `incompatible` (the
 evaluation cannot grade traces), `agent_class_mismatch` (the agent's class
@@ -1888,8 +1957,17 @@ job runs.
 
 Storing a trace costs nothing more on an install without an active policy
 than one indexed lookup, and a trace with no agent class costs no query.
-The check that offers a trace never raises into ingest, writes nothing and
-calls no provider; it only enqueues.
+On a multi-tenant install a stored trace also costs one lookup for each
+distinct tenant that has an active policy on the trace's agent class, and
+the policies of every tenant whose traces hold it are offered. The check
+that offers a trace never raises into ingest, writes nothing and calls no
+provider; it only enqueues. When the caller holds a transaction open, the
+check runs in a savepoint and the grading jobs are enqueued once every
+transaction the caller holds has committed, so a trace whose transaction
+rolls back is never offered and a queue that raises cannot fail the
+caller's commit. A failed enqueue is logged, and the trigger then offers
+nothing for 30 seconds, so traces stored together pay for a broken queue
+once.
 
 ### The report
 
@@ -1923,7 +2001,11 @@ range of UTC days, the last seven by default (at most 92 days):
 - **Versions**: the evaluation versions graded, and the judge models each
   was graded with.
 - **Rows**: 50 results to a page, newest trace first, filterable by source
-  and outcome, each opening its criteria and its trace.
+  and outcome, each opening its criteria and its trace. A page past the
+  last one reads "Page N; the last page is M" and keeps Previous.
+
+Each entry of criteria, coverage and versions names its evaluation by
+`evaluation_id` and `evaluation_name`.
 
 Results are deleted with their trace, so the report states where the
 caller's trace history starts (the oldest trace still kept). A range that
@@ -1941,13 +2023,15 @@ characters) is kept as evidence, with the model that answered.
 - It runs without retries and with a 60-second timeout on OpenAI,
   Anthropic, OpenRouter and Ollama. A judge pinned to another provider uses
   that client's own timeout and retries.
-- It is paid for by the evaluated agent's owner, with the owner's provider
-  key for the judge's provider, then `config/active_agent.yml`, as every
-  judge call. On a multi-tenant install a policy whose judge would run on
-  the host's own key is refused (`judge_on_host_credentials`) unless the
-  host sets `ActionAgent.trace_grading_on_host_credentials = true`. Each
-  judge call is reported to the host as the usage kind `:trace_evaluation`,
-  and the host's quota checker can deny it (see
+- It runs on the evaluated agent's owner's provider key for the judge's
+  provider, then on `config/active_agent.yml`, as every judge call. On a
+  multi-tenant install a policy whose judge would run on the host's own key
+  is refused, or paused when active (`judge_on_host_credentials`), unless
+  the host sets `ActionAgent.trace_grading_on_host_credentials = true`.
+  That setting covers automatic grading only: a manual grade, like an
+  evaluation run, runs its judge on the host's key when the owner has none.
+  Each judge call is reported to the host as the usage kind
+  `:trace_evaluation`, and the host's quota checker can deny it (see
   [Multi-tenant mode](/framework/dashboard#multi-tenant-mode-running-your-own-platform)).
 - A judge signed in through a local CLI does not grade saved traces.
 
@@ -1967,6 +2051,15 @@ to get a result for the new version), `not_retryable`, `policy_not_active`
 (an automatic result whose policy is gone or not active) or
 `budget_exhausted`.
 
+A Retry of an automatic result whose policy's judge may no longer be asked
+on the terms enabling requires is accepted. Its grading then pauses the
+policy, and the result waits, pending, until the policy is resumed. Such a
+Retry is refused with `budget_exhausted` instead when the period already
+reads as spent, which a judge call cap of 0 usually does, and a cost cap
+does once the period holds an unpriced call. When the judge cannot be
+asked at all, the Retry completes without asking it, and the policy is
+paused (`judge_unavailable`) by its next automatic job.
+
 ### API, MCP and the command line
 
 | Route | Permission | What it does |
@@ -1983,11 +2076,18 @@ Reads need no permission beyond the caller's own traces and evaluations:
 a trace or evaluation outside them is 404, and a result is the caller's
 only when both its trace and its evaluation are. `:trace_id` is the trace's
 record id, never its trace id or a prefix of one. A refused grade answers 422 with its code; a denied quota answers 402.
+A repeat `POST` returns the result the trace has and enqueues it again only
+when it is stalled (see [The evaluation version](#the-evaluation-version)).
+Times in results and policies are UTC (`2026-12-07T14:03:00Z`).
 See [Permissions](/framework/dashboard#permissions) for the two actions.
 
 Over the MCP facade, `traces_evaluate` grades a trace and
 `trace_evaluations_report` returns the report (see
 [the dashboard tools](/framework/dashboard#evaluations-and-telemetry-from-your-coding-harness)).
+While the host's quota is denied, `traces_evaluate` still returns a manual
+result the trace already has, as it is, and does not enqueue it again even
+when its job was lost; the first call after the quota frees enqueues it
+once.
 On the command line they are `activeagent traces evaluate` and
 `activeagent traces evaluations` (see
 [Grading a saved trace](/framework/cli#grading-a-saved-trace)). Policies
@@ -2030,13 +2130,28 @@ trace by hand.
 - **No automatic grading when jobs run inline.** The grading would run
   inside trace ingest, so nothing is enqueued, a policy cannot be enabled,
   and the log says so once per process.
-- **Multi-tenant hosts opt in** before judges may run on the host's own
-  provider key (`trace_grading_on_host_credentials`).
+- **A policy pauses when its judge's terms change.** A judge criterion
+  added later, a judge call cap set to 0, a provider key removed so that
+  the judge has no credentials left (or, on a multi-tenant install, only
+  the host's) or a withdrawn host setting pauses an active policy at its
+  next grading, and the panel says why. Traces that arrive until it is
+  resumed are not graded.
+- **Multi-tenant hosts opt in** before automatic grading may run judges on
+  the host's own provider key (`trace_grading_on_host_credentials`). The
+  setting does not cover manual grading: a manual grade whose owner has no
+  key for the judge's provider runs its judge on the host's key, as
+  evaluation runs do, bounded by the host's quota checker and reported
+  through its usage recorder.
 - **Manual grading has no period cap.** It is bounded by the
   `:evaluate_trace` permission, the host's quota checker, one result per
   trace and version, and 12 judge calls per result. With neither a
   permission checker nor a quota checker, any signed-in user may spend
   judge calls one trace at a time.
+- **A lost grading job is recovered after five minutes.** A repeat request
+  enqueues a result again only once it has stood unchanged for the lease's
+  length, so `activeagent traces evaluate --wait`, which asks for about two
+  minutes, does not revive a grade whose job was lost; asking again after
+  five minutes does.
 - **Report queries at volume.** Coverage counts an agent's traces over a
   window of up to 92 days with the traces table's existing indexes, for at
   most 20 policies per request. No index is added to the traces table.
@@ -2046,6 +2161,10 @@ trace by hand.
 - **`max_calls` on a resumed run.** A tool call that paused for input
   counts as a call; if the resumed segment records the same call again,
   `max_calls` over-counts for that run.
+- **Call bounds stored before they were checked.** A `tool_called`
+  criterion already stored as it stands is not checked again on save; when
+  its bounds cannot be applied, grading leaves it `unscorable`
+  (`invalid_config`) until the bounds are corrected.
 - **Timeouts on other judge providers.** Outside OpenAI, Anthropic,
   OpenRouter and Ollama, a slow judge call can outlive the grading's
   five-minute claim and be asked once more; the grade stays correct and
@@ -2053,6 +2172,11 @@ trace by hand.
 - **Budget starvation.** A burst of traffic can spend a period's calls and
   leave later traces ungraded; coverage and the `budget_exhausted` counts
   show it.
+- **Spend across a period boundary.** A judge call still out when its
+  period ends is recorded on the period the counters hold when it settles,
+  so its cost may count in the next period, and an unpriced one can close
+  that period's cost cap (`cost_unknown`). Periods follow the server's UTC
+  clock.
 - **Host trace models.** Automatic grading starts from
   `ActionAgent::TelemetryTrace.create_from_payload`. A host trace model that
   does not inherit from `ActionAgent::TelemetryTrace` is never offered, and

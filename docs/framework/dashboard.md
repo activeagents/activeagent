@@ -1121,8 +1121,8 @@ calls.
 | `traces_get` | One trace by id, OpenTelemetry trace id or its first 8 characters: spans, tool calls with their arguments and results, tokens, estimated cost and failed spans |
 | `traces_export` | The same trace whole, as the payload `POST <mount>/api/traces` ingests (`{ traces: [trace], sdk }`), its spans untruncated and the owner's credentials masked, so it can be sent to another dashboard with that dashboard's ingest key |
 | `traces_attention` | The traces that most need a look, worst first: those with negative [feedback](/framework/feedback#needs-attention) or a failure, each with its score and reasons, plus the end users and sessions they belong to. Filtered by `agent` (dashboard slug) and `since_minutes`; at most 100 |
-| `traces_evaluate` | Grades one saved trace with one evaluation (`evaluation_id`) without running the agent again, named by exactly one of `trace_id` (its record id) and `trace` (its whole trace id, as `traces_get` shows it; a short id is not accepted). Returns `{ result, created }` in the shape of `POST /api/traces/:trace_id/evaluations`: a new result is `pending` and graded in the background, and calling again for the same trace and evaluation version returns the same result, so a client waits by calling again. Judge criteria are asked at the owner's expense. Needs the `evaluate_trace` permission; a refusal is an error whose message starts with its code |
-| `trace_evaluations_report` | The body of `GET /api/trace_evaluations` for the key's traces over `from` to `to` (UTC days, `YYYY-MM-DD`, at most 92 days apart): counts by source and outcome, each criterion's states and reasons, the judge's calls and cost, each policy's coverage, the versions graded and a page of 50 results. `agent` (slug or id) and `evaluation_id` narrow everything; `source`, `outcome` and `page` narrow the results only |
+| `traces_evaluate` | Grades one saved trace with one evaluation (`evaluation_id`) without running the agent again, named by exactly one of `trace_id` (its record id) and `trace` (its whole trace id, as `traces_get` shows it; a short id is not accepted). Returns `{ result, created }` in the shape of `POST /api/traces/:trace_id/evaluations`: a new result is `pending` and graded in the background, and calling again for the same trace and evaluation version returns the same result, so a client waits by calling again; a result whose job was lost is enqueued again once it has stood unchanged for five minutes. Judge criteria are asked on the owner's provider key, else the host's (see [Multi-tenant mode](#multi-tenant-mode-running-your-own-platform)). Needs the `evaluate_trace` permission; a refusal is an error whose message starts with its code |
+| `trace_evaluations_report` | The body of `GET /api/trace_evaluations` for the key's traces over `from` to `to` (UTC days, `YYYY-MM-DD`, at most 92 days apart): counts by source and outcome, each criterion's states and reasons, the judge's calls and cost, each policy's coverage, the versions graded and a page of 50 results; each criteria, coverage and versions entry names its evaluation (`evaluation_id`, `evaluation_name`). `agent` (slug or id) and `evaluation_id` narrow everything; `source`, `outcome` and `page` narrow the results only |
 | `input_requests_list` | The pending [input requests](#input-requests) of the key's runs, newest first, in the API's shape; `run_id` filters to one run |
 | `input_requests_answer` | Answers a `text` or `choice` request as the key's caller, under the same permission check as the API. A `confirm` or `secret` request is refused with an error that points to the dashboard |
 | `catalogs_list` | The owner's [scenario catalogs](#scenario-catalogs): each with its products, sets, scenario count, digest and whether its document is in Active Storage |
@@ -3397,7 +3397,7 @@ end
 | `:manage_recordings` | deleting a session recording (`DELETE /api/session_recordings/:id`) |
 | `:replace_scenarios` | creating an evaluation or merging scenarios into one over the MCP facade (`evaluations_create`, `scenarios_merge`), asked as the API key's user |
 | `:evaluate_trace` | [grading a saved trace](/framework/evaluations#evaluating-saved-traces) with an evaluation and retrying a result (`POST /api/traces/:trace_id/evaluations`, `POST /api/trace_evaluations/:id/retry`, and the MCP `traces_evaluate` tool, asked as the API key's user). Always asked about the trace |
-| `:manage_evaluation_policies` | creating or changing an evaluation's trace grading policy: its settings and its state (`PUT /api/evaluations/:evaluation_id/trace_policy`). Asked about the policy, or about an unsaved one for the evaluation before it has one |
+| `:manage_evaluation_policies` | creating or changing an evaluation's trace grading policy: its settings and its state (`PUT /api/evaluations/:evaluation_id/trace_policy`). Asked about the policy, or about an unsaved one for the evaluation before it has one; a denied change leaves the policy as it was |
 
 The list is `ActionAgent::PERMISSION_ACTIONS`. `ActionAgent.permitted?(user,
 action, subject)` asks the checker the same way the endpoints do, and raises
@@ -3549,21 +3549,36 @@ not call it: it asks `quota_checker` with `:evaluation_report` and tells
 [Grading saved traces](/framework/evaluations#evaluating-saved-traces) uses
 the kind `:trace_evaluation` for both seams. `quota_checker` is asked when a
 grade is requested from the dashboard or over MCP (a denial answers 402, or
-a `quota_denied` tool error), and again once per grading before its judge
-is asked, for automatic grades too: a denial there leaves the judge
-criteria `unscorable` with the reason `quota_denied`, which a Retry asks
-about again. A checker that raises for this kind denies, where other
-kinds let the error fail the request. `usage_recorder` is told of each judge
-call made, with a quantity of one. A tenant with no provider key of its own
-for the judge's provider would grade automatically on the host's key from
-`config/active_agent.yml`, so enabling such a policy is refused with
-`judge_on_host_credentials` until the host allows it:
+a `quota_denied` tool error; `traces_evaluate` still returns a manual
+result the trace already has, without enqueuing it again), and again once
+per grading before its judge is asked, for automatic grades too: a denial
+there leaves the judge criteria `unscorable` with the reason
+`quota_denied`, which a Retry asks about again. When the grading of an
+automatic result finds that its policy's judge could be asked but no
+longer on the terms enabling requires, it pauses the policy before the
+quota checker is asked; a judge that cannot be asked at all is not put to
+the quota checker either. A checker that raises
+for this kind denies, where other kinds let the error fail the request.
+`usage_recorder` is told of each judge call made, with a quantity of one.
+A tenant with no provider key of its own for the judge's provider would
+grade automatically on the host's key from `config/active_agent.yml`, so
+enabling such a policy is refused with `judge_on_host_credentials` until
+the host allows it, and an active policy that comes to need the host's key
+(the tenant removed its key, or the host withdrew the setting) is paused
+with that reason at its next grading:
 
 ```ruby
 ActionAgent.configure do |config|
   config.trace_grading_on_host_credentials = true
 end
 ```
+
+The setting covers automatic grading under a policy only. A manual grade,
+like an evaluation run, runs its judge on the host's own credentials when
+the tenant has none; it is bounded by `quota_checker` and reported through
+`usage_recorder` as above. On ingest, a stored trace costs one lookup for
+each distinct tenant that has an active policy on the trace's agent class,
+and the policies of every tenant whose traces hold it are offered.
 
 ### Live updates
 

@@ -76,7 +76,7 @@ prints it, or writes it to `-o FILE` and says so on standard error.
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | A request failed or the dashboard refused it |
+| 1 | A request failed or the dashboard refused it; or `traces evaluate --wait` stopped waiting for a grade that is not complete |
 | 2 | Bad command line |
 | 3 | No URL or key configured |
 | 4 | An evaluation run failed, or passed below `--min-pass-rate`; or a trace graded with `traces evaluate` completed as `failed`, `unscorable` or `error` |
@@ -272,9 +272,19 @@ A new grade runs in the background on the dashboard. Without `--wait` the
 command prints `pending` and exits 0; running the same command again reads
 the same result, since a trace has one result per evaluation version. With
 `--wait` it asks again every 2 seconds, for up to 120 seconds, and exits 1
-if the grade is still not complete then. A complete grade prints its
-outcome and one line per criterion with its state, score, reason and
-detail:
+if the grade is still not complete then.
+
+Asking again enqueues nothing for a grade that is complete, running, or
+unchanged for less than five minutes. A grade whose job was lost is
+enqueued again only once it has stood unchanged for five minutes, so
+`--wait` does not revive it; running the command again after five minutes
+does. While the host's quota is used up, the command still reads a grade
+the trace already has but does not enqueue it again, and a new grade is
+refused (exit 1); the first run after the quota frees enqueues a lost
+grade once.
+
+A complete grade prints its outcome and one line per criterion with its
+state, score, reason and detail:
 
 ```bash
 activeagent traces evaluate 4f1c9b2a6d0e47b1a3c95e2f8d7b6a10 --evaluation 3 --wait
@@ -292,7 +302,9 @@ source (`manual`, `auto`, `scenario_replay`) and outcome, the judge's calls,
 tokens and cost, and a page of 50 results. `--agent` (slug or id) and
 `--evaluation` narrow everything; `--source`, `--outcome` (`passed`,
 `failed`, `unscorable`, `error` or `pending`) and `--page` narrow the
-results only. An unknown `--source` or `--outcome` is a usage error.
+results only. An unknown `--source` or `--outcome` is a usage error. Times
+are UTC. With `--json`, each entry of the report's `criteria`, `coverage`
+and `versions` names its evaluation (`evaluation_id`, `evaluation_name`).
 
 ```bash
 activeagent traces evaluations --from 2026-12-01 --to 2026-12-07 --agent support-agent --outcome failed

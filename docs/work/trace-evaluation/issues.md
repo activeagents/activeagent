@@ -89,6 +89,26 @@ closed by this change.
 - **No period cap on manual grading.** It is bounded by permission, the
   host's quota checker, one result per trace and evaluation version, and 12
   judge calls per result.
+- **A lost grading job waits five minutes.** A repeat request enqueues a
+  result again only once it has stood unchanged for the lease's length, so
+  `activeagent traces evaluate --wait`, which asks for about two minutes,
+  does not revive a grade whose job was lost; asking again after five
+  minutes does. Over MCP, under a denied quota, the result is returned but
+  not enqueued again until the quota frees.
+- **A policy pauses when its judge's terms change.** The judge's terms for
+  enabling (a judge that can be asked, a judge call cap above 0, no host
+  key on a multi-tenant install unless the host allows it, a priced model
+  under a cost cap, the provider acknowledgement) are checked by every
+  automatic job, so a judge criterion added later, a judge call cap set
+  to 0, a provider key removed so that the judge has no credentials left
+  (or only the host's) or a withdrawn host setting pauses an active policy
+  with the reason. The other terms of enabling, such as the open-ingest
+  acknowledgement, are not checked again. Before every
+  automatic judge call, a judge that could be asked but not on those terms
+  pauses the policy and gives the result back pending; a judge that cannot
+  be asked at all (`judge_unavailable`) leaves that result's judge
+  criteria `unscorable`, and the policy pauses at its next automatic job.
+  Traces that arrive until it is resumed are not graded.
 - **Permissions are open by default.** With no permission checker every
   authenticated user may grade traces and manage policies, as with the
   dashboard's other actions.
@@ -115,6 +135,10 @@ closed by this change.
 - **`max_calls` on a resumed run.** A tool call that paused for input counts
   as a call; if the resumed segment records it again, `max_calls`
   over-counts.
+- **Call bounds stored past validation.** Saving refuses a new or changed
+  `tool_called` criterion whose bounds are not whole numbers or leave no
+  call count that could pass, but a criterion already stored as it stands
+  is not checked again; grading leaves it `unscorable` (`invalid_config`).
 - **Tool spans on older cores.** Whether activeagent 1.4 to 1.9 write a
   native tool call's span twice was not checked; if one does, `tool_called`
   counts the call twice.
@@ -125,14 +149,25 @@ closed by this change.
 - **Stale match.** After an agent's class name changes, a policy matches the
   old class until it is saved or one of its jobs runs; readiness shows it.
 - **Clock.** Period boundaries follow the application server's UTC clock.
+  A judge call still out when its period ends is recorded on the period
+  the policy's counters hold when it settles. Once they have rolled over
+  (a call or result was reserved in the new period, perhaps by a server
+  whose clock is ahead) that is the new period, and an unpriced call
+  closes its cost cap (`cost_unknown`); otherwise it is the period the
+  call was reserved in. Spend may be counted late, never lost.
 - **Inline jobs.** Automatic grading does not run when the host's jobs run
   inline, since it would run inside trace ingest; a policy cannot be
   enabled then.
 - **Multi-tenant host keys.** A multi-tenant host must opt in
-  (`ActionAgent.trace_grading_on_host_credentials`) before a tenant's judge
-  may run on the host's own provider key.
+  (`ActionAgent.trace_grading_on_host_credentials`) before a tenant's
+  automatic grading may run its judge on the host's own provider key. The
+  setting does not cover manual grading: a manual grade whose tenant has no
+  key for the judge's provider runs on the host's key, as evaluation runs
+  do, bounded by the host's quota checker and reported through its usage
+  recorder.
 - **An unscorable result still carries a score**: the mean of the criteria
   that were scored.
-- **Database coverage.** The suite runs on SQLite. The migration and the
-  savepoints used inside a caller's transaction were written for PostgreSQL
-  and MySQL from their documented behaviour, not run against them.
+- **Database coverage.** The suite runs on SQLite. The migration, the
+  savepoints used inside a caller's transaction and the rounded cost update
+  were written for PostgreSQL and MySQL from their documented behaviour,
+  not run against them.

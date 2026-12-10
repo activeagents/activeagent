@@ -14,6 +14,8 @@ reported, without running the agent again.
   criterion ends `passed`, `failed`, `unscorable`, `judge_error` or
   `not_applicable`, with a reason and a sentence: an answer that was never
   captured, was redacted or was cut short is `unscorable`, never a fail.
+  The answer graded is the last model call's, and token counts a provider
+  never reported read as missing, not as zero.
   Results name the evaluation version that graded them and the spans they
   read, and offer Retry (or Grade again, after the trace changed) where that
   can change the answer.
@@ -23,17 +25,27 @@ reported, without running the agent again.
   cap and an optional cost cap. A policy can be paused (its queued backlog is
   dropped) or disabled. Enabling asks for an acknowledgement that sampled
   answers go to the judge's provider, and another while the ingest endpoint
-  takes traces without a key.
+  takes traces without a key. The judge's terms for enabling (a judge that
+  can be asked, a judge call cap above 0, no host key unless the host
+  allows it, a priced model under a cost cap, the provider
+  acknowledgement) are checked again by every automatic job, and a policy
+  that no longer meets them pauses itself with the reason; before every
+  automatic judge call, a judge that could be asked but not on those terms
+  pauses the policy and gives the result back pending. Grading jobs are
+  enqueued after the caller's transaction commits, so a failing queue
+  cannot fail trace ingest.
 - **A report.** Grades by source (by hand, by a policy, by scenario suite
   replays), outcome and criterion, the judge's calls and cost, each policy's
   coverage with its stated denominator and excluded counts, the versions
   graded, and the results, each opening its criteria and its trace.
 - **A `tool_called` criterion**, scored from tool spans, which are recorded
-  whether or not message content is captured. The new evaluation form offers
-  it as **Must call tool**.
+  whether or not message content is captured. Its `min_calls` and
+  `max_calls` are whole numbers, with `max_calls` not below `min_calls`.
+  The new evaluation form offers it as **Must call tool**.
 - **The same over the API key surface**: MCP tools `traces_evaluate` and
   `trace_evaluations_report`, and CLI commands `activeagent traces evaluate`
-  (exit 4 unless the grade passed) and `activeagent traces evaluations`.
+  (exit 4 when a completed grade is failed, unscorable or error) and
+  `activeagent traces evaluations`.
 - Permissions `:evaluate_trace` and `:manage_evaluation_policies`; the usage
   and quota kind `:trace_evaluation`; and
   `ActionAgent.trace_grading_on_host_credentials` for multi-tenant hosts.
@@ -92,7 +104,17 @@ scored, instead of an empty one.
   can be graded by hand. Nothing is graded later for traces that arrived
   while a policy was paused or after a cap was reached.
 - Automatic grading does not run when the host's jobs run inline.
-- A multi-tenant host must opt in before judges run on its own provider key.
+- A multi-tenant host must opt in before automatic grading runs judges on
+  its own provider key. A manual grade, like an evaluation run, uses the
+  host's key when the tenant has none, bounded by the host's quota checker.
+- A repeat grade request enqueues a result again only once it has stood
+  unchanged for five minutes, so `traces evaluate --wait` (about two
+  minutes) does not revive a grade whose job was lost; asking again later
+  does.
+- A judge call still out when its period ends is recorded on the period
+  the policy's counters hold when it settles: the new period once they
+  have rolled over (an unpriced one then closes that period's cost cap),
+  otherwise the period it was reserved in.
 - Deleting a trace or an evaluation deletes its results.
 - An unscorable result still carries a score: the mean of the criteria that
   were scored.
@@ -107,15 +129,16 @@ scored, instead of an empty one.
   quota checker, one result per trace and version, and 12 judge calls per
   result.
 
-The full list is in `docs/framework/evaluations.md` under "Limits and
-risks" and in `docs/work/trace-evaluation/issues.md`.
+The limits an operator meets are in `docs/framework/evaluations.md` under
+"Limits and risks"; the full list, with the risks still open on this
+branch, is in `docs/work/trace-evaluation/issues.md`.
 
 ## Test evidence
 
-- Whole suite (framework and engine): 5,068 runs, 27,768 assertions, no
+- Whole suite (framework and engine): 5,099 runs, 28,188 assertions, no
   failures or errors, 31 skips.
-- Engine suite: 2,377 runs, 18,398 assertions, no failures or errors, 7 skips.
-- Frontend: 896 tests pass, and a fresh build reproduces the committed
+- Engine suite: 2,408 runs, 18,818 assertions, no failures or errors, 7 skips.
+- Frontend: 909 tests pass, and a fresh build reproduces the committed
   bundle.
 - RuboCop: 1,033 files, no offenses.
 - No test calls a provider over the network and no cassette was added. The

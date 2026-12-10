@@ -26,10 +26,23 @@
 | `16ccaa9c` | Manage trace grading policies and read the report in the dashboard |
 | `8dea331e` | Match the trace grading panels to the API's responses |
 | `142c8f5d` | Match the trace grading report to the API's responses |
-| (last) | The documentation, changelog, initializer comments and these notes |
+| `5f140f13` | Document trace evaluation |
+| `6c44c49d` | Record a judge call's cost when its period has rolled over |
+| `424c0900` | Keep late responses from overwriting newer grades in the trace panel |
+| `72ae1443` | Cover policy permissions, tenant scope and the automatic job's error paths |
+| `a34deaaa` | Re-check a policy's judge guards each time it grades |
+| `20eace05` | Read the last generation's answer and treat unreported tokens as missing |
+| `b9458bb4` | Keep a deferred or failed enqueue from reaching trace ingest |
+| `6568dc57` | Make repeat grade requests idempotent and name evaluations in the report |
+| `13af3c56` | Offer a trace to every tenant that holds it and read the last nested model request |
+| `c1333a09` | Name the new pause and criterion reasons in the dashboard |
+| (last) | Bring the trace evaluation docs up to date |
 
 The two "Match ..." commits followed a comparison of the dashboard panels
-with real API responses, and corrected what the panels showed.
+with real API responses, and corrected what the panels showed. The
+commits after the documentation add tests and change behaviour it
+describes; the documentation, changelog, initializer comments and these
+notes follow them.
 
 ## Commands and results
 
@@ -44,7 +57,7 @@ Engine suite (on `main` at the base: 2,150 runs, no failures or errors,
 ANTHROPIC_API_KEY=ANTHROPIC_API_KEY OPEN_AI_API_KEY=OPEN_AI_API_KEY OPEN_ROUTER_API_KEY=OPEN_ROUTER_API_KEY mise exec -- bin/test actionagent/test/*_test.rb
 ```
 
-Result: 2,377 runs, 18,398 assertions, no failures or errors, 7 skips.
+Result: 2,408 runs, 18,818 assertions, no failures or errors, 7 skips.
 
 Whole suite, framework and engine (what CI runs):
 
@@ -52,7 +65,7 @@ Whole suite, framework and engine (what CI runs):
 ANTHROPIC_API_KEY=ANTHROPIC_API_KEY OPEN_AI_API_KEY=OPEN_AI_API_KEY OPEN_ROUTER_API_KEY=OPEN_ROUTER_API_KEY mise exec -- bin/test
 ```
 
-Result: 5,068 runs, 27,768 assertions, no failures or errors, 31 skips.
+Result: 5,099 runs, 28,188 assertions, no failures or errors, 31 skips.
 
 RuboCop (1,001 files and no offenses at the base):
 
@@ -69,7 +82,7 @@ Frontend (817 tests at the base):
 git status --porcelain -- actionagent/app/assets/builds
 ```
 
-Result: 896 tests pass; the build reproduces the committed bundle, so the
+Result: 909 tests pass; the build reproduces the committed bundle, so the
 second command prints nothing.
 
 The documentation examples and the install generator, which renders the

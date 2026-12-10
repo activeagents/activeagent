@@ -190,14 +190,21 @@ ActionAgent.configure do |config|
   # Grading a saved trace with an evaluation asks the evaluation's judge on
   # the agent owner's provider key, then config/active_agent.yml. Each judge
   # call is reported to usage_recorder as :trace_evaluation, and
-  # quota_checker is asked about :trace_evaluation before the judge is
-  # asked: a denial answers a manual grade with a 402 and leaves an
-  # automatic grade's judge criteria unscorable. A quota_checker that raises
-  # for this kind denies.
+  # quota_checker is asked about :trace_evaluation when a manual grade is
+  # requested and again before the judge is asked: a denial refuses a
+  # manual grade request (a 402 over the API; over MCP a quota_denied
+  # error, unless the trace already has that grade, which is returned as it
+  # is and not enqueued again) and leaves the judge criteria of a grade
+  # under way unscorable (quota_denied). A
+  # quota_checker that raises for this kind denies.
   #
   # On a multi-tenant install a tenant cannot enable automatic grading
   # whose judge would run on this app's own provider key (the tenant has
-  # none of its own for the judge's provider). Allow it:
+  # none of its own for the judge's provider), and an active policy that
+  # comes to need it is paused. This covers automatic grading only: a
+  # manual grade, like an evaluation run, uses this app's key when the
+  # tenant has none, bounded by quota_checker above. Allow automatic
+  # grading on it:
   #
   # config.trace_grading_on_host_credentials = true
 
