@@ -34,11 +34,12 @@ module ActionAgent
       extend ActiveSupport::Concern
 
       include EvaluationRunStarting
+      include TraceEvaluationTools
 
       NAMES = %w[
         evaluations_list evaluations_get evaluations_create scenarios_merge explorations_submit evaluations_run
         evaluation_runs_get evaluation_runs_compare evaluations_calibration evaluations_calibrate
-        traces_search traces_get traces_export traces_attention
+        traces_search traces_get traces_export traces_attention traces_evaluate trace_evaluations_report
         input_requests_list input_requests_answer catalogs_list catalogs_import catalogs_preview catalogs_export catalog_set_run agents_versions
       ].freeze
 
@@ -367,6 +368,55 @@ module ActionAgent
           }
         },
         {
+          name: "traces_evaluate",
+          description: "Grade one saved trace with one evaluation, without running the agent again: the evaluation's " \
+                       "rule criteria are scored on what the trace captured, and its judge criteria are asked of the " \
+                       "evaluation's judge at the owner's expense. Name the trace by exactly one of trace_id and trace. " \
+                       "A new result comes back pending (created true) and is graded in the background; calling again " \
+                       "for the same trace and evaluation version returns the same result (created false), so wait by " \
+                       "calling again until its status is complete. A refusal is an error whose message starts with " \
+                       "its code.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              evaluation_id: { type: "integer", description: "The evaluation's id" },
+              trace_id: { type: "integer", description: "The trace's record id" },
+              trace: {
+                type: "string",
+                description: "The whole trace id, as traces_get shows it; a short id is not accepted"
+              }
+            },
+            required: [ "evaluation_id" ]
+          }
+        },
+        {
+          name: "trace_evaluations_report",
+          description: "The grades of this key's traces over a range of UTC days, by the trace's arrival: counts by " \
+                       "source (manual, auto, scenario_replay) and outcome, each criterion's states and reasons, the " \
+                       "judge's calls and cost, each grading policy's coverage, the versions graded, and a page of " \
+                       "#{TraceEvaluationReport::PER_PAGE} results, newest trace first. source, outcome and page narrow " \
+                       "the results only.",
+          inputSchema: {
+            type: "object",
+            properties: {
+              from: { type: "string", description: "The first day, YYYY-MM-DD" },
+              to: {
+                type: "string",
+                description: "The last day, YYYY-MM-DD, included; at most #{TraceEvaluationReport::MAX_DAYS} days after from"
+              },
+              agent: { type: "string", description: "Only the evaluations of this agent, by slug or id" },
+              evaluation_id: { type: "integer", description: "Only this evaluation" },
+              source: { type: "string", enum: TraceEvaluationResult::SOURCES, description: "Only results of this source" },
+              outcome: {
+                type: "string", enum: TraceEvaluationReport::ROW_OUTCOMES,
+                description: "Only results with this outcome, or pending for those not yet graded"
+              },
+              page: { type: "integer", description: "The page of results, from 1" }
+            },
+            required: %w[from to]
+          }
+        },
+        {
           name: "input_requests_list",
           description: "List the requests for input this key's paused agent runs are waiting on, newest first: each " \
                        "request's id, kind (text, choice, confirm or secret), prompt, options, agent, run and expiry.",
@@ -548,6 +598,8 @@ module ActionAgent
         when "traces_get" then traces_get_tool
         when "traces_export" then traces_export_tool
         when "traces_attention" then traces_attention_tool
+        when "traces_evaluate" then traces_evaluate_tool
+        when "trace_evaluations_report" then trace_evaluations_report_tool
         when "input_requests_list" then input_requests_list_tool
         when "input_requests_answer" then input_requests_answer_tool
         when "catalogs_list" then catalogs_list_tool
