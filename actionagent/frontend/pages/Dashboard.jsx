@@ -436,7 +436,7 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
         agentCount={agents.length}
       />
     ),
-    settings: () => <SettingsView user={user} />,
+    settings: () => <SettingsView user={user} subscription={subscription} />,
     list: () => (
       <AgentList
         agents={agents}

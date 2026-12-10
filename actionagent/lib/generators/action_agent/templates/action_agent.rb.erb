@@ -158,6 +158,14 @@ ActionAgent.configure do |config|
   # }
   # config.member_invite_url = "/team/invitations/new"
 
+  # The plan the Billing tab in Settings shows. Only :plan_name is required;
+  # see the dashboard guide for :status, :price, :renews_on, :manage_url,
+  # :payment_method and :invoices. Unset, the dashboard has no Billing tab.
+  #
+  # config.subscription_resolver = ->(account) {
+  #   { plan_name: account.plan_name, manage_url: "/billing" }
+  # }
+
   # ==========================================================================
   # Input requests
   # ==========================================================================
