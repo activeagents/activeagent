@@ -258,6 +258,11 @@ ActionAgent::Engine.routes.draw do
     # The signed-in user's own good/bad mark on a trace.
     put "traces/:trace_id/review", to: "trace_reviews#update", as: :trace_review
     delete "traces/:trace_id/review", to: "trace_reviews#destroy"
+    # One saved trace graded with one evaluation, by the trace's record id.
+    get "traces/:trace_id/evaluations", to: "trace_evaluations#index", constraints: { trace_id: /\d+/ }
+    post "traces/:trace_id/evaluations", to: "trace_evaluations#create", constraints: { trace_id: /\d+/ }
+    get "trace_evaluations/:id", to: "trace_evaluations#show", constraints: { id: /\d+/ }
+    post "trace_evaluations/:id/retry", to: "trace_evaluations#retry", constraints: { id: /\d+/ }
     resource :metrics, only: [ :show ], controller: "metrics"
 
     # Conversations (contexts, messages, generations) behind Interactions.

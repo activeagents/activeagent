@@ -52,6 +52,18 @@ module ActionAgent
     # over a window of traces and do not apply to a single one.
     SINGLE_TRACE_TYPES = (Evaluation::RULE_CRITERION_TYPES + Evaluation::TRACE_CRITERION_TYPES + %w[llm_judge]).freeze
 
+    # Why a grade an operator asked for, or a retry, was not started. #code
+    # names the reason: one of Compatibility.refusal's codes, different_agent,
+    # one of Eligibility.manual_refusal's, or a retry's (see #retry!).
+    class Refused < StandardError
+      attr_reader :code
+
+      def initialize(code)
+        @code = code.to_s
+        super(@code)
+      end
+    end
+
     class << self
       # Whether the tables a grade is stored in exist. The answer comes from
       # the schema cache, which keeps a negative one: a process that was
@@ -138,7 +150,110 @@ module ActionAgent
         QUOTA_CHECK_FAILED
       end
 
+      # Asks for +trace+ to be graded with +evaluation+ as it is now: the
+      # manual result for that trace, evaluation and version. A new result
+      # is enqueued for grading. An existing one is returned as it is, and
+      # enqueued again only when it never completed and no grading job holds
+      # it (its job was lost); a duplicate job is harmless, since a grading
+      # job claims the result before it works on it.
+      #
+      # Refused, in this order, when the evaluation cannot grade traces
+      # (Compatibility.refusal), the trace may not be graded by hand
+      # (Eligibility.manual_refusal), or the trace is not one of the
+      # evaluation's agent's traces (different_agent).
+      #
+      # @param requested_by [Object, nil] the user asking
+      # @return [Array(TraceEvaluationResult, Boolean)] the result and
+      #   whether this call created it
+      # @raise [Refused]
+      # @raise [ActiveRecord::RecordNotFound] the trace or the evaluation
+      #   went away while the result was being created
+      def request(evaluation:, trace:, requested_by: nil)
+        code = Compatibility.refusal(evaluation) || Eligibility.manual_refusal(trace)
+        code ||= "different_agent" if trace_for(evaluation, trace.id).nil?
+        raise Refused, code if code
+
+        result, created = TraceEvaluationResult.claim!(trace: trace, evaluation: evaluation, source: "manual", requested_by: requested_by)
+        raise ActiveRecord::RecordNotFound, "The trace or the evaluation no longer exists" if result.nil?
+
+        TraceEvaluationJob.perform_later(result.id) if created || (!result.complete? && !result.lease_live?)
+        [ result, created ]
+      end
+
+      # Grades +result+ again where that can change it, and enqueues it.
+      # Refused with the first code that applies:
+      #
+      #   evaluation_changed  the evaluation's version moved on; grading the
+      #                       trace again gives a result for the new version
+      #   not_retryable       nothing a new grade could change
+      #                       (TraceEvaluationResult#retryable?), or a grading
+      #                       job holds the result
+      #   policy_not_active   an automatic result whose policy is gone or not
+      #                       active
+      #   budget_exhausted    an automatic result with judge criteria to
+      #                       decide again, whose policy's budget is spent
+      #
+      # Otherwise one conditional statement puts the result back to pending
+      # with its attempts at zero, provided it is complete or no live lease
+      # holds it. Its judge_calls are kept, so retries never take a result
+      # past MAX_JUDGE_CALLS_PER_RESULT. A manual result whose trace changed
+      # also loses its criterion rows and what it read, so the whole trace
+      # is graded again; otherwise the grader decides again only the rows
+      # that may now come out differently.
+      #
+      # @param trace [TelemetryTrace] the result's trace
+      # @return [TraceEvaluationResult] reloaded
+      # @raise [Refused]
+      def retry!(result, trace:)
+        evaluation = Evaluation.find(result.evaluation_id)
+        raise Refused, "evaluation_changed" if digest(evaluation) != result.evaluation_digest
+        raise Refused, "not_retryable" unless result.retryable?(trace: trace)
+
+        if result.source == "auto"
+          policy = result.policy_id && TraceEvaluationPolicy.find_by(id: result.policy_id)
+          raise Refused, "policy_not_active" if policy.nil? || policy.state != "active"
+          raise Refused, "budget_exhausted" if judge_criteria_to_decide?(result) && Budget.exhausted(policy)
+        end
+
+        reset!(result, regrade: result.source == "manual" && result.trace_changed?(trace))
+        TraceEvaluationJob.perform_later(result.id)
+        result.reload
+      end
+
       private
+
+      # The reset #retry! makes, in one transaction. Raises Refused
+      # (not_retryable) when the conditional statement changed no row: a
+      # grading job claimed the result in the meantime.
+      def reset!(result, regrade:)
+        now = Time.current
+        TraceEvaluationResult.transaction do
+          changed = TraceEvaluationResult.where(id: result.id)
+            .where("status = 'complete' OR lease_expires_at IS NULL OR lease_expires_at < ?", now)
+            .update_all(status: "pending", attempts: 0, outcome: nil, score: nil, completed_at: nil,
+                        lease_token: nil, lease_expires_at: nil, updated_at: now)
+          raise Refused, "not_retryable" if changed.zero?
+
+          if regrade
+            TraceEvaluationCriterionResult.where(trace_evaluation_result_id: result.id).delete_all
+            TraceEvaluationResult.where(id: result.id).update_all(inputs: nil, trace_fingerprint: nil)
+          end
+        end
+      end
+
+      # Whether grading +result+ again would ask the judge: a complete
+      # result holds a judge criterion that may be decided again (only a
+      # judge criterion fails or goes unasked that way), and one that never
+      # completed has judge criteria in its snapshot.
+      def judge_criteria_to_decide?(result)
+        if result.complete?
+          rows = TraceEvaluationCriterionResult.where(trace_evaluation_result_id: result.id)
+          return rows.where(state: "judge_error").or(rows.where(state: "unscorable", reason: RETRYABLE_REASONS)).exists?
+        end
+
+        snapshot = result.evaluation_snapshot
+        Array(snapshot.is_a?(Hash) ? snapshot["criteria"] : nil).any? { |criterion| criterion.is_a?(Hash) && criterion["type"] == "llm_judge" }
+      end
 
       # +value+ with every Hash's keys as sorted strings. Array order is
       # kept: the order of an evaluation's criteria is part of its version.

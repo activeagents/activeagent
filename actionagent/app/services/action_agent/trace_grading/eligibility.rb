@@ -64,6 +64,13 @@ module ActionAgent
           nil
         end
 
+        # Whether +trace+ is whole: its latest segment does not wait for
+        # input, and, when it arrived over OpenTelemetry's protocol, its row
+        # has not changed for OTLP_SETTLE.
+        def completed?(trace)
+          !Inputs.new(trace).awaiting_input? && !still_arriving?(trace)
+        end
+
         private
 
         def judge_agent_name

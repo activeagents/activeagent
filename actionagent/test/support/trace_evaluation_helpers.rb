@@ -73,6 +73,24 @@ module TraceEvaluationHelpers
     replacing_methods(on, judge_provider: -> { provider }, &block)
   end
 
+  # The models that store trace grades.
+  TRACE_EVALUATION_MODELS = [
+    ActionAgent::TraceEvaluationPolicy, ActionAgent::TraceEvaluationResult, ActionAgent::TraceEvaluationCriterionResult
+  ].freeze
+
+  # Runs the block as an install that has not created the trace evaluation
+  # tables: each model is pointed at a table that does not exist, so the
+  # code under test meets the tables really absent. Put back afterwards.
+  def without_trace_evaluation_tables
+    TRACE_EVALUATION_MODELS.each { |model| model.table_name = "missing_#{model.table_name}" }
+    yield
+  ensure
+    TRACE_EVALUATION_MODELS.each do |model|
+      model.reset_table_name
+      model.reset_column_information
+    end
+  end
+
   # The SupportAgent record the registrar keeps for +action+: observed, and
   # matched by service, class and action, so a #reply_trace of that action
   # is attributed to it.
