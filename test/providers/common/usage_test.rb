@@ -69,6 +69,18 @@ module ActiveAgent
           assert_equal 10, usage.reasoning_tokens
         end
 
+        test "maps OpenAI Responses cache_write_tokens to cache_creation_tokens" do
+          usage = Usage.from_openai_responses(
+            "input_tokens" => 150,
+            "output_tokens" => 75,
+            "total_tokens" => 225,
+            "input_tokens_details" => { "cached_tokens" => 50, "cache_write_tokens" => 30 }
+          )
+
+          assert_equal 50, usage.cached_tokens
+          assert_equal 30, usage.cache_creation_tokens
+        end
+
         test "normalizes Anthropic usage and calculates total_tokens" do
           usage_hash = {
             "input_tokens" => 2095,
