@@ -183,12 +183,13 @@ export default function ClaudeCodeIntegrationCard({ onChange }) {
             </button>
           </div>
           <p className={`text-xs ${muted}`}>
-            Paste an Anthropic API key from the{' '}
-            <a href={CLAUDE_CONSOLE_URL} target="_blank" rel="noreferrer" className={link}>Claude Console</a>. It is
-            encrypted at rest and passed to checkout sandboxes so they can run Claude Code sessions against the
-            repository. Claude subscription logins cannot be stored here (
-            <a href={CLAUDE_CODE_POLICY_URL} target="_blank" rel="noreferrer" className={link}>why</a>); to use your own
-            subscription, use the sandbox sign-in below when enabled by this installation.
+            Paste an Anthropic API key (<code className="font-mono">sk-ant-api…</code>) from the{' '}
+            <a href={CLAUDE_CONSOLE_URL} target="_blank" rel="noreferrer" className={link}>Claude Console</a>.
+            We encrypt the key at rest and pass it to checkout sandboxes to run Claude Code.{' '}
+            <code className="font-mono">claude setup-token</code> creates a subscription token{' '}
+            (<code className="font-mono">sk-ant-oat…</code>).{' '}
+            This field <a href={CLAUDE_CODE_POLICY_URL} target="_blank" rel="noreferrer" className={link}>cannot store subscription tokens</a>.
+            {card.view === 'sandbox_login' && ' To use your subscription, sign in to a sandbox below.'}
           </p>
         </>
       )}
