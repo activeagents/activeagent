@@ -128,7 +128,7 @@ export default function OrganizationView({ account, user, subscription, agentCou
       seats: 'Unlimited',
       workspaces: 'Unlimited',
       agents: 'Unlimited',
-      traces: '500,000+/mo',
+      traces: '500,000/mo',
     },
   };
 

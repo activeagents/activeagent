@@ -199,7 +199,8 @@ between installs as JSON files; see
 platform at [activeagents.ai](https://activeagents.ai) runs this same
 engine multi-tenant, adding what a hosted product has to have — accounts,
 plans, billing, quotas and managed sandboxes; every workspace starts with
-a free low-volume trial.
+a free low-volume trial. See [pricing](https://docs.activeagents.ai/pricing) for the
+Free, Pro and Enterprise plans.
 
 ## Features
 
@@ -274,6 +275,7 @@ end
 - [Getting Started Guide](https://docs.activeagents.ai/getting_started)
 - [API Reference](https://docs.activeagents.ai/framework)
 - [Examples](https://docs.activeagents.ai/agents)
+- [Pricing](https://docs.activeagents.ai/pricing)
 
 ## Contributing
 
