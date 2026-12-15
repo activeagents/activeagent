@@ -891,6 +891,117 @@ reads the JSON. The mounted dashboard keeps a published report's
 `pass_thresholds` with the run and rebuilds the gates from its stored
 results (see [Scenario evaluations](/framework/dashboard#scenario-evaluations)).
 
+## Improving the instructions
+
+A failed scenario already carries a recommendation, and often the sentence the
+judge would add to the instructions. `InstructionLoop` closes that loop: it
+scores the current instructions, asks the judge to rewrite them from the
+scenarios that failed, scores the rewrite, and keeps it only when more
+scenarios pass and none that passed now fails. Each round starts from the best
+instructions so far, and a rejected rewrite is reported back to the judge so
+it tries something else.
+
+The loop does not know how to run your agent under a candidate prompt. You
+give it `evaluate`, a callable that takes instructions and returns a `Report`:
+
+```ruby
+judge = ActiveAgent::Evals::Judge.new(label: "claude-opus-5") { |instructions:, prompt:| ... }
+
+outcome = ActiveAgent::Evals::InstructionLoop.new(
+  instructions: SupportAgent.rendered_instructions,
+  judge: judge,
+  available_tools: { "lookup_order" => "Find an order by number" },
+  rounds: 3,
+  evaluate: ->(instructions) {
+    ActiveAgent::Evals::Runner.new(
+      scenarios: suite.scenarios, models: models, judge: judge, instructions: instructions,
+      replay: ->(scenario, spec) {
+        ActiveAgent::Evals::Capture.run(SupportAgent.with(question: scenario.prompt).answer, instructions: instructions)
+      }
+    ).call
+  }
+).call
+
+outcome.improved?     # => true
+outcome.stopped       # => "target_met", "rounds_exhausted", "no_revision" or "repeated_revision"
+outcome.instructions  # the best instructions found; the original when nothing beat it
+puts outcome.diff     # "  " unchanged, "- " removed, "+ " added
+outcome.rounds.map { |round| [round.number, round.pass_rate, round.accepted, round.reason] }
+# => [[0, 33.3, true, nil], [1, 33.3, false, "it newly failed greeting"], [2, 100.0, true, nil]]
+```
+
+The outcome is a proposal. The loop writes nothing: review the diff and put
+the instructions where your agent reads them.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `rounds` | 3 | The most rewrites to score. One loop runs up to `rounds + 1` evaluations |
+| `target_pass_rate` | 100 | Stop once the best instructions reach this pass rate |
+| `max_regressions` | 0 | How many passing scenarios an accepted rewrite may newly fail |
+| `holdout` | `[]` | Scenario keys whose failures the judge is never shown |
+| `on_round` | none | Called with each `Round` as it is scored |
+
+Two things keep the result honest. A rewrite written from the scenarios it is
+then scored on can fit those and nothing else, so name some scenario keys in
+`holdout`: they still count towards acceptance, and each round reports its
+`holdout_pass_rate`. And one replay per scenario is noisy, so give the Runner
+`trials:` when the agent's answers vary; a scenario then counts as passing
+only when every trial passes.
+
+The judge's block is told `kind: :instructions` for the rewrite call.
+
+## Proposing sub-agents
+
+An agent that carries every tool definition on every request pays for all of
+them in context, and picks worse among forty tools than among six.
+`DelegationProposal` reads a report for which tools each scenario called or
+expected, and proposes specialist sub-agents the main agent can
+[delegate](/actions/delegation) to:
+
+```ruby
+proposal = ActiveAgent::Evals::DelegationProposal.new(
+  tools: tool_definitions,  # [{ name:, description:, parameters: }] or { name => description }
+  report: report,
+  instructions: SupportAgent.rendered_instructions,
+  judge: judge              # optional
+).call
+
+proposal.worthwhile?         # => true
+proposal.agents.map(&:name)  # => ["orders", "billing"]
+proposal.agents.first.tools  # => ["lookup_order", "order_tracking", "cancel_order"]
+proposal.orchestrator_tools  # => ["search_help", "export_audit_log"]
+proposal.unused_tools        # => ["export_audit_log"]
+proposal.context             # => { "before" => 5210, "orchestrator" => 1480, "saved" => 3730, "saved_percent" => 71.6 }
+puts proposal.orchestrator_instructions
+puts proposal.to_markdown
+```
+
+A tool is drafted into a sub-agent when one scenario group accounts for at
+least 60% of its use (`share:`), and a group becomes a sub-agent when it has at
+least two such tools (`min_tools:`). A tool used across groups, or by no
+scenario, stays with the main agent. Scenario groups are therefore the
+evidence: a suite grouped by kind of task gives a better split than one flat
+list.
+
+With a `judge`, the draft and the usage go to it (`kind: :delegations`), and it
+names the sub-agents, writes the description the main agent reads to decide
+when to delegate, and drafts each sub-agent's own instructions from the main
+agent's. Its answer is checked against the roster: a tool it invents is
+dropped, a tool goes to one sub-agent only, and a sub-agent left with fewer
+than `min_tools` is not proposed. A judge that answers with no sub-agents is
+taken at its word. Without a report, a judge can still propose from the tool
+descriptions alone.
+
+`orchestrator_instructions` is the section to add to the main agent's
+instructions: what each specialist does, which tools it has that the main agent
+does not, and that a specialist sees only what it is sent. `context` estimates
+the tokens of tool definitions in the main agent's context before and after,
+at four characters per token, counting one delegation tool per sub-agent.
+
+The proposal changes nothing. Build the sub-agents it names, then run the same
+suite against the main agent: the split is worth keeping when the pass rate
+holds.
+
 ## The pieces
 
 | Class | Role |
@@ -909,6 +1020,8 @@ results (see [Scenario evaluations](/framework/dashboard#scenario-evaluations)).
 | `Runner` | scenarios × models → `Result`s, calling your `replay` and the judge |
 | `Report` | Per-model summary, criterion statistics, recommendations, fix items, verdict; Markdown / JSON / HTML |
 | `Comparison` | Pass-rate intervals per model and per pair of models, from resampling whole scenarios, and whether the ranking is decisive |
+| `InstructionLoop` | Rewrites the instructions from the failed scenarios and keeps a rewrite only when it passes more and breaks none; returns the rounds, the best instructions and a diff |
+| `DelegationProposal` | A report's tool use → proposed sub-agents with their tools, the main agent's remaining tools and instructions section, and the estimated context saved |
 
 ## Suites
 

@@ -32,6 +32,12 @@ module ActiveAgent
     # rest of its options follow `generate_with`'s own rule for a subclass
     # (kept under the same service, dropped under another).
     #
+    # `instructions:` runs the action under other instructions than the
+    # agent's own, the way InstructionLoop scores a rewrite. They replace
+    # whatever the agent would have used: its `generate_with` option, its
+    # instructions template, and an `instructions:` the action passes to
+    # `prompt`.
+    #
     # A block runs the agent some other way; it may return a PromptResponse,
     # a Replay, a Hash of Replay attributes, or the answer as a String. Tool
     # calls are then whatever the block reports, since nothing wrapped the
@@ -47,17 +53,20 @@ module ActiveAgent
       # @param generation [ActiveAgent::Generation, nil] the action to run; nil with a block
       # @param model [String, nil] the model to run under instead of the agent's own
       # @param provider [Symbol, String, nil] the provider to run under instead of the agent's own
+      # @param instructions [String, nil] the instructions to run under instead of the agent's own
       # @param metadata [Hash] carried onto the Replay's metadata
       # @param raise_errors [Boolean] re-raise instead of returning an errored Replay
       # @return [Replay]
-      def self.run(generation = nil, model: nil, provider: nil, metadata: {}, raise_errors: false, &block)
-        new(generation, model: model, provider: provider, metadata: metadata, raise_errors: raise_errors).call(&block)
+      def self.run(generation = nil, model: nil, provider: nil, instructions: nil, metadata: {}, raise_errors: false, &block)
+        new(generation, model: model, provider: provider, instructions: instructions, metadata: metadata,
+                        raise_errors: raise_errors).call(&block)
       end
 
-      def initialize(generation = nil, model: nil, provider: nil, metadata: {}, raise_errors: false)
+      def initialize(generation = nil, model: nil, provider: nil, instructions: nil, metadata: {}, raise_errors: false)
         @generation = generation
         @model = model
         @provider = provider
+        @instructions = instructions
         @metadata = (metadata || {}).to_h.transform_keys(&:to_s)
         @raise_errors = raise_errors
         @tool_calls = []
@@ -179,6 +188,9 @@ module ActiveAgent
         # to hook its tool dispatch, so it reaches in on purpose.
         @agent = generation.send(:agent)
         @agent.prompt_options[:model] = @model if @model && !@provider
+        # The action has run by now, so this also replaces an `instructions:`
+        # it passed to `prompt`.
+        @agent.prompt_options[:instructions] = @instructions if @instructions
         record_tool_calls(@agent)
         generation.generate_now
       end

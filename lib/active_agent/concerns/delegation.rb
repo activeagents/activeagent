@@ -105,6 +105,8 @@ module ActiveAgent
 
       # Budget covering *all* delegated work in one generation.
       class_attribute :_delegation_budget, instance_accessor: false, default: Budget.new
+
+      helper_method :delegation_roster if respond_to?(:helper_method)
     end
 
     class_methods do
@@ -212,6 +214,38 @@ module ActiveAgent
       # @return [Array<Hash>]
       def delegated_tools(filter = nil)
         delegations_for(filter).map(&:to_tool)
+      end
+
+      # The sub-agents this agent can delegate to, as text for its own
+      # instructions: each one's tool name, what it does, what to send it and
+      # what it returns. The tool definitions already tell the model how to
+      # call a sub-agent; this tells it, where the rest of its instructions
+      # are, that it is the one coordinating them.
+      #
+      # @param filter [nil, true, false, Symbol, Array<Symbol>] which delegations to include
+      # @return [String] empty when there are none
+      #
+      # @example In an instructions template
+      #   You are the support desk's front line.
+      #
+      #   <%= delegation_roster %>
+      def delegation_roster(filter = nil)
+        definitions = delegations_for(filter)
+        return "" if definitions.empty?
+
+        lines = [
+          "You coordinate specialist agents, each called as a tool. A specialist sees only the arguments you send, " \
+          "not this conversation, so send every detail it needs. Answer the user yourself from what they return.",
+          ""
+        ]
+        definitions.each do |definition|
+          inputs = definition.schema.keys
+          line = "- #{definition.tool_name}: #{definition.description}"
+          line += " Send: #{inputs.join(', ')}." if inputs.any?
+          line += " Returns: #{definition.returns.keys.join(', ')}." if definition.returns&.keys&.any?
+          lines << line
+        end
+        lines.join("\n")
       end
 
       # @param filter [nil, true, false, Symbol, Array<Symbol>]
@@ -349,6 +383,12 @@ module ActiveAgent
     # @return [Hash{Symbol => Delegation::Ledger}] per-delegation ledgers
     def delegation_ledgers
       @_delegation_ledgers ||= {}
+    end
+
+    # @see ClassMethods#delegation_roster
+    # @return [String]
+    def delegation_roster(filter = nil)
+      self.class.delegation_roster(filter)
     end
 
     # Runs a delegated call. Providers reach this through the tool method

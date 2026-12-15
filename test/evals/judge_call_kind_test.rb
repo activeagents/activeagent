@@ -53,6 +53,24 @@ class EvalsJudgeCallKindTest < ActiveSupport::TestCase
     assert_equal [ :verdict ], kinds
   end
 
+  def test_an_instructions_rewrite_is_named_instructions
+    kinds = []
+    judge = judging_judge('{"instructions": "Look the order up first."}', kinds)
+
+    judge.revise_instructions(instructions: "Be brief.", failures: [ { prompt: "Where is my order?" } ])
+
+    assert_equal [ :instructions ], kinds
+  end
+
+  def test_a_sub_agent_proposal_is_named_delegations
+    kinds = []
+    judge = judging_judge('{"agents": []}', kinds)
+
+    judge.propose_delegations(instructions: "Be brief.", tools: { "lookup_order" => "Find an order" })
+
+    assert_equal [ :delegations ], kinds
+  end
+
   # The block signature is public API. A judge written before `kind:` existed
   # takes exactly two keywords, and passing a third raises ArgumentError — which
   # `ask` catches and reports as a judge failure, silently degrading the run to

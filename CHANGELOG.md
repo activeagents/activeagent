@@ -5,6 +5,33 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **An evaluation loop for instructions** (`activeagent`).
+  `ActiveAgent::Evals::InstructionLoop` scores an agent's instructions,
+  asks the judge to rewrite them from the scenarios that failed
+  (`Judge#revise_instructions`, a `kind: :instructions` call), scores the
+  rewrite, and keeps it only when more scenarios pass and none that passed
+  now fails. The outcome carries each round, the best instructions and a
+  line diff; `holdout:` names scenarios whose failures the judge is never
+  shown. See [Improving the instructions](docs/framework/evaluations.md#improving-the-instructions).
+- **Proposed sub-agents** (`activeagent`).
+  `ActiveAgent::Evals::DelegationProposal` reads a report for which tools
+  each scenario group uses and proposes specialist sub-agents, the tools the
+  main agent keeps, the section to add to its instructions and the estimated
+  tokens of tool definitions the split takes out of its context. A judge,
+  when given, names and describes the sub-agents and drafts their
+  instructions (`Judge#propose_delegations`, a `kind: :delegations` call);
+  its answer is checked against the tool roster. See
+  [Proposing sub-agents](docs/framework/evaluations.md#proposing-sub-agents).
+- `ActiveAgent::Evals::Capture.run` takes `instructions:` to run an action
+  under other instructions than the agent's own, which is how a loop scores
+  a rewrite of an ActiveAgent agent's prompt.
+- `delegation_roster` renders an agent's delegations as text for its own
+  instructions, on the class and in templates.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a

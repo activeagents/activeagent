@@ -281,6 +281,23 @@ class EvalsCaptureTest < ActiveSupport::TestCase
     assert_equal "mock-orders", EvalsTest::OrdersAgent.prompt_options[:model]
   end
 
+  test "an instructions override replaces the action's own, for that run alone" do
+    seen = []
+    provider = Class.new(EvalsTest::ToolCallingMockProvider) do
+      define_method(:api_prompt_execute) do |parameters|
+        seen << request.instructions
+        super(parameters)
+      end
+    end
+    agent = Class.new(EvalsTest::OrdersAgent) { self._prompt_provider_klass = provider }
+    agent.define_singleton_method(:name) { "EvalsTest::OrdersAgent" }
+
+    Capture.run(agent.with(question: "Where is order ABC-123?").ask, instructions: "Always look the order up.")
+    Capture.run(agent.with(question: "Where is order ABC-123?").ask)
+
+    assert_equal [ "Always look the order up.", "You answer order questions." ], seen
+  end
+
   test "a provider override runs a subclass named as the agent, so its templates still resolve" do
     replay = Capture.run(EvalsTest::OrdersAgent.with(number: "XYZ-9").help, provider: :mock, model: "mock-2")
 

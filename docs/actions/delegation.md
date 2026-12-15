@@ -245,6 +245,20 @@ def route(ticket:)
 end
 ```
 
+## Telling the Caller What It Coordinates
+
+The tool definitions tell the model how to call each sub-agent. `delegation_roster` gives it the same list as prose for its instructions, with the reminder that a sub-agent sees only the arguments it is sent:
+
+```erb
+You are the support desk's front line.
+
+<%= delegation_roster %>
+```
+
+Each line names the tool, its description, the inputs to send and the keys it returns. It takes the same filter as the `delegations:` prompt option, and `MyAgent.delegation_roster` returns the text outside a template.
+
+To find out which sub-agents an agent with a long tool list should have, see [Proposing sub-agents](/framework/evaluations#proposing-sub-agents).
+
 ## Testing Delegations
 
 Two properties make delegations easy to test.

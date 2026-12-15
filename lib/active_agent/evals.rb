@@ -40,6 +40,8 @@ require_relative "evals/runner"
 require_relative "evals/correlation"
 require_relative "evals/publisher"
 require_relative "evals/capture"
+require_relative "evals/instruction_loop"
+require_relative "evals/delegation_proposal"
 
 # Scenario evaluations for agents that answer with tools.
 #
@@ -55,7 +57,10 @@ require_relative "evals/capture"
 # and rolling everything up per model (Report). Runner ties them together
 # around one callable you supply: given a scenario and a model, run the
 # agent and return a Replay. Calibration checks a Judge against answers
-# people have rated and proposes rewording its criteria. Correlation is optional plumbing on top: it
+# people have rated and proposes rewording its criteria. InstructionLoop
+# rewrites the agent's instructions from the scenarios that failed and keeps
+# a rewrite only when it scores better, and DelegationProposal reads a
+# report's tool use to propose specialist sub-agents. Correlation is optional plumbing on top: it
 # links the traces a run emits back to the result that caused them. Capture
 # runs one ActiveAgent generation into a Replay, and
 # `require "active_agent/evals/test_helper"` adds the Minitest assertions an

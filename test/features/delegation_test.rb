@@ -296,6 +296,18 @@ class DelegationTest < ActiveSupport::TestCase
     assert_equal [ :summarize, :outline ], agent.delegations.keys
   end
 
+  test "the roster describes each sub-agent for the caller's instructions" do
+    agent = Class.new(ApplicationAgent) { delegate_to SummarizerAgent, only: :summarize, as: :condense }
+
+    roster = agent.delegation_roster
+
+    assert_includes roster, "You coordinate specialist agents"
+    assert_match(/^- condense: .+ Send: /, roster)
+    assert_equal roster, agent.new.delegation_roster
+    assert_equal "", agent.delegation_roster(false)
+    assert_equal "", Class.new(ApplicationAgent).delegation_roster
+  end
+
   test "only: and except: narrow what is exposed" do
     only   = Class.new(ApplicationAgent) { delegate_to SummarizerAgent, only: :summarize }
     except = Class.new(ApplicationAgent) { delegate_to SummarizerAgent, except: :outline }

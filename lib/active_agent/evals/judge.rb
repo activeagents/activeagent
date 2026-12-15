@@ -10,9 +10,9 @@ module ActiveAgent
     #     RubyLLM.chat(model: "claude-opus-5").with_instructions(instructions).ask(prompt).content
     #   end
     #
-    # A judge serves four different calls, and a block that accepts `kind:` is
-    # told which one it is serving — `:score`, `:recommend`, `:verdict` or
-    # `:revise` — so a
+    # A judge serves six different calls, and a block that accepts `kind:` is
+    # told which one it is serving — `:score`, `:recommend`, `:verdict`,
+    # `:revise`, `:instructions` or `:delegations` — so a
     # host can trace them apart, budget them apart, or score with a cheaper model
     # than it writes the verdict with:
     #
@@ -35,6 +35,10 @@ module ActiveAgent
       VERDICT_INSTRUCTIONS = "You are an impartial evaluation judge comparing model cohorts. Respond ONLY with JSON."
       REVISE_INSTRUCTIONS = "You improve the grading criteria an evaluation judge scores answers against, so its " \
                             "scores match how people rated the same answers. Respond ONLY with JSON."
+      INSTRUCTIONS_INSTRUCTIONS = "You improve the system instructions of an AI agent so it passes the evaluation " \
+                                  "scenarios it failed without breaking the ones it passes. Respond ONLY with JSON."
+      DELEGATIONS_INSTRUCTIONS = "You split an AI agent with many tools into an orchestrator and specialist " \
+                                 "sub-agents with narrow toolsets. Respond ONLY with JSON."
 
       attr_reader :label
 
@@ -42,7 +46,8 @@ module ActiveAgent
       # @yieldparam instructions [String] the system prompt
       # @yieldparam prompt [String] the user prompt
       # @yieldparam kind [Symbol] which call this is — `:score`, `:recommend`,
-      #   `:verdict` or `:revise`. Passed only to a block that accepts it.
+      #   `:verdict`, `:revise`, `:instructions` or `:delegations`. Passed only
+      #   to a block that accepts it.
       # @yieldreturn [String] the completion text
       # How much of a scenario's notes the judge reads. Where a suite's notes
       # are its grading rubric, a "Must not…" clause tends to come last, and a
@@ -235,6 +240,128 @@ module ActiveAgent
         %w[prompt rationale missing_evidence].each_with_object({}) do |key, revision|
           revision[key] = parsed[key].strip if parsed[key].is_a?(String) && parsed[key].present?
         end
+      end
+
+      # Rewrites the agent's whole instructions so the `failures` pass. Each
+      # failure is a hash with any of `prompt`, `expected_tools`, `notes`,
+      # `fault`, `summary`, `recommendation`, `instruction_change`,
+      # `tool_calls` (names) and `answer`. `passing` holds prompts the current
+      # instructions already handle, and `rejected` the rationales of earlier
+      # rewrites that scored no better, each with `reason`, so the judge does
+      # not propose them again.
+      #
+      # The instructions are sent whole: a rewrite of a truncated prompt would
+      # drop whatever was cut.
+      #
+      # Returns a hash with `instructions`, and `rationale` and `changes` when
+      # given; nil when the judge proposes nothing usable.
+      def revise_instructions(instructions:, failures:, passing: [], available_tools: {}, rejected: [])
+        roster = available_tools.to_h.map { |name, description| "- #{name}: #{description.to_s.truncate(160)}" }.join("\n")
+        cases = failures.each_with_index.map do |failure, index|
+          failure = failure.to_h.stringify_keys
+          [
+            "Failure #{index + 1}#{" (#{failure['fault']})" if failure['fault'].present?}: #{failure['summary']}".strip,
+            "The user asked: #{failure['prompt'].to_s.truncate(600)}",
+            ("Expected tools: #{Array(failure['expected_tools']).join(', ')}" if failure["expected_tools"].present?),
+            ("Notes: #{failure['notes'].to_s.truncate(NOTES_LIMIT)}" if failure["notes"].present?),
+            "Tools the agent called: #{Array(failure['tool_calls']).join(', ').presence || '(none)'}",
+            "The agent answered: #{failure['answer'].to_s.truncate(800).presence || '(empty)'}",
+            ("Suggested fix: #{failure['recommendation'].to_s.truncate(400)}" if failure["recommendation"].present?),
+            ("Suggested sentence: #{failure['instruction_change'].to_s.truncate(400)}" if failure["instruction_change"].present?)
+          ].compact.join("\n")
+        end.join("\n\n")
+        kept = Array(passing).map { |prompt| "- #{prompt.to_s.truncate(200)}" }.join("\n")
+        tried = Array(rejected).map do |attempt|
+          attempt = attempt.to_h.stringify_keys
+          "- #{attempt['rationale'].to_s.truncate(300).presence || '(no rationale given)'} " \
+            "Rejected: #{attempt['reason'].to_s.truncate(200)}"
+        end.join("\n")
+
+        parsed = parse_object(ask(INSTRUCTIONS_INSTRUCTIONS, <<~PROMPT, :instructions))
+          An AI agent runs under these instructions:
+          ---
+          #{instructions.to_s.presence || '(no instructions configured)'}
+          ---
+
+          Tools available to the agent:
+          #{roster.presence || '(none)'}
+
+          Under them it failed these evaluation scenarios:
+
+          #{cases}
+
+          #{"It already handles these requests, which must keep working:\n#{kept}\n" if kept.present?}
+          #{"Earlier rewrites that did not help. Do not propose them again:\n#{tried}\n" if tried.present?}
+          Rewrite the instructions so the agent would pass the failed scenarios. Change as little as the failures
+          call for and keep everything that already works. State general rules: do not mention these scenarios or
+          quote their details, and do not name a tool that is not in the list above. A failure no instruction can
+          fix (a missing tool, an errored tool) is not a reason to change anything.
+          Respond ONLY with JSON:
+          {"instructions": "<the complete revised instructions>",
+           "rationale": "<two sentences at most on what the instructions missed>",
+           "changes": ["<one short line per change made>"]}
+        PROMPT
+
+        return nil unless parsed && parsed["instructions"].is_a?(String) && parsed["instructions"].present?
+
+        revision = { "instructions" => parsed["instructions"].strip }
+        revision["rationale"] = parsed["rationale"].strip if parsed["rationale"].is_a?(String) && parsed["rationale"].present?
+        changes = Array(parsed["changes"]).select { |change| change.is_a?(String) && change.present? }.map(&:strip)
+        revision["changes"] = changes if changes.any?
+        revision
+      end
+
+      # Proposes how to split an agent into an orchestrator and specialist
+      # sub-agents. `tools` is `{ name => description }`. `usage` is, per
+      # tool name, a hash with `calls`, `scenarios` and `groups`, and `draft`
+      # the split already read off that usage, as a list of
+      # `{ "name", "description", "tools" }`; either may be empty.
+      #
+      # Returns `{ "agents" => [{ "name", "description", "tools",
+      # "instructions" }], "rationale" => ... }` as the judge wrote it, or nil.
+      # The caller checks the tool names (DelegationProposal).
+      def propose_delegations(instructions:, tools:, usage: {}, draft: [], max_agents: nil)
+        roster = tools.to_h.map do |name, description|
+          seen = usage.to_h[name.to_s].to_h.stringify_keys
+          evidence = if seen["calls"].to_i.positive?
+            " [called #{seen['calls']} times, in: #{Array(seen['groups']).compact.join(', ').presence || 'ungrouped scenarios'}]"
+          elsif usage.present?
+            " [never called]"
+          end
+          "- #{name}: #{description.to_s.truncate(200)}#{evidence}"
+        end.join("\n")
+        sketch = Array(draft).map do |agent|
+          agent = agent.to_h.stringify_keys
+          "- #{agent['name']}: #{Array(agent['tools']).join(', ')}"
+        end.join("\n")
+
+        parsed = parse_object(ask(DELEGATIONS_INSTRUCTIONS, <<~PROMPT, :delegations))
+          One AI agent carries every tool below in its context on every request. Its instructions:
+          ---
+          #{instructions.to_s.truncate(6_000).presence || '(no instructions configured)'}
+          ---
+
+          Its tools#{' and how its evaluation scenarios used them' if usage.present?}:
+          #{roster.presence || '(none)'}
+
+          #{"A first split, read from which tools are called together:\n#{sketch}\n" if sketch.present?}
+          Propose specialist sub-agents the main agent can delegate to, so it no longer carries their tools.
+          Group tools that serve one kind of task. Give each sub-agent at least two tools, give each tool to at
+          most one sub-agent, and use only tool names from the list. Leave with the main agent any tool needed
+          across kinds of task. Propose#{" at most #{max_agents} sub-agents, or" if max_agents} none at all when
+          a split would not help.
+          For each sub-agent write the description the main agent reads to decide when to delegate, and the
+          sub-agent's own system instructions, drawn from the parts of the instructions above that concern its tools.
+          Respond ONLY with JSON:
+          {"agents": [{"name": "snake_case_name", "description": "<when to delegate to it and what it returns>",
+                       "tools": ["tool_name"], "instructions": "<the sub-agent's system instructions>"}],
+           "rationale": "<two sentences at most on why this split>"}
+        PROMPT
+
+        return nil unless parsed && parsed["agents"].is_a?(Array)
+
+        agents = parsed["agents"].select { |agent| agent.is_a?(Hash) && agent["name"].is_a?(String) && agent["name"].present? }
+        { "agents" => agents, "rationale" => (parsed["rationale"].strip if parsed["rationale"].is_a?(String)) }.compact
       end
 
       private
