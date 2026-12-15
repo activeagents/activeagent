@@ -10,7 +10,7 @@ class McpDashboardToolsTest < ActionDispatch::IntegrationTest
   DASHBOARD_TOOLS = %w[
     evaluations_list evaluations_get evaluations_create scenarios_merge explorations_submit evaluations_run
     evaluation_runs_get evaluation_runs_compare evaluations_calibration evaluations_calibrate
-    traces_search traces_get traces_export traces_attention
+    traces_search traces_get traces_export traces_attention traces_evaluate trace_evaluations_report
     input_requests_list input_requests_answer catalogs_list catalogs_import catalogs_preview catalogs_export catalog_set_run agents_versions
   ].freeze
 

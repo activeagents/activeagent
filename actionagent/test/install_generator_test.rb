@@ -478,6 +478,51 @@ class ActionAgentInstallGeneratorTest < Rails::Generators::TestCase
     %w[input_requests agents].each { |name| connection&.drop_table("#{prefix}#{name}", if_exists: true) }
   end
 
+  # Run under a probe prefix beside a bare evaluations table. The probe's
+  # tables share a database with the dummy's, where an index name is taken
+  # once for all tables: an index named without the prefix would stop the
+  # migration here.
+  test "the trace evaluations migration builds the three tables the dummy schema has" do
+    prefix = "trace_eval_probe_"
+    tables = %w[trace_evaluation_policies trace_evaluation_results trace_evaluation_criterion_results]
+    run_generator [ "--skip-routes" ]
+    assert_migration "db/migrate/create_active_agent_trace_evaluations.rb"
+    connection = ActiveRecord::Base.connection
+    connection.create_table("#{prefix}evaluations", force: true) { |t| t.string :name }
+    ActionAgent.table_name_prefix = prefix
+
+    run_migration("create_active_agent_trace_evaluations", :CreateActiveAgentTraceEvaluations)
+
+    shape = ->(table) { connection.columns(table).to_h { |column| [ column.name, [ column.sql_type, column.null, column.default ] ] } }
+    indexes = ->(table) { connection.indexes(table).map { |index| [ index.columns, index.unique ] }.sort_by(&:first) }
+    tables.each do |name|
+      assert_equal shape.call("active_agent_#{name}"), shape.call("#{prefix}#{name}"), name
+      assert_equal indexes.call("active_agent_#{name}"), indexes.call("#{prefix}#{name}"), name
+      connection.indexes("#{prefix}#{name}").each do |index|
+        assert index.name.start_with?("index_trace_eval_probe_"), index.name
+        assert_operator index.name.length, :<=, 63, index.name
+      end
+    end
+    assert_equal 8, tables.sum { |name| connection.indexes("#{prefix}#{name}").size }
+
+    keys = ->(table) { connection.foreign_keys(table).to_h { |key| [ key.to_table, [ key.column, key.on_delete ] ] } }
+    assert_equal({
+      "active_agent_telemetry_traces" => [ "telemetry_trace_id", :cascade ],
+      "#{prefix}evaluations" => [ "evaluation_id", :cascade ],
+      "#{prefix}trace_evaluation_policies" => [ "policy_id", :nullify ]
+    }, keys.call("#{prefix}trace_evaluation_results"))
+    assert_equal({ "#{prefix}evaluations" => [ "evaluation_id", :cascade ] }, keys.call("#{prefix}trace_evaluation_policies"))
+    assert_equal({ "#{prefix}trace_evaluation_results" => [ "trace_evaluation_result_id", :cascade ] },
+      keys.call("#{prefix}trace_evaluation_criterion_results"))
+    tables.each { |name| assert_equal keys.call("#{prefix}#{name}").values.sort, keys.call("active_agent_#{name}").values.sort, name }
+
+    run_migration("create_active_agent_trace_evaluations", :CreateActiveAgentTraceEvaluations, :down)
+    tables.each { |name| assert_not connection.table_exists?("#{prefix}#{name}"), name }
+  ensure
+    ActionAgent.table_name_prefix = "active_agent_"
+    [ *tables.reverse, "evaluations" ].each { |name| connection&.drop_table("#{prefix}#{name}", if_exists: true) }
+  end
+
   test "the draft pull requests migration creates the table a publish is recorded in" do
     run_generator [ "--skip-routes" ]
     assert_migration "db/migrate/create_active_agent_draft_pull_requests.rb"

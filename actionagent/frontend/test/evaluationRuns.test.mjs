@@ -30,6 +30,14 @@ test('criteria are grouped, named and read as what they expect', () => {
   assert.equal(criterionExpectation(sampling.criteria[2]), 'error rate ≤ 5% · 168h');
   assert.equal(criterionExpectation(sampling.criteria[3]), 'judge: Is the answer helpful?');
   assert.equal(criterionLabel({ key: 'answers_from_docs', type: 'llm_judge', config: {} }), 'Answers from docs');
+  assert.equal(criterionLabel({ key: 'calls_lookup_order', type: 'tool_called', config: { tool: 'lookup_order' } }), 'Must call tool');
+  assert.deepEqual([
+    { key: 'calls_lookup_order', type: 'tool_called', config: { tool: 'lookup_order' } },
+    { key: 'calls_lookup_order', type: 'tool_called', config: { tool: 'lookup_order', min_calls: 2, max_calls: 3 } },
+  ].map(criterionExpectation), [
+    'calls lookup_order · scored on saved traces only',
+    'calls lookup_order at least 2, at most 3 · scored on saved traces only',
+  ]);
 });
 
 test('the judge is the one the run recorded, never the pass-rate ranking', () => {

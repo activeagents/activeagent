@@ -142,6 +142,11 @@ module ActionAgent
   #                           subject is its first session)
   #   :manage_recordings      delete a session recording
   #   :replace_scenarios      replace or merge an evaluation's scenarios
+  #   :evaluate_trace         grade a saved trace with an evaluation, or retry
+  #                           a result (the subject is the trace)
+  #   :manage_evaluation_policies
+  #                           create, change, enable, pause or disable an
+  #                           evaluation's trace grading policy
   PERMISSION_ACTIONS = %i[
     manage_credentials
     manage_github
@@ -153,6 +158,8 @@ module ActionAgent
     chat_code_session
     manage_recordings
     replace_scenarios
+    evaluate_trace
+    manage_evaluation_policies
   ].freeze
 
   class << self
@@ -406,6 +413,10 @@ module ActionAgent
     #   :browser_minutes   — starting a sandbox's browser; HTTP 402
     #   :exploration       — starting the explorer on a project; HTTP 402,
     #                        and usage is recorded once for each start
+    #   :trace_evaluation  — grading a saved trace with a judge; HTTP 402
+    #                        for a manual grade, and an unscorable criterion
+    #                        (`quota_denied`) for an automatic one. A
+    #                        checker that raises for this kind denies
     #
     # The owner of an ingest kind is the tenant the key resolved to, nil on a
     # single-tenant install.
@@ -413,6 +424,15 @@ module ActionAgent
     # Unset means unlimited, which is what a self-hosted install wants.
     # @return [Proc, nil]
     attr_accessor :quota_checker
+
+    # On a multi-tenant install, whether a tenant may enable automatic trace
+    # grading whose judge runs on the host's own provider credentials (the
+    # tenant has no provider key of its own for the judge's provider, and
+    # config/active_agent.yml has one). False by default, so a tenant's
+    # traffic cannot spend the host's key without the host saying so. A
+    # single-tenant install never asks.
+    # @return [Boolean]
+    attr_accessor :trace_grading_on_host_credentials
 
     # Decides whether the signed-in user may perform a privileged action,
     # called as (user, action, subject):
@@ -795,6 +815,8 @@ module ActionAgent
     #                        retry is not counted again
     #   :browser_minutes   — each browser that stopped, with the minutes it
     #                        ran, rounded up, as a third argument
+    #   :trace_evaluation  — each judge call made while grading a saved
+    #                        trace, with the quantity one per judge call made
     #
     # A recorder that takes a third argument receives the quantity, and nil
     # for a kind that has none when the argument is required; one that takes
@@ -1333,6 +1355,7 @@ module ActionAgent
       @model_concerns = []
       @controller_concerns = []
       @quota_checker = nil
+      @trace_grading_on_host_credentials = false
       @permission_checker = nil
       @provider_credentials_resolver = nil
       @provider_key_scope = :organization

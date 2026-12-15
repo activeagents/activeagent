@@ -4,6 +4,7 @@ require "test_helper"
 require "active_agent/cli"
 require "stringio"
 require "tmpdir"
+require_relative "support/trace_evaluation_helpers"
 
 # The `activeagent` CLI against the engine itself, with WebMock handing each
 # request to the dummy app rather than the network: the commands read and
@@ -11,6 +12,7 @@ require "tmpdir"
 # change to either that breaks the CLI fails here.
 class CliContractTest < ActiveSupport::TestCase
   include ActiveJob::TestHelper
+  include TraceEvaluationHelpers
 
   URL = "http://localhost/activeagents"
   INGEST_KEY = "install-key-for-cli"
@@ -46,6 +48,7 @@ class CliContractTest < ActiveSupport::TestCase
 
   teardown do
     ActionAgent.ingest_api_key = nil
+    ActionAgent::TraceGrading::Trigger.reset!
     FileUtils.rm_rf(@dir)
   end
 
@@ -294,6 +297,49 @@ class CliContractTest < ActiveSupport::TestCase
 
     assert_equal "cli-trace-1", json("traces", "get", "cli-trac")["trace_id"]
     assert_equal [ "cli-trace-1" ], json("traces", "list")["traces"].map { |trace| trace["trace_id"] }
+  end
+
+  test "traces evaluate grades a trace through the facade and traces evaluations reports it" do
+    ActionAgent::TraceEvaluationResult.delete_all
+    ActionAgent::TraceGrading::Trigger.reset!
+    evaluation = support_evaluation(support_agent, [
+      { "key" => "calls_lookup_order", "type" => "tool_called", "config" => { "tool" => "lookup_order" } },
+      { "key" => "correct", "type" => "llm_judge", "config" => { "prompt" => "The answer says where the order is" } }
+    ])
+    trace = reply_trace
+    reply_trace # another trace of the same agent, which is not graded
+    judge = counting_judge(score: 0.9)
+    result_id = nil
+
+    with_judge(judge) do
+      first = json("traces", "evaluate", "--id", trace.id.to_s, "--evaluation", evaluation.id.to_s)
+      assert_equal true, first["created"]
+      assert_equal "pending", first.dig("result", "status")
+      assert_equal [ trace.id, trace.trace_id, evaluation.id ],
+                   [ first.dig("result", "trace", "id"), first.dig("result", "trace", "trace_id"), first.dig("result", "evaluation", "id") ]
+
+      perform_enqueued_jobs
+
+      again = json("traces", "evaluate", trace.trace_id, "--evaluation", evaluation.id.to_s)
+      assert_equal false, again["created"]
+      assert_equal first.dig("result", "id"), again.dig("result", "id")
+      result_id = again.dig("result", "id")
+      assert_equal [ "complete", "passed" ], again["result"].values_at("status", "outcome")
+      assert_equal [ [ "calls_lookup_order", "passed" ], [ "correct", "passed" ] ],
+                   again.dig("result", "criteria").map { |row| row.values_at("key", "state") }
+
+      code, out, err = cli("traces", "evaluate", trace.trace_id, "--evaluation", evaluation.id.to_s)
+      assert_equal 0, code, err
+      assert_includes out, "Result #{result_id}: passed"
+    end
+    assert_equal 1, judge.prompts.size
+    assert_equal [ [ result_id, trace.id ] ], ActionAgent::TraceEvaluationResult.pluck(:id, :telemetry_trace_id)
+
+    today = Time.now.utc.to_date.iso8601
+    report = json("traces", "evaluations", "--from", today, "--to", today)
+    assert_equal 1, report.dig("sources", "manual", "total")
+    assert_equal 1, report.dig("sources", "manual", "passed")
+    assert_equal [ [ result_id, trace.trace_id ] ], report["rows"].map { |row| [ row["id"], row.dig("trace", "trace_id") ] }
   end
 
   test "a refused dashboard key fails with the facade's explanation" do

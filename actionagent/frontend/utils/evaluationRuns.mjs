@@ -63,6 +63,7 @@ export const criterionLabel = (criterion) => {
     case 'not_contains': return 'Must not contain';
     case 'trace_error_rate': return 'Trace error rate';
     case 'trace_latency': return 'Trace latency';
+    case 'tool_called': return 'Must call tool';
     case 'llm_judge': return config.description || humanize(criterion.key);
     default: return humanize(criterion?.key);
   }
@@ -81,6 +82,15 @@ export const criterionExpectation = (criterion) => {
     case 'trace_error_rate': return `error rate ≤ ${config.max_error_rate ?? 5}% · ${config.window_hours ?? 168}h`;
     case 'trace_latency': return `avg ≤ ${fmtMsShort(config.max_avg_ms ?? 5000)} · ${config.window_hours ?? 168}h`;
     case 'llm_judge': return config.prompt ? `judge: ${truncate(config.prompt, 72)}` : 'judge scores 0.0–1.0';
+    // Read from a saved trace's tool spans: a run over recorded generations
+    // and a scenario replay skip it, so the words say where it is scored.
+    case 'tool_called': {
+      const bounds = [
+        config.min_calls != null ? `at least ${config.min_calls}` : null,
+        config.max_calls != null ? `at most ${config.max_calls}` : null,
+      ].filter(Boolean).join(', ');
+      return `calls ${config.tool || ''}${bounds ? ` ${bounds}` : ''} · scored on saved traces only`;
+    }
     default: return '';
   }
 };

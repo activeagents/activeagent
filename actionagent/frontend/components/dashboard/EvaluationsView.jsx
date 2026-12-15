@@ -7,6 +7,8 @@ import EvaluationForm from './evaluations/EvaluationForm';
 import EvaluationRunDetail from './evaluations/EvaluationRunDetail';
 import CriteriaFooter from './evaluations/CriteriaFooter';
 import JudgeCalibration from './evaluations/JudgeCalibration';
+import TracePolicy from './evaluations/TracePolicy';
+import TraceResultsReport from './evaluations/TraceResultsReport';
 import CopyLinkButton from './evaluations/CopyLinkButton';
 import ModelLeaderboard from './evaluations/ModelLeaderboard';
 import RunsList, { RunBadge, runsSummary } from './evaluations/RunsList';
@@ -489,6 +491,10 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
         </div>
       )}
 
+      {/* Saved traces graded by hand or by a policy, across the evaluations listed.
+          The report's coverage, criteria and versions are named from this list. */}
+      <TraceResultsReport agentId={agentId} evaluationNames={Object.fromEntries(evaluations.map((e) => [e.id, e.name]))} />
+
       {showForm && (
         <EvaluationForm
           agents={agents}
@@ -674,6 +680,7 @@ export default function EvaluationsView({ embedded = false, agentId = null }) {
                         testId="evaluation-runs-panel"
                       />
                       <JudgeCalibration evaluation={evaluation} onChanged={fetchEvaluations} />
+                      <TracePolicy evaluation={evaluation} />
                       <CriteriaFooter
                         evaluation={evaluation}
                         run={run}

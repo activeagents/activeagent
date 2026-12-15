@@ -14,6 +14,7 @@ import { formatDuration, getSpanIcon } from './SpanWaterfall';
 import { dashboardPath } from '../../utils/dashboardPath';
 import { tracesQuery } from '../../utils/tracesQuery.mjs';
 import { traceWindowData } from '../../utils/traceWindow.mjs';
+import { traceAnswers } from '../../utils/traceEvaluations.mjs';
 import { PHONE_STAT_LABEL } from './TelemetryObject';
 
 // Deterministic color assignment for agent classes
@@ -71,6 +72,9 @@ export default function TracesView({ agentId = null, embedded = false }) {
   // 8-char short form) selects and scrolls to that trace, fetching it
   // directly when it falls outside the loaded window.
   const focusTraceRef = useRef(new URLSearchParams(window.location.search).get('trace'));
+  // The deep-link target whose direct fetch is in flight, so the effect does
+  // not fetch it again when it runs before that fetch settles.
+  const fetchingTraceRef = useRef(null);
   const [pinnedTrace, setPinnedTrace] = useState(null);
   const [filter, setFilter] = useState({ status: 'all', agent: 'all', action: 'all' });
   const [sortBy, setSortBy] = useState('time'); // 'time' (chronological) | 'latency' (slowest first)
@@ -182,17 +186,27 @@ export default function TracesView({ agentId = null, embedded = false }) {
       select(match);
       return;
     }
-    if (traces.length === 0) return; // wait for the first window load before falling back
+    // Wait for the first window load before falling back; an empty window
+    // still falls back, so a link to a trace older than the window opens it.
+    if (isLoading) return;
+    if (fetchingTraceRef.current === target) return;
+    fetchingTraceRef.current = target;
     fetch(`/api/traces/${encodeURIComponent(target)}`)
       .then((response) => (response.ok ? response.json() : Promise.reject(new Error('not found'))))
       .then(({ trace }) => {
+        // The lookup can answer with another trace (it reads a target's
+        // leading digits as a record id); a link opens only its own trace.
+        if (!traceAnswers(target, trace)) {
+          focusTraceRef.current = null;
+          return;
+        }
         setPinnedTrace(trace);
         select(trace);
       })
       .catch(() => {
         focusTraceRef.current = null;
       });
-  }, [traces]);
+  }, [traces, isLoading]);
 
   // Aggregate agent stats for selected time range
   const agentStats = useMemo(() => {
@@ -562,7 +576,7 @@ export default function TracesView({ agentId = null, embedded = false }) {
     </div>
   );
 
-  const emptyState = summaryStats.requests === 0;
+  const emptyState = summaryStats.requests === 0 && !pinnedTrace;
 
   // Dark mode uses lander CSS classes, light mode uses Tailwind
   if (darkMode) {

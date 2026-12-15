@@ -269,6 +269,8 @@ module ActionAgent
       create!(attrs).tap do |record|
         AgentRegistrar.call(record)
         record.attach_agent_version!
+        # Then offered to automatic trace grading, which only enqueues and never raises.
+        TraceGrading::Trigger.call(record)
       end
     end
 
