@@ -3495,6 +3495,40 @@ config.member_invite_url = "/team/invitations/new"
 resolver, or one that raises, it lists the signed-in user alone, and with no
 invite URL the button is hidden.
 
+Settings shows a Billing tab only when the host app reports a subscription
+through `config.subscription_resolver`. The engine has no billing of its own,
+so a self-hosted install has no such tab:
+
+```ruby
+config.subscription_resolver = ->(account) do
+  subscription = account.subscription
+  next nil unless subscription
+
+  {
+    plan_name: subscription.plan.name,          # required
+    status: subscription.status,                # "active", "past_due", ...
+    price: "$269/month",                        # a display string
+    renews_on: subscription.current_period_end, # Date, Time or String
+    cancel_at_period_end: subscription.cancel_at_period_end,
+    manage_url: "/billing",                     # your billing page or portal
+    payment_method: { brand: "Visa", last4: "4242", expires: "04/2028" },
+    invoices: account.invoices.recent.map { |invoice|
+      { id: invoice.number, date: invoice.created_at, amount: invoice.total_display,
+        status: invoice.status, url: invoice.hosted_url }
+    }
+  }
+end
+```
+
+Only `plan_name` is required. The tab leaves out the payment method and the
+invoices when their keys are absent, links "Manage billing" to `manage_url`,
+and offers "Change plan" through `config.upgrade_url` on every plan but
+Enterprise. Any other key is dropped before it reaches the browser, a link
+that is neither a path on your site nor `http(s)` is dropped, and at most 24
+invoices are passed. The same `plan_name` labels the plan card on the
+Organization page. With no resolver, a `nil` answer, or a resolver that
+raises (logged), the tab is not shown.
+
 ## Sending traces to a remote endpoint instead
 
 Point telemetry at any compatible receiver — including the hosted

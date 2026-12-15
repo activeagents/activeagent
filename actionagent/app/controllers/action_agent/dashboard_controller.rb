@@ -60,8 +60,9 @@ module ActionAgent
         meta: meta_props,
         mountPath: active_agent_dashboard_mount_path,
         # Billing is the host app's business; the dashboard renders no
-        # subscription chrome unless it is told about one.
-        subscription: nil
+        # subscription chrome unless it is told about one
+        # (ActionAgent.subscription_resolver).
+        subscription: ActionAgent.subscription_for(current_owner)
       }
     end
 

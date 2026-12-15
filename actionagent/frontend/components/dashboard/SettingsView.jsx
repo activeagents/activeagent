@@ -9,8 +9,22 @@ import SlackIntegrationCard from './SlackIntegrationCard';
 import ProviderKeysCard, { useProviderKeyEditor } from './ProviderKeysCard';
 import { providerKeysPath } from '../../utils/providerKeys.mjs';
 import { requestConfirm } from '../../utils/confirm.mjs';
+import BillingTab, { hasSubscription } from './BillingTab';
 
 const TAB_IDS = ['profile', 'api-keys', 'integrations', 'notifications', 'billing'];
+
+// The engine has no billing of its own, so the Billing tab exists only when
+// the host app reports a subscription (ActionAgent.subscription_resolver).
+export function settingsTabs(subscription) {
+  const tabs = [
+    { id: 'profile', label: 'Profile' },
+    { id: 'api-keys', label: 'API Keys' },
+    { id: 'integrations', label: 'Integrations' },
+    { id: 'notifications', label: 'Notifications' },
+  ];
+  if (hasSubscription(subscription)) tabs.push({ id: 'billing', label: 'Billing' });
+  return tabs;
+}
 
 // ?tab=… opens a tab directly; the GitHub OAuth callback lands on
 // ?tab=integrations&github=<outcome>, and the GitHub App installation and
@@ -21,13 +35,15 @@ function initialQuery() {
   return { tab: TAB_IDS.includes(tab) ? tab : 'profile', github: query.get('github'), githubApp: query.get('github_app') };
 }
 
-export default function SettingsView({ user, account }) {
+export default function SettingsView({ user, account, subscription = null }) {
   const { darkMode, theme, systemDark, setTheme } = useTheme();
   // With personal keys on, the API Keys tab manages the signed-in user's own
   // provider keys; the organization's are on the Organization page.
   const [providerKeyScope] = useState(() => (window.ACTIVE_AGENT_DASHBOARD?.meta?.personalProviderKeys ? 'personal' : undefined));
   const [{ tab: firstTab, github: githubCallback, githubApp: githubAppCallback }] = useState(initialQuery);
-  const [activeTab, setActiveTab] = useState(firstTab);
+  const hasBilling = hasSubscription(subscription);
+  // ?tab=billing on a dashboard with no subscription opens Profile instead.
+  const [activeTab, setActiveTab] = useState(firstTab === 'billing' && !hasBilling ? 'profile' : firstTab);
   // Bumped when the Claude Code card changes, so the GitHub card re-reads
   // whether sandboxes can run Claude Code sessions.
   const [integrationsVersion, setIntegrationsVersion] = useState(0);
@@ -124,13 +140,7 @@ export default function SettingsView({ user, account }) {
     borderColor: darkMode ? '#2a2a2a' : '#e5e7eb',
   };
 
-  const tabs = [
-    { id: 'profile', label: 'Profile' },
-    { id: 'api-keys', label: 'API Keys' },
-    { id: 'integrations', label: 'Integrations' },
-    { id: 'notifications', label: 'Notifications' },
-    { id: 'billing', label: 'Billing' },
-  ];
+  const tabs = settingsTabs(subscription);
 
   return (
     <div className="p-6 space-y-6">
@@ -407,47 +417,9 @@ export default function SettingsView({ user, account }) {
         </div>
       )}
 
-      {/* Billing Tab */}
-      {activeTab === 'billing' && (
-        <div className="space-y-6">
-          <div className="border rounded-lg p-6" style={cardStyle}>
-            <h3 className={`text-lg font-semibold mb-4 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-              Subscription
-            </h3>
-            <div className="flex items-center justify-between p-4 rounded-lg" style={{ backgroundColor: darkMode ? '#252525' : '#f9fafb' }}>
-              <div>
-                <p className={`font-medium ${darkMode ? 'text-white' : 'text-gray-900'}`}>Free Plan</p>
-                <p className={`text-sm ${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>Current plan</p>
-              </div>
-              <button className="px-4 py-2 bg-red-500 text-white rounded-lg hover:bg-red-600">
-                Upgrade to Pro
-              </button>
-            </div>
-          </div>
-
-          <div className="border rounded-lg p-6" style={cardStyle}>
-            <h3 className={`text-lg font-semibold mb-4 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-              Payment Method
-            </h3>
-            <p className={`${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-              No payment method on file
-            </p>
-            <button className={`mt-4 px-4 py-2 rounded-lg ${
-              darkMode ? 'bg-gray-700 text-gray-300' : 'bg-gray-200 text-gray-700'
-            }`}>
-              Add Payment Method
-            </button>
-          </div>
-
-          <div className="border rounded-lg p-6" style={cardStyle}>
-            <h3 className={`text-lg font-semibold mb-4 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
-              Invoices
-            </h3>
-            <p className={`${darkMode ? 'text-gray-400' : 'text-gray-500'}`}>
-              No invoices yet
-            </p>
-          </div>
-        </div>
+      {/* Billing Tab: only when the host app reports a subscription */}
+      {activeTab === 'billing' && hasBilling && (
+        <BillingTab subscription={subscription} upgradeUrl={window.ACTIVE_AGENT_DASHBOARD?.meta?.upgradeUrl} />
       )}
     </div>
   );
