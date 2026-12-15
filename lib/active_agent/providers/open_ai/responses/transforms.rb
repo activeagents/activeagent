@@ -50,7 +50,8 @@ module ActiveAgent
                     type: "function",
                     name: func[:name],
                     description: func[:description],
-                    parameters: func[:parameters] || func[:input_schema]
+                    parameters: func[:parameters] || func[:input_schema],
+                    strict: func[:strict]
                   }.compact
                 end
 
@@ -60,7 +61,8 @@ module ActiveAgent
                     type: "function",
                     name: tool_hash[:name],
                     description: tool_hash[:description],
-                    parameters: tool_hash[:parameters] || tool_hash[:input_schema]
+                    parameters: tool_hash[:parameters] || tool_hash[:input_schema],
+                    strict: tool_hash[:strict]
                   }.compact
                 end
 
