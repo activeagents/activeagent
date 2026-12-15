@@ -103,6 +103,7 @@ export default defineConfig({
           { text: 'User Feedback', link: '/framework/feedback' },
           { text: 'Dev Console (Dashboard Engine)', link: '/framework/dashboard' },
           { text: 'Hosted Dashboard (activeagents.ai)', link: '/framework/hosted_dashboard' },
+          { text: 'Enterprise Onboarding', link: '/framework/enterprise_onboarding' },
           { text: 'Browser Sessions', link: '/framework/browser-sessions' },
           { text: 'Evaluations', link: '/framework/evaluations' },
           { text: 'Evals in Your Test Suite', link: '/framework/evals-in-tests' },
