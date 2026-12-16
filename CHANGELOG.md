@@ -14,8 +14,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `unknown` and that batch's tools, because registration stopped as soon as
   the trace had an agent. Each later batch now fills the agent's gaps as the
   first one does: the model while it is unknown, missing instructions, and
-  newly seen tool names. Values an operator set are kept, and a run the
-  dashboard recorded for its own agent still leaves that agent alone.
+  newly seen tool names. The provider is filled with the model, so an
+  agent first seen without a model span no longer keeps the `openai`
+  fallback beside another provider's model. Values an operator set are
+  kept, and a run the dashboard recorded for its own agent still leaves
+  that agent alone.
 
 ## [1.10.0] - 2026-12-07
 

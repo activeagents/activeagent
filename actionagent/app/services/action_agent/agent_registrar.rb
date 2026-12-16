@@ -219,9 +219,17 @@ module ActionAgent
         updates[:tools] = merged if merged != Array(agent.tools)
       end
 
+      # The provider is filled with the model. An agent registered before any
+      # model span fell back to "openai" with the model "unknown"; filling
+      # only the model would leave a record that looks complete and names the
+      # wrong provider.
       if agent.model.blank? || agent.model == "unknown"
         model = llm_attribute("llm.model")
-        updates[:model] = model if model.present?
+        if model.present?
+          updates[:model] = model
+          provider = llm_attribute("llm.provider")
+          updates[:provider] = provider if provider.present?
+        end
       end
 
       return if updates.empty?
