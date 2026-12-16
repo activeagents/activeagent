@@ -35,7 +35,10 @@ module ActionAgent
     end
 
     def call
-      return if @trace.agent_id.present?
+      if @trace.agent_id.present?
+        refresh_observation if @trace.otlp?
+        return
+      end
       return if agent_class.blank?
 
       owner = owner_for_trace
@@ -185,6 +188,15 @@ module ActionAgent
       @spans ||= Array(@trace.spans)
     end
 
+    # An OTLP trace arrives in batches, and the one that registered its agent
+    # may not have carried the model or the tool roster yet. Each later batch
+    # fills those gaps on the agent the trace was attributed to. A trace the
+    # dashboard recorded for its own run is not OTLP and leaves its agent alone.
+    def refresh_observation
+      agent = Agent.find_by(id: @trace.agent_id)
+      touch_observation(agent) if agent
+    end
+
     # Config is learned progressively. An agent first seen before content
     # capture was enabled registers with no instructions; the trace that finally
     # carries them should fill that in rather than leave the record permanently
@@ -207,9 +219,17 @@ module ActionAgent
         updates[:tools] = merged if merged != Array(agent.tools)
       end
 
+      # The provider is filled with the model. An agent registered before any
+      # model span fell back to "openai" with the model "unknown"; filling
+      # only the model would leave a record that looks complete and names the
+      # wrong provider.
       if agent.model.blank? || agent.model == "unknown"
         model = llm_attribute("llm.model")
-        updates[:model] = model if model.present?
+        if model.present?
+          updates[:model] = model
+          provider = llm_attribute("llm.provider")
+          updates[:provider] = provider if provider.present?
+        end
       end
 
       return if updates.empty?
