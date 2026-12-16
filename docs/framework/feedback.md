@@ -146,8 +146,8 @@ Feedback's own `user_reference` names the user when the trace does not carry
 the 1,000 most recent failed traces in its window. User and session totals
 include all qualifying candidates, even when the displayed list is shorter.
 
-The same ranking is available outside the browser: `GET
-<mount>/api/feedback/attention` (`minutes`, `agent_id`, `limit`) with the
+The same ranking is available outside the browser:
+`GET <mount>/api/feedback/attention` (`minutes`, `agent_id`, `limit`) with the
 dashboard session, the `traces_attention` MCP tool, and `activeagent traces
 attention`.
 
@@ -204,8 +204,8 @@ a trace reported without its prompt and answer gives the judge nothing to
 score; the result says how many rated traces were left out for that.
 
 The same check is `GET` and `POST <mount>/api/evaluations/:id/calibration`
-(`limit`, at most 50, and `days`, at most 90), `POST
-<mount>/api/evaluations/:id/calibration/apply` (`key`), the
+(`limit`, at most 50, and `days`, at most 90),
+`POST <mount>/api/evaluations/:id/calibration/apply` (`key`), the
 `evaluations_calibration` and `evaluations_calibrate` MCP tools, and
 `activeagent evals calibration`.
 
