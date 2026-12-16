@@ -88,7 +88,7 @@ export default function AgentList({
 
 
   return (
-    <div className="space-y-6 max-md:space-y-4">
+    <div className="space-y-6 max-md:space-y-4 aa-text-primary">
       {/* Header Actions */}
       {/* Toolbar: on a phone the search takes a row, the three selects sit
           on a two-column grid under it (the sort spanning both) and the
@@ -103,9 +103,9 @@ export default function AgentList({
               placeholder="Search agents..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-10 pr-4 py-2 max-md:h-10 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 focus:border-transparent"
+              className="w-full aa-bg-card aa-text-primary placeholder:aa-text-secondary pl-10 pr-4 py-2 max-md:h-10 border aa-border-strong rounded-lg focus:ring-2 focus:ring-red-500 focus:border-transparent"
             />
-            <svg className="absolute left-3 top-2.5 h-5 w-5 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg className="absolute left-3 top-2.5 h-5 w-5 aa-text-secondary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
             </svg>
           </div>
@@ -115,7 +115,7 @@ export default function AgentList({
             <select
               value={filterProvider}
               onChange={(e) => setFilterProvider(e.target.value)}
-              className="aa-select pl-3 pr-9 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 max-md:w-full max-md:min-w-0 max-md:h-10"
+              className="aa-select pl-3 pr-9 py-2 border aa-border-strong rounded-lg focus:ring-2 focus:ring-red-500 max-md:w-full max-md:min-w-0 max-md:h-10"
             >
               <option value="">All Providers</option>
               {meta.providers?.map(p => (
@@ -126,7 +126,7 @@ export default function AgentList({
             <select
               value={filterStatus}
               onChange={(e) => setFilterStatus(e.target.value)}
-              className="aa-select pl-3 pr-9 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 max-md:w-full max-md:min-w-0 max-md:h-10"
+              className="aa-select pl-3 pr-9 py-2 border aa-border-strong rounded-lg focus:ring-2 focus:ring-red-500 max-md:w-full max-md:min-w-0 max-md:h-10"
             >
               <option value="">All Status</option>
               <option value="active">Active</option>
@@ -137,7 +137,7 @@ export default function AgentList({
             <select
               value={sort}
               onChange={(e) => onSortChange?.(e.target.value)}
-              className="aa-select pl-3 pr-9 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-red-500 max-md:w-full max-md:min-w-0 max-md:h-10 max-md:col-span-2"
+              className="aa-select pl-3 pr-9 py-2 border aa-border-strong rounded-lg focus:ring-2 focus:ring-red-500 max-md:w-full max-md:min-w-0 max-md:h-10 max-md:col-span-2"
               title="Rank agents by their scorecard"
             >
               {SORTS.map((option) => (
@@ -157,7 +157,7 @@ export default function AgentList({
             disabled={isLoading}
             title="Refresh"
             aria-label="Refresh"
-            className="p-2 flex-shrink-0 text-gray-500 hover:text-gray-700 hover:bg-gray-100 rounded-lg transition-colors disabled:opacity-50 max-md:h-10 max-md:w-10 max-md:inline-flex max-md:items-center max-md:justify-center max-md:border max-md:border-gray-300 max-md:hover:bg-gray-50"
+            className="p-2 flex-shrink-0 aa-text-cell hover:aa-text-primary hover:aa-bg-hover rounded-lg transition-colors disabled:opacity-50 max-md:h-10 max-md:w-10 max-md:inline-flex max-md:items-center max-md:justify-center max-md:border max-md:aa-border-strong"
           >
             <svg className={`h-5 w-5 ${isLoading ? 'animate-spin' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
@@ -165,7 +165,7 @@ export default function AgentList({
           </button>
           <button
             onClick={onBrowseTemplates}
-            className="flex items-center space-x-2 px-4 py-2 border border-gray-300 text-gray-700 rounded-lg hover:bg-gray-50 transition-colors max-md:flex-1 max-md:justify-center max-md:h-10 max-md:px-3 max-md:text-sm max-md:whitespace-nowrap"
+            className="flex items-center space-x-2 px-4 py-2 border aa-border-strong aa-text-cell rounded-lg hover:aa-bg-hover transition-colors max-md:flex-1 max-md:justify-center max-md:h-10 max-md:px-3 max-md:text-sm max-md:whitespace-nowrap"
           >
             <svg className="h-5 w-5 max-sm:hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10" />
@@ -274,7 +274,7 @@ export default function AgentList({
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
                     <button
                       onClick={(e) => { e.stopPropagation(); onDuplicate(agent.id); }}
-                      className="text-gray-500 hover:text-red-600 transition-colors"
+                      className="aa-text-secondary hover:text-red-600 transition-colors"
                     >
                       Duplicate
                     </button>
@@ -304,8 +304,8 @@ export default function AgentList({
           <div className="inline-block mb-4">
             <AgentAvatar size={100} />
           </div>
-          <h3 className="text-lg font-medium text-gray-900 mb-2">No matching agents</h3>
-          <p className="text-gray-500 mb-6">Try adjusting your search or filters</p>
+          <h3 className="text-lg font-medium aa-text-primary mb-2">No matching agents</h3>
+          <p className="aa-text-secondary mb-6">Try adjusting your search or filters</p>
         </div>
       )}
     </div>
