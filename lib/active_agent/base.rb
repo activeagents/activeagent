@@ -113,18 +113,6 @@ module ActiveAgent
     #
     # @example
     #   generate_with :openai, model: "gpt-5"
-    # Options that bind credentials to a specific endpoint. When a subclass
-    # selects a configured connection that defines any of these, inherited
-    # values must not override or pair with them: a parent's inline API key
-    # must never be sent to the selected connection's endpoint.
-    CONNECTION_OPTION_KEYS = %i[
-      api_key access_token base_url host uri_base
-      organization organization_id project project_id
-      api_version azure_resource deployment_id
-      aws_access_key aws_secret_key aws_session_token
-      aws_bearer_token aws_profile aws_region
-    ].freeze
-
     def self.generate_with(provider_reference, **agent_options)
       previous_provider = prompt_provider_klass
       self.prompt_provider = provider_reference
@@ -154,6 +142,18 @@ module ActiveAgent
 
       self.embed_options = global_options.merge(inherited_options).merge(agent_options)
     end
+
+    # Options that bind credentials to a specific endpoint. When a subclass
+    # selects a configured connection that defines any of these, inherited
+    # values must not override or pair with them: a parent's inline API key
+    # must never be sent to the selected connection's endpoint.
+    CONNECTION_OPTION_KEYS = %i[
+      api_key access_token base_url host uri_base
+      organization organization_id project project_id
+      api_version azure_resource deployment_id
+      aws_access_key aws_secret_key aws_session_token
+      aws_bearer_token aws_profile aws_region
+    ].freeze
 
     # Drops inherited connection options when the selected connection
     # defines any of its own, so credentials stay scoped to the endpoint
