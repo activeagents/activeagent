@@ -14,6 +14,30 @@ workspace starts with a free low-volume trial.
 
 ![Dashboard: traces list with expandable span timelines]
 
+## Choose a dashboard layout
+
+**Classic** opens the agent list and keeps the full sidebar on desktop.
+To start with a project, choose **Settings → Profile → Appearance →
+Dashboard layout → Explorer first**, then select **Explore**. This choice
+is saved in this browser. Open the navigation menu to return to Settings
+or reach any of the other dashboard pages.
+
+- Choose a project and type a question. **Ask agent** opens an editable
+  message in a new conversation with the project's target agent.
+  **Ask ActiveAgents** opens the dashboard assistant when enabled.
+- **Explore app** opens the budget controls for a project with a target
+  agent and a ready sandbox. Review the limits and start the exploration
+  explicitly. While it runs, open the live browser or stop and review.
+- Select a finding to see its rubric and expected tools. **Replay** shows
+  the recorded browser when available. **Trace** shows the explorer run.
+  An answerable finding means the agent has the expected tools. It still
+  needs an evaluation to check the answer.
+- **Try agent** opens a draft of the finding's question. **Suggest a draft**
+  prepares an assistant request for agent instructions and tools. Review
+  the message before sending it.
+- **Eval** opens the exploration's complete review. Check which questions
+  are selected and the estimated run size before accepting or running them.
+
 ## Quick start
 
 The dashboard's models are Active Record models and its runs persist
