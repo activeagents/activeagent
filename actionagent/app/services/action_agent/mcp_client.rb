@@ -109,7 +109,7 @@ module ActionAgent
     # or malformed reply on any page fails discovery rather than returning
     # partial tools from earlier pages.
     def tools_page_from(response)
-      if response.is_a?(Hash) && response.key?("error")
+      if response.is_a?(Hash) && response["error"]
         error = response["error"].is_a?(Hash) ? response["error"] : {}
         code = " (#{error['code']})" if error["code"].is_a?(Integer)
         message = error["message"].presence || "JSON-RPC error"

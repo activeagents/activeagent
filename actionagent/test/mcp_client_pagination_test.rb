@@ -81,6 +81,21 @@ class MCPClientPaginationTest < ActiveSupport::TestCase
     ActionAgent.mcp_catalog = catalog if defined?(catalog) && catalog
   end
 
+  test "list_tools accepts a page that carries a null error beside its result" do
+    stub_request(:post, URL).to_return do |request|
+      rpc = JSON.parse(request.body)
+      case rpc.fetch("method")
+      when "initialize" then { body: { id: rpc["id"], result: {} }.to_json }
+      when "notifications/initialized" then { status: 202, body: "" }
+      else
+        { body: { id: rpc["id"], result: { tools: [ { name: "only" } ] }, error: nil }.to_json }
+      end
+    end
+
+    client = ActionAgent::MCPClient.new(url: URL)
+    assert_equal %w[only], client.list_tools.pluck(:name)
+  end
+
   test "list_tools raises when a later page omits the tools array" do
     stub_request(:post, URL).to_return do |request|
       rpc = JSON.parse(request.body)
