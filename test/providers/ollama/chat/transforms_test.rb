@@ -64,7 +64,7 @@ module Providers
           openai_params, ollama_params = transforms.normalize_params(params)
 
           assert_equal 2, openai_params[:messages].size
-          assert_equal :developer, openai_params[:messages][0].role
+          assert_equal :system, openai_params[:messages][0].role
           assert_empty ollama_params
         end
 
@@ -137,6 +137,16 @@ module Providers
           result = transforms.normalize_instructions(instructions)
 
           assert_equal 2, result[0][:content].size
+        end
+
+        test "request built with instructions sends them with system role" do
+          request = ActiveAgent::Providers::Ollama::Chat::Request.new(
+            model: "qwen3",
+            instructions: "You are helpful",
+            messages: [ { role: "user", content: "hello" } ]
+          )
+
+          assert_equal %w[system user], request.serialize[:messages].map { |m| m[:role].to_s }
         end
 
         # group_same_role_messages tests
