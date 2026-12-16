@@ -121,6 +121,8 @@ Search-preview models in Chat API provide web search but with different configur
 - **`parallel_tool_calls`** - Allow parallel tool execution (boolean)
 - **`mcps`** - Array of MCP server configurations (max 20)
 
+A function tool can also set [`strict`](/actions/tools#strict-function-schemas-openai).
+
 ### Embeddings
 
 - **`embedding_model`** - Embedding model identifier (e.g., "text-embedding-3-large")

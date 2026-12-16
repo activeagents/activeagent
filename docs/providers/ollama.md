@@ -145,6 +145,10 @@ ollama rm llama3
 - **`seed`** - For reproducible outputs (integer)
 - **`stop`** - Array of stop sequences
 
+### Instructions
+
+Agent instructions are sent as `system` messages, not with OpenAI's `developer` role, which the chat templates of many models Ollama serves drop without an error. A message you give the `developer` role yourself is sent as written.
+
 ### System Configuration
 
 - **`host`** - Ollama server URL (default: `http://localhost:11434`, or `OLLAMA_HOST`); a bare origin is completed to its `/v1` endpoint
