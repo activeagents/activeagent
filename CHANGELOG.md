@@ -15,7 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them and `MCPToolDispatcher#all_servers_failed?` stayed false. The client
   now raises `MCPClient::Error` with the server's code and message, as it
   does for `tools/call`, and a reply without a `tools` list is an error
-  too. An empty list is still accepted.
+  too. An empty list is still accepted, as are a `"error": null` member
+  beside a valid result and a `-32601` (method not found) reply from a
+  server that serves no tools.
 
 ## [1.10.0] - 2026-12-07
 
