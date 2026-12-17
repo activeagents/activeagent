@@ -1,0 +1,13 @@
+source "https://rubygems.org"
+
+# The released Rails ships no Herb engine of its own; ReActionView brings one.
+# On Rails 8.2 the gem uses Action View's and this line is not needed.
+gem "rails", "~> 8.1.1"
+gem "reactionview"
+gem "sqlite3", "~> 2.0"
+# See the repository's gemfiles/rails8.gemfile.
+gem "json", "< 3"
+
+gemspec
+gemspec path: "..", name: "activeagent"
+gemspec path: "../actionagent", name: "actionagent"

@@ -1,0 +1,8 @@
+{
+  "name": "actionagent-herb-client",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/javascript/*.test.js"
+  }
+}

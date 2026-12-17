@@ -1,0 +1,6 @@
+test:
+  adapter: sqlite3
+  database: ":memory:"
+development:
+  adapter: sqlite3
+  database: tmp/development.sqlite3

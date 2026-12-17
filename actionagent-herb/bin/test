@@ -1,0 +1,10 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+# The gem's Ruby tests, on its own bundle. The client's tests: npm test.
+ENV["BUNDLE_GEMFILE"] ||= File.expand_path("../Gemfile", __dir__)
+require "bundler/setup"
+
+$LOAD_PATH.unshift File.expand_path("../test", __dir__)
+files = ARGV.empty? ? Dir[File.expand_path("../test/*_test.rb", __dir__)] : ARGV.map { |path| File.expand_path(path) }
+files.each { |file| require file }

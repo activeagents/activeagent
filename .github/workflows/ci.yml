@@ -72,6 +72,35 @@ jobs:
             exit 1
           fi
 
+  # actionagent-herb has a bundle of its own, so the framework's matrix does
+  # not install Herb and ReActionView.
+  herb:
+    name: Page feedback (actionagent-herb)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: actionagent-herb
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.3"
+          bundler-cache: true
+          working-directory: actionagent-herb
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Test the gem
+        run: bin/test
+
+      - name: Test the client
+        run: npm test
+
   # The browser sidecar is an npm package published beside the gems, at the
   # dashboard's version: the engine refuses a sidecar of any other.
   browser-sidecar:

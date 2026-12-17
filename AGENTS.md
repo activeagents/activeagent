@@ -28,6 +28,7 @@ Keep each private customer's material within its own organization context.
 | Command line (`activeagent` executable) | `exe/activeagent`, `lib/active_agent/cli/` |
 | Dashboard engine (`actionagent` gem) | `actionagent/` |
 | Dashboard React source | `actionagent/frontend/` |
+| Page feedback companion (`actionagent-herb` gem, own bundle and tests) | `actionagent-herb/` |
 | Test suite | `test/` |
 | Test Rails app | `test/dummy/` |
 | Documentation source | `docs/` |
