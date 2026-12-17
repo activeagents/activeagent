@@ -98,6 +98,29 @@ test('a finding opens its run, review and editable agent prompt without submitti
   assert.ok(requests.every((request) => request.startsWith('GET ')));
 });
 
+test('reviewing an accepted finding opens its saved evaluation without starting another run', async (t) => {
+  const evaluation = { id: 17, name: 'Library loans', scenario_suite: true };
+  const { window, button, find, requests } = mount(t, { responses: {
+    '/explorations/3': {
+      exploration, evaluation, target_agent: agent,
+      candidates: [{ ...candidate, state: 'accepted' }],
+    },
+    '/evaluations': { evaluations: [evaluation] },
+    '/evaluations/17': { evaluation: { ...evaluation, runs: [], scenarios: [] } },
+  } });
+  (await until(() => button('Review all in Eval'))).click();
+  const checkbox = await until(() => find('[aria-label="Accept candidate 5"]'));
+  assert.ok(checkbox.disabled);
+  assert.equal(checkbox.checked, false);
+  // jsdom lacks CSS.escape. The linked card selector here uses a numeric ID.
+  window.CSS ??= { escape: String };
+  button('Open evaluation').click();
+  await until(() => requests.includes('GET /admin/agents/api/evaluations/17'));
+  await until(() => find('[data-evaluation-id="17"]')?.textContent.includes(evaluation.name));
+  assert.equal(window.location.pathname, '/admin/agents/evaluations/17');
+  assert.ok(requests.every((request) => request.startsWith('GET ')));
+});
+
 test('the assistant receives a draft with expected tools only after an explicit click', async (t) => {
   const { button, find, requests } = mount(t);
   (await until(() => button('Suggest a draft'))).click();

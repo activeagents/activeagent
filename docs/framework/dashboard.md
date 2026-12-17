@@ -27,7 +27,8 @@ or reach any of the other dashboard pages.
   **Ask ActiveAgents** opens the dashboard assistant when enabled.
 - **Explore app** opens the budget controls for a project with a target
   agent and a ready sandbox. Review the limits and start the exploration
-  explicitly. While it runs, open the live browser or stop and review.
+  explicitly. While it runs, watch the live browser if the sandbox supports
+  it, or stop and review. A headless browser can still provide a recording.
 - Select a finding to see its rubric and expected tools. **Replay** shows
   the recorded browser when available. **Trace** shows the explorer run.
   An answerable finding means the agent has the expected tools. It still
@@ -37,6 +38,22 @@ or reach any of the other dashboard pages.
   the message before sending it.
 - **Eval** opens the exploration's complete review. Check which questions
   are selected and the estimated run size before accepting or running them.
+
+### Review a saved exploration on a phone
+
+1. In **Explore**, choose a project, a completed exploration and a finding.
+   On a narrow screen the question and expected outcome appear above the
+   evidence. Scroll down to **Play** if a recording is available.
+2. Tap **Trace** and open a tool call to compare its arguments and result
+   with the expected outcome. For example, a library agent might search
+   only overdue loans when the question asks about all renewable loans.
+3. Tap **Review all in Eval**. If the exploration has a linked evaluation,
+   tap **Open evaluation** to inspect a saved run. Select a scenario and
+   expand **Transcript and annotations** to compare the agent's answer
+   with the tool output.
+
+Reviewing saved results does not start another run. **Accept and run**
+submits the selected questions and can use provider credits.
 
 ## Quick start
 
