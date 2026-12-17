@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **Dashboard queries run on MySQL through Trilogy** (`actionagent`).
+  `AdapterAware` recognized MySQL only by an adapter name containing
+  `mysql`, so on an app using Rails' Trilogy adapter the dashboard's hourly
+  metrics, the MCP servers listing, `AgentGeneration.with_tool_calls` and
+  tool discovery sent SQLite's `strftime` and `json_array_length` to MySQL,
+  which has neither, and raised. Both helpers now match Trilogy too.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a

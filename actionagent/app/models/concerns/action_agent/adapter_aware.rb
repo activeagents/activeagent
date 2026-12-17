@@ -20,7 +20,7 @@ module ActionAgent
       def hour_bucket_sql(column = :timestamp)
         case connection.adapter_name.to_s.downcase
         when /postgres/ then "date_trunc('hour', #{column})"
-        when /mysql/ then "DATE_FORMAT(#{column}, '%Y-%m-%d %H:00:00')"
+        when /mysql|trilogy/ then "DATE_FORMAT(#{column}, '%Y-%m-%d %H:00:00')"
         else "strftime('%Y-%m-%d %H:00:00', #{column})"
         end
       end
@@ -34,7 +34,7 @@ module ActionAgent
       def json_array_not_empty_sql(column)
         case connection.adapter_name.to_s.downcase
         when /postgres/ then "COALESCE(jsonb_array_length(#{column}::jsonb), 0) > 0"
-        when /mysql/ then "COALESCE(JSON_LENGTH(#{column}), 0) > 0"
+        when /mysql|trilogy/ then "COALESCE(JSON_LENGTH(#{column}), 0) > 0"
         else "COALESCE(json_array_length(#{column}), 0) > 0"
         end
       end
