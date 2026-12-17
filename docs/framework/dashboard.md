@@ -1457,6 +1457,28 @@ runs and evaluations of that agent call the checkout's own tools. The lookup
 is scoped to the agent's owner, so one tenant cannot name another tenant's
 sandbox.
 
+### Reviewing a draft in the sandbox
+
+When a checkout supports patches, choose **Open draft in sandbox** on the
+**Pull request** card. Review the diff, edit the title and description and
+choose the files to include. **Download draft** saves the notes and selected
+file names as Markdown. Download the patch separately to keep the changes.
+Closing the dialog discards your edits. This dialog never creates a GitHub
+branch or pull request.
+
+Open the draft from a fix linked to an evaluation to see the original run
+and its saved verification. To check for regressions, choose **Run full
+suite on checkout**. This starts a new evaluation with the fix's models and
+may use provider credits. It exercises the whole checkout, including files
+you left out of the export.
+
+The runtime must be ready and the preview must cover every changed file
+without filters or refusals. The dashboard checks the base commit and file
+digests before queuing the run and again when it completes. It reports the
+pass count only if both checks match the preview and the run used this
+sandbox. These checks do not lock the checkout or cover ignored files.
+If the checkout changes, reopen the draft and review it again.
+
 ### Opening a draft pull request
 
 A ready checkout sandbox has a **Pull request** card. **Open draft PR** reads

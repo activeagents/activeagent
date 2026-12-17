@@ -20,6 +20,8 @@ import {
   publishRequestBody,
   pullRequestStatus,
   revertedFiles,
+  sameDraftSnapshot,
+  sandboxDraftMarkdown,
   selectedFiles,
   selectionSummary,
   toggleSelection,
@@ -306,4 +308,38 @@ test('the card links the pull request, and offers to open a branch that has none
   assert.match(unavailable, /can write to acme\/shop\. You can download its changes as a patch instead\./);
   assert.match(unavailable, /<button type="button"[^>]*>Download patch…<\/button>/, 'the patch opens the dialog, to choose its files');
   assert.doesNotMatch(unavailable, /Open draft PR/);
+});
+
+test('sandbox review supports a checkout without publish permission and has no submit action', () => {
+  for (const available of [true, false]) {
+    const html = render('DraftPullRequestDialogView', dialogProps({
+      mode: 'sandbox', evaluationId: 4, publishing: { available, patch_available: true },
+      codeSession: { evaluation_run_id: 7, verification: { run_id: 8, rows: [
+        { scenario_key: 'sample', model: 'local', before: 'failed', after: 'passed', before_score: 0.4, after_score: 1, change: 'fixed' },
+      ] } },
+    }));
+    assert.match(html, /Sandbox PR draft/);
+    assert.match(html, /Download draft/);
+    assert.match(html, /evaluations\/4\/runs\/8/);
+    assert.match(html, /0.40/);
+    assert.doesNotMatch(html, /Open draft PR|Update draft PR|What will be published|>Branch</);
+  }
+});
+
+test('the sandbox draft only lists selected files and labels pending verification', () => {
+  const text = sandboxDraftMarkdown({ sandbox: { repository: 'example/shop', repository_ref: 'fix' },
+    preview: { base_commit: 'abc' }, fields: { title: 'Review', body: 'Details' }, chosen: [files[0]], codeSession: { evaluation_run_id: 7 } });
+  assert.match(text, /verification pending/);
+  assert.match(text, /README.md/);
+  assert.doesNotMatch(text, /gadget.rb/);
+});
+
+test('a checkout comparison rejects changed, missing and unread files', () => {
+  const baseline = { base_commit: 'a', files: files.slice(0, 2) };
+  assert.ok(sameDraftSnapshot(baseline, { ...baseline, files: [...baseline.files].reverse() }));
+  assert.ok(!sameDraftSnapshot(baseline, { ...baseline, base_commit: 'b' }));
+  assert.ok(!sameDraftSnapshot(baseline, { ...baseline, files: [files[0]] }));
+  assert.ok(!sameDraftSnapshot(baseline, { ...baseline, files: [files[0], { ...files[1], digest: 'changed' }] }));
+  const unread = { base_commit: 'a', files: [{ path: 'a', refusal: 'secret' }] };
+  assert.ok(!sameDraftSnapshot(unread, unread));
 });
