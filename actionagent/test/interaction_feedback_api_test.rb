@@ -139,6 +139,31 @@ class InteractionFeedbackApiTest < ActionDispatch::IntegrationTest
     assert_equal "negative", ActionAgent::InteractionFeedback.find_by!(telemetry_trace_id: @trace.id).rating
   end
 
+  test "before the sources migration runs, votes are still accepted and what needs it says so" do
+    ActionAgent::InteractionFeedback.stub(:sources?, false) do
+      submit(source: "end_user")
+      assert_response :ok
+      assert_equal "positive", ActionAgent::InteractionFeedback.find_by!(feedback_id: "vote-1").rating
+
+      submit(feedback_id: "signal-1", rating: "negative", source: "implicit", signal: "regenerated")
+      assert_response :unprocessable_entity
+      assert_match(/db:migrate/, response.parsed_body["error"].first)
+
+      put "/activeagents/api/traces/#{@trace.trace_id}/review", params: { rating: "negative" }, as: :json
+      assert_response :unprocessable_entity
+      assert_match(/db:migrate/, response.parsed_body["error"])
+
+      get "/activeagents/api/feedback/attention"
+      assert_response :ok
+    end
+
+    unmigrated = ActionAgent::InteractionFeedback.new
+    unmigrated.stub(:has_attribute?, false) do
+      assert_equal "end_user", unmigrated.source
+      assert_nil unmigrated.signal
+    end
+  end
+
   test "attention ranks flagged traces, groups their users and sessions, and drops dismissed ones" do
     ActionAgent::TelemetryTrace.delete_all
     now = Time.current

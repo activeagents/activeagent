@@ -5,6 +5,51 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `ActiveAgent::Evals::Calibration` takes `pass_rule:`, `:mean` (the
+  default) or `:every`, and reports it with `"unscored"`, the answers the
+  judge could not score on every criterion. A suggestion says how many
+  disagreements the judge was shown under `"cases"`.
+- `ActiveAgent::Telemetry.without_bodies { ... }` keeps message bodies off
+  the spans recorded inside its block while `capture_bodies` is on.
+- `ActiveAgent::Evals::Format.failed_checks` writes one sentence for a list
+  of failed checks: how many failed and the first of them, whole.
+
+### Fixed
+
+- The dashboard's judge check asks the judge as the evaluation's runs do. An
+  evaluation of sampled generations showed the judge the user's message,
+  which its runs do not, and passed an answer on its mean criterion score
+  where a run needs every criterion to pass; a scenario suite was checked at
+  0.7 whatever threshold its catalog set declared.
+- A judge check whose provider fails now fails with the provider's error. It
+  used to drop the answers it could not score and report agreement over the
+  rest, or over none, as complete.
+- An answer scored on only some criteria is unscored in a judge check, not
+  judged on the criteria that happened to answer.
+- A judge check no longer copies rated prompts, answers and reviewer
+  comments into new telemetry traces through the judge's own calls.
+- A person's comment, the user's message and the answer are quoted to the
+  judge that rewords a criterion, so text written to look like another case
+  or an instruction stays inside its quote. A rewording over 2,000
+  characters is dropped.
+- A rewording is asked with both lenient and strict disagreements when both
+  exist, not the first six of one kind.
+- Upgrading from 1.9.x before running the three 1.10.0 migrations no longer
+  breaks what worked before: feedback ingest keeps accepting votes (implicit
+  signals and dashboard reviews answer 422 naming the migration), an
+  evaluation or run can be destroyed, a run's report exports, and the draft
+  pull request panel loads.
+- A run that verified a suggested fix inside a sandbox is no longer the
+  baseline a later run is compared with, so an unmerged fix's pass does not
+  read as a regression.
+- Run comparison treats a judge pinned to a model as the same judge whatever
+  model name the provider answered under, and reports no change for a run
+  that has not completed.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a

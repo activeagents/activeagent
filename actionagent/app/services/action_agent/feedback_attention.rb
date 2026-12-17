@@ -79,6 +79,8 @@ module ActionAgent
         tallies[id][:error] = true
       end
 
+      return tallies unless InteractionFeedback.sources?
+
       dismissed = feedback_scope.from_source("reviewer").where(rating: "positive", telemetry_trace_id: tallies.keys).pluck(:telemetry_trace_id)
       tallies.except(*dismissed)
     end

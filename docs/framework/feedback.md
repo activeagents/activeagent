@@ -167,6 +167,16 @@ rated bad and half from the newest rated good, then the newest of whichever
 remain. It asks the evaluation's judge to score each against the evaluation's
 `llm_judge` criteria, and compares the judge's verdict with the person's.
 
+The judge is asked the way the evaluation's own runs ask it:
+
+| The evaluation | The judge reads | An answer passes when |
+| --- | --- | --- |
+| A scenario suite | The user's message and the answer | Its mean criterion score reaches the suite's threshold (0.7 unless its catalog set declares one) |
+| Sampled generations | The answer alone | Every `llm_judge` criterion scores 0.7 or more |
+
+A sample run also fails a generation on its rule criteria. Those are not part
+of the check, since a rule has no wording to revise.
+
 | A trace's label | Comes from |
 | --- | --- |
 | The reviewers' majority | Any dashboard user's review of the trace |
@@ -179,8 +189,8 @@ interaction, not that the answer was bad.
 The result shows:
 
 - **Agreement**: the share of judged traces where the judge passed what the
-  person rated good, or failed what the person rated bad. The judge passes
-  an answer whose mean criterion score reaches 0.7.
+  person rated good, or failed what the person rated bad, under the pass
+  rule above.
 - **Lenient** and **strict** disagreements: the judge passed an answer a
   person rated bad, or failed one a person rated good. Each links to its
   trace, with the person's comment.
@@ -202,6 +212,13 @@ A check spends the evaluation owner's provider credits: one judge call per
 trace and criterion, and one per suggestion. It needs content capture, since
 a trace reported without its prompt and answer gives the judge nothing to
 score; the result says how many rated traces were left out for that.
+
+A check sends each rated answer, and for a suggestion the people's comments,
+to the judge's provider. It records the judge's calls in telemetry without
+their message bodies, so the rated content is not copied into new traces. If
+the judge's provider fails on any scoring call the check fails with the
+provider's error instead of reporting agreement over the answers it reached.
+A failed rewording only leaves that suggestion out.
 
 The same check is `GET` and `POST <mount>/api/evaluations/:id/calibration`
 (`limit`, at most 50, and `days`, at most 90), `POST
@@ -231,6 +248,16 @@ report["suggestions"]    # => [{ "key" => "resolves_request", "prompt" => "...",
 `rating` is `"positive"` or `"negative"`. Pass `call(suggest: false)` to
 measure agreement without asking the judge for rewordings. The judge's block
 is told a rewording request is `kind: :revise`.
+
+Give the check the pass rule your runs use, or it describes a judge they
+never apply: `pass_threshold:` (0.7 by default) and `pass_rule:`, `:mean`
+(the default) when an answer passes on its mean criterion score or `:every`
+when each criterion must pass. An answer with a criterion the judge could not
+score counts under `"unscored"`, not in the agreement. Build the judge with
+`strict: true` to have a provider error raise instead.
+
+To keep the rated content out of the traces the judge's own calls record,
+wrap the check in `ActiveAgent::Telemetry.without_bodies { ... }`.
 
 Feedback currently attaches to ingested telemetry traces; a conversation that
 has not produced an ingested trace cannot receive feedback through this endpoint.
