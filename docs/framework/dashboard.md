@@ -777,7 +777,8 @@ finished run's figures are cached under the run, its update time and the
 pricing tables in force.
 
 **Standing.** The Evaluations page's pass rate describes the agent as it
-is now: the tiles pool only the headline run — the newest complete run —
+is now: the tiles pool only the headline run — the complete run with the
+latest date, so importing an older report does not replace a newer run —
 of each evaluation whose standing is `current` (that run scored the
 agent's current version) or `unrecorded` (nothing says which version it
 scored, and the agent has no release to compare with), and say how many

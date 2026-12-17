@@ -98,6 +98,26 @@ You can also use `input_schema` instead of `parameters` - both work identically:
 
 ActiveAgent automatically converts between common format and each provider's native format behind the scenes.
 
+### Strict Function Schemas (OpenAI)
+
+Add `strict` beside `name` to choose whether OpenAI holds the model's arguments to the schema:
+
+```ruby
+{
+  name: "get_weather",
+  description: "Get current weather",
+  strict: true,
+  parameters: {
+    type: "object",
+    properties: { location: { type: "string" } },
+    required: ["location"],
+    additionalProperties: false
+  }
+}
+```
+
+ActiveAgent sends the value as given, `false` included, on both the Responses and Chat Completions APIs. Leave it out to use the API's default. OpenAI rejects a `strict: true` tool unless every property is listed in `required` and `additionalProperties` is `false`.
+
 ### Tool Choice Control
 
 Control when and which tools the LLM uses with the `tool_choice` parameter:

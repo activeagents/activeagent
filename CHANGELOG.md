@@ -5,6 +5,64 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-15
+
+Six fixes, all from the community. In the framework, a tool's `strict` flag
+reaches OpenAI, Ollama receives agent instructions as a `system` message,
+a temperature configured for the RubyLLM provider is applied, and a scoped
+`after_prompt` callback runs after a tool call. In the dashboard, daily
+charts count work on the application's calendar day, and an agent's card
+reads the same evaluation run as the evaluation's own page.
+
+Upgrading: no new migrations. Three fixes change what is sent to a model.
+A `temperature` already configured for the RubyLLM provider now takes
+effect, where the model ran at its default before. Agents on Ollama send
+their instructions with the `system` role instead of `developer`. A
+`strict` value already set on an OpenAI function tool is now sent, so
+`strict: true` requires a schema OpenAI accepts in strict mode.
+
+### Fixed
+
+- **A function tool's `strict` flag reaches OpenAI** (`activeagent`).
+  Converting a tool to the request's format kept only its name,
+  description and parameters, so `strict: false` was dropped on the
+  Responses API and `strict: true` on a common-format tool was dropped on
+  Chat Completions. The flag is now copied, and left out when it was never
+  set.
+
+- **Ollama receives instructions as a `system` message** (`activeagent`).
+  Instructions were sent with the `developer` role, which the chat
+  templates of many models Ollama serves drop without an error. They now
+  use `system`, and are grouped with a `system` message passed in
+  `messages`. A message explicitly given the `developer` role is unchanged.
+
+- **The RubyLLM provider applies a configured `temperature`**
+  (`activeagent`). A temperature set through `generate_with`, `prompt` or
+  `config/active_agent.yml` was never passed to RubyLLM, so the model ran
+  at its default. `0.0` is kept as a value.
+
+- **Daily analytics count in the application's time zone** (`actionagent`).
+  The dashboard and per-agent charts label days by `Time.zone`, but grouped
+  runs, traces and tokens with SQL `DATE()` on UTC timestamps. With any
+  other zone, work done near local midnight was counted on the wrong day
+  and could fall off the end of the series while the summary still counted
+  it. Days are now bucketed by the application's local midnights, also
+  across daylight saving changes.
+
+- **A scoped `after_prompt` callback runs after a tool call** (`activeagent`).
+  Dispatching a tool call goes through `process`, which set `action_name`
+  to the tool's name and left it there, so after a generation that called
+  a tool, callbacks scoped with `only:` or `except:` saw the tool instead
+  of the action and an `after_prompt only: :ask` callback was skipped. The
+  action is now restored once the tool returns or raises.
+
+- **The agent scorecard uses the evaluation's headline run** (`actionagent`).
+  The scorecard picked each evaluation's run with the highest id, while
+  `Evaluation#headline_run` picks the latest by `created_at`. An imported
+  report keeps its own finish time as `created_at`, so importing an older
+  run after a newer one made the agent card show the older run's pass rate.
+  The scorecard now ranks runs as `headline_run` does.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a

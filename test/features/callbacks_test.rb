@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "test_helper"
+require_relative "../evals/support/eval_agents"
 
 class CallbacksTest < ActiveSupport::TestCase
   # Test class that includes the Callbacks concern
@@ -756,5 +757,24 @@ class CallbacksTest < ActiveSupport::TestCase
     end
 
     assert_equal [ :before_generation, :prompting_executed ], agent.callback_order
+  end
+
+  class ToolCallbackAgent < EvalsTest::OrdersAgent
+    after_prompt(only: :ask) { params[:observations] << action_name }
+  end
+
+  test "a scoped after_prompt callback sees the enclosing action after a local tool" do
+    observations = []
+    response = ToolCallbackAgent.with(question: "Where is order ABC-123?", observations: observations).ask.generate_now
+
+    assert_equal "Order ABC-123 is shipped.", response.message.content
+    assert_equal [ "ask" ], observations
+  end
+
+  test "a failing tool restores the action that invoked it" do
+    agent = ToolCallbackAgent.new
+    agent.action_name = "ask"
+    assert_raises(ArgumentError) { agent.tools_function.call(:lookup_order, number: "BAD-1") }
+    assert_equal "ask", agent.action_name
   end
 end

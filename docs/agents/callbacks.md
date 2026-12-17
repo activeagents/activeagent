@@ -67,6 +67,12 @@ Register multiple callbacks and apply them conditionally with `:if` and `:unless
 
 <<< @/../test/docs/agents/callbacks_examples_test.rb#multiple_conditional_callbacks {ruby:line-numbers}
 
+`:only` and `:except` limit a callback to named actions. They match the action that started the generation, even when the model called a tool along the way:
+
+```ruby
+after_prompt :log_answer, only: :ask
+```
+
 Callbacks execute in registration order (before/around) or reverse order (after).
 
 ## Callback Control

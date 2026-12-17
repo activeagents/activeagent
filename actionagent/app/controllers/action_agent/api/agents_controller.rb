@@ -377,20 +377,9 @@ module ActionAgent
           0
         end.round
 
-        # Runs by day, zero-filled across the window (see AnalyticsController)
-        by_day = Hash.new { |hash, date| hash[date] = { date: date, count: 0, tokens: 0 } }
-        runs.group("DATE(created_at)")
-          .select("DATE(created_at) as date, COUNT(*) as count, SUM(total_tokens) as tokens")
-          .each { |r| by_day[r.date.to_s].merge!(count: r.count, tokens: r.tokens || 0) }
-        trace_day_sql = Arel.sql("DATE(#{traces_table}.timestamp)")
-        trace_counts = traces.group(trace_day_sql).count
-        trace_token_sums = traces.group(trace_day_sql).sum(trace_tokens_sql)
-        trace_counts.each do |date, count|
-          bucket = by_day[date.to_s]
-          bucket[:count] += count
-          bucket[:tokens] += trace_token_sums[date].to_i
-        end
-        runs_by_day = (start_date.to_date..Date.current).map { |day| by_day[day.to_s] }
+        usage = DailyUsage.new(start_date)
+        usage.add(runs, timestamp: :created_at, tokens: AgentRun.arel_table[:total_tokens])
+        usage.add(traces, timestamp: :timestamp, tokens: trace_tokens_sql)
 
         # Status breakdown. A reported execution is complete unless its trace
         # errored; those are the only two states a trace can be in.
@@ -419,7 +408,7 @@ module ActionAgent
             total_tokens: total_tokens,
             avg_tokens_per_run: avg_tokens
           },
-          runs_by_day: runs_by_day,
+          runs_by_day: usage.rows,
           status_breakdown: status_breakdown,
           recent_errors: recent_errors
         }
