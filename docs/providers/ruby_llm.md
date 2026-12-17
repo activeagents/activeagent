@@ -243,6 +243,62 @@ For interleaved parallel OpenAI tool calls, use ruby_llm 2.x. ruby_llm 1.16 disc
 
 See [Streaming](/agents/streaming) for ActionCable integration and real-time updates.
 
+## Prompt Caching
+
+An Anthropic model caches only up to the breakpoints a request marks, so an agent that sends the same tools and instructions on every request pays the full input rate for them unless its instructions end in one. `ActiveAgent::PromptCaching.blocks` builds instructions that do, and the provider carries them to RubyLLM:
+
+```ruby
+class SupportAgent < ApplicationAgent
+  generate_with :ruby_llm, model: "claude-sonnet-5"
+
+  def answer
+    prompt(
+      message: params[:question],
+      instructions: ActiveAgent::PromptCaching.blocks(
+        [ POLICY, account_notes ], provider: :anthropic, model: "claude-sonnet-5"
+      )
+    )
+  end
+end
+```
+
+Give the instructions as an ordered list of parts, split where what follows changes more often than what precedes. Each part ends in a breakpoint of its own, so an edit to a late part still reads the earlier ones from the cache. Blank parts are dropped.
+
+What the helper returns depends on the model:
+
+| Provider and model | `blocks` returns | Request |
+|---|---|---|
+| `anthropic`, any model | Text blocks, each with `cache_control: { type: "ephemeral" }` | `system` blocks with `cache_control` |
+| `openrouter`, an `anthropic/...` model | The same blocks | Content parts with `cache_control` |
+| Anything else | The parts joined by a blank line, as a String | Unchanged; these models cache a repeated start on their own |
+
+`instructions:` also takes such blocks written by hand: an Array of Strings and `{ type: "text", text: "...", cache_control: { type: "ephemeral" } }` Hashes. A String is sent exactly as before. On ruby_llm 2.x a block's breakpoint becomes RubyLLM's `cache_until_here` on that instruction, which RubyLLM renders for the backend in use, and a `ttl` in `cache_control` is kept. On ruby_llm 1.16 the block is sent as raw content to an Anthropic model, on Anthropic's API or through OpenRouter, and as its text to any other model. A block that is not text is refused with `ActiveAgent::Providers::Errors::InvalidRequest`. The same blocks work as `instructions:` on the [Anthropic provider](/providers/anthropic); the OpenRouter, OpenAI and other direct providers do not take blocks.
+
+Things to know:
+
+- **Four breakpoints per request.** Anthropic rejects a request with more. `blocks` marks at most three parts by default (`breakpoints: 3`), leaving one for a request-level breakpoint. With more parts than breakpoints every part is still sent, in order, and the last ones carry the breakpoints; the leading parts, which change least, are cached together under the first of them. Pass `breakpoints:` (1 to 4) to change the number.
+- **A minimum length.** Anthropic ignores a breakpoint on a prompt shorter than the model's minimum (512 to 4,096 tokens, depending on the model). Short instructions are sent with the breakpoint and simply never cached.
+- **Check that it took effect.** A response's usage reports cache writes on the first request and cache reads on the second (see [Usage and Stop Reasons](#usage-and-stop-reasons)). That OpenRouter honours the breakpoint for an `anthropic/...` model has to be confirmed that way, against a live request.
+- **The conversation is not marked.** Anthropic's API also takes a request-level `cache_control`, which caches the messages of a tool loop. This provider does not send it yet.
+
+### On a RubyLLM chat
+
+The helper needs no agent. For an application that drives RubyLLM chats itself, `instruct` sets a chat's instructions in the form the loaded ruby_llm takes:
+
+```ruby
+chat = RubyLLM.chat(model: "claude-sonnet-5", provider: :anthropic)
+ActiveAgent::PromptCaching.instruct(chat, [ POLICY, account_notes ], provider: :anthropic, model: "claude-sonnet-5")
+```
+
+On ruby_llm 1.16, `ActiveAgent::PromptCaching.instructions` returns the value itself (a `RubyLLM::Content::Raw` whose `to_s` is the instructions' text, or a String for a model that needs no breakpoint), and `params(provider:)` returns the request parameter that also caches the conversation, `{ cache_control: { type: "ephemeral" } }` for the `anthropic` provider and `{}` for every other:
+
+```ruby
+chat.with_instructions(ActiveAgent::PromptCaching.instructions(parts, provider: provider, model: model))
+    .with_params(**ActiveAgent::PromptCaching.params(provider: provider))
+```
+
+ruby_llm 2.x has no raw content, so `instructions` raises `ActiveAgent::PromptCaching::UnsupportedError` for an Anthropic model there; use `instruct`, and `chat.with_caching` in place of `params`.
+
 ## Text-Only Content
 
 The provider sends RubyLLM the text of each message. A message whose

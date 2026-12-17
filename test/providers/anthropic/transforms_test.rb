@@ -494,6 +494,24 @@ module Providers
         assert_equal [ message_block ], serialized[:messages][0][:content]
       end
 
+      test "a request sends the instruction blocks PromptCaching builds as its system prompt" do
+        one = ActiveAgent::PromptCaching.blocks([ "Refund policy." ], provider: :anthropic, model: "claude-sonnet-4-5")
+        two = ActiveAgent::PromptCaching.blocks([ "Refund policy.", "Open tickets." ], provider: :anthropic, model: "claude-sonnet-4-5")
+
+        serialized = [ one, two ].map do |blocks|
+          ActiveAgent::Providers::Anthropic::Request.new(
+            model: "claude-sonnet-4-5", instructions: blocks, messages: [ { role: "user", content: "Hello" } ]
+          ).serialize[:system]
+        end
+
+        breakpoint = { type: "ephemeral" }
+        assert_equal [ { type: "text", text: "Refund policy.", cache_control: breakpoint } ], serialized.first
+        assert_equal [
+          { type: "text", text: "Refund policy.", cache_control: breakpoint },
+          { type: "text", text: "\n\nOpen tickets.", cache_control: breakpoint }
+        ], serialized.last
+      end
+
       test "compress_content leaves multi-block content as array" do
         hash = {
           messages: [
