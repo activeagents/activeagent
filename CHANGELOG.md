@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- ActionAgent's MCP client follows `nextCursor` when listing tools, so tools
+  beyond the first `tools/list` page are no longer dropped. Every page is
+  validated, and a JSON-RPC error or a missing tools array on any page is a
+  failed discovery.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a
