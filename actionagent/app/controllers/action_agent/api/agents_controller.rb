@@ -54,7 +54,8 @@ module ActionAgent
         # LOWER(...) LIKE rather than ILIKE: the dashboard is not
         # PostgreSQL-only.
         if params[:q].present?
-          @agents = @agents.where("LOWER(name) LIKE ?", "%#{params[:q].to_s.downcase}%")
+          pattern = "%#{Agent.sanitize_sql_like(params[:q].to_s.downcase, '!')}%"
+          @agents = @agents.where("LOWER(name) LIKE ? ESCAPE '!'", pattern)
         end
 
         scorecards = AgentScorecard.for_agents(@agents, traces: owned_traces)
