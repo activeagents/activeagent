@@ -22,11 +22,11 @@ module ActiveAgent
     # Model families that reject sampling parameters with a 400:
     # - Anthropic thinking-first models (Opus 4.7+, Opus 5, Sonnet 5,
     #   Fable 5 / Mythos 5)
-    # - OpenAI reasoning models (o-series, GPT-5 family)
+    # - OpenAI reasoning models (o-series, GPT-5 and GPT-6 families)
     BUILTIN_RULES = [
       { pattern: /\Aclaude-(opus-5|opus-4-[78]|sonnet-5|fable-5|mythos-5)/, unsupported: SAMPLING_PARAMS },
       { pattern: /\A(o1|o3|o4)(-|$)/, unsupported: SAMPLING_PARAMS },
-      { pattern: /\Agpt-5/, unsupported: SAMPLING_PARAMS }
+      { pattern: /\Agpt-[56]/, unsupported: SAMPLING_PARAMS }
     ].freeze
 
     # Cloud-hosted ids wrap the bare model name, e.g. Bedrock's
