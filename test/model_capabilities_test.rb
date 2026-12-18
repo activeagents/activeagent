@@ -12,14 +12,14 @@ class ModelCapabilitiesTest < ActiveSupport::TestCase
   end
 
   test "region- and provider-prefixed ids resolve to the bare model" do
-    %w[eu.anthropic.claude-sonnet-5-v1:0 us.anthropic.claude-opus-5-v1:0 anthropic.claude-fable-5-v2:0 anthropic/claude-sonnet-5 openai.gpt-5].each do |model|
+    %w[eu.anthropic.claude-sonnet-5-v1:0 us.anthropic.claude-opus-5-v1:0 anthropic.claude-fable-5-v2:0 anthropic/claude-sonnet-5 openai.gpt-5 openai.gpt-6 openai/gpt-6].each do |model|
       assert_not ActiveAgent::ModelCapabilities.sampling_supported?(model), "expected #{model} to reject sampling"
     end
     assert ActiveAgent::ModelCapabilities.sampling_supported?("eu.anthropic.claude-haiku-4-5-v1:0")
   end
 
   test "OpenAI reasoning models reject sampling params" do
-    %w[o1 o1-mini o3-mini o4-mini gpt-5.1 gpt-5].each do |model|
+    %w[o1 o1-mini o3-mini o4-mini gpt-5.1 gpt-5 gpt-6 gpt-6-mini gpt-6.1].each do |model|
       assert_not ActiveAgent::ModelCapabilities.sampling_supported?(model), "expected #{model} to reject sampling"
     end
   end
@@ -53,6 +53,15 @@ class ModelCapabilitiesTest < ActiveSupport::TestCase
 
     assert_empty ActiveAgent::ModelCapabilities.sanitize!(parameters)
     assert_equal 40, parameters[:top_k]
+  end
+
+  test "sanitize! strips sampling params for GPT-6 models" do
+    parameters = { model: "gpt-6", temperature: 0.7, top_p: 0.9, max_tokens: 512 }
+
+    removed = ActiveAgent::ModelCapabilities.sanitize!(parameters)
+
+    assert_equal [ :temperature, :top_p ], removed.sort_by(&:to_s)
+    assert_equal({ model: "gpt-6", max_tokens: 512 }, parameters)
   end
 
   test "sanitize! leaves conventional models untouched" do
