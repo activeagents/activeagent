@@ -119,6 +119,17 @@ module ActionAgent
         tool_hints: []
       },
       {
+        key: "healthvietnam",
+        name: "Health Vietnam",
+        description: "Read-only medical guides, ICD-10 codes, and WHO Asia-Pacific clinical tools over Streamable HTTP (no auth; not for PHI).",
+        transport: "http",
+        url: "https://healthvietnam.com/mcp",
+        categories: %w[research],
+        docs_url: "https://github.com/healthvietnam/healthvietnam.com",
+        sandbox: false,
+        tool_hints: []
+      },
+      {
         key: "github",
         name: "GitHub",
         description: "Reads and writes GitHub issues, pull requests, and repository contents.",
