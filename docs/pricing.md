@@ -18,8 +18,8 @@ the same engine as a managed, multi-tenant service.
 
 | | Free | Pro | Enterprise |
 |---|---|---|---|
-| **Monthly** | $0 | $99 per month | $269 per month |
-| **Yearly** | $0 | $995 per year | $2,690 per year |
+| **Monthly** | $0 | $99 per month | $690 per month |
+| **Yearly** | $0 | $995 per year | $6,900 per year |
 | **Agent runs** | 25 trial runs per month | 10,000 per month | Unlimited |
 | **Traces** | 250 per month (trial) | 25,000 per month | 500,000 per month |
 | **Seats** | 1 | 5 | Unlimited |
