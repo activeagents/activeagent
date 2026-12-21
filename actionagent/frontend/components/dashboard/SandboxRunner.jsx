@@ -954,7 +954,7 @@ export default function SandboxRunner({ initialType = 'playwright_mcp', onClose,
                     </li>
                     <li className="flex items-start">
                       <span className="text-green-500 mr-2">&#10003;</span>
-                      SSO & SOC2/HIPAA
+                      Unlimited seats & workspaces
                     </li>
                     <li className="flex items-start">
                       <span className="text-green-500 mr-2">&#10003;</span>
