@@ -938,10 +938,10 @@ export default function SandboxRunner({ initialType = 'playwright_mcp', onClose,
                   <div className="text-center mb-4">
                     <h3 className="font-semibold text-gray-900">Enterprise</h3>
                     <div className="mt-2">
-                      <span className="text-3xl font-bold text-gray-900">$269</span>
+                      <span className="text-3xl font-bold text-gray-900">$690</span>
                       <span className="text-gray-500">/mo</span>
                     </div>
-                    <p className="text-xs text-gray-500 mt-1">or $2,690/year (save 16%)</p>
+                    <p className="text-xs text-gray-500 mt-1">or $6,900/year (save 16%)</p>
                   </div>
                   <ul className="space-y-2 text-sm text-gray-600 mb-4">
                     <li className="flex items-start">
