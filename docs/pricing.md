@@ -18,8 +18,8 @@ the same engine as a managed, multi-tenant service.
 
 | | Free | Pro | Enterprise |
 |---|---|---|---|
-| **Monthly** | $0 | $99 per month | $690 per month |
-| **Yearly** | $0 | $995 per year | $6,900 per year |
+| **Monthly** | $0 | $99 per month | Contact us |
+| **Yearly** | $0 | $995 per year | Contact us |
 | **Agent runs** | 25 trial runs per month | 10,000 per month | Unlimited |
 | **Traces** | 250 per month (trial) | 25,000 per month | 500,000 per month |
 | **Seats** | 1 | 5 | Unlimited |
@@ -28,8 +28,8 @@ the same engine as a managed, multi-tenant service.
 | **Advanced cost tracking** | Not included | Included | Included |
 | **Support** | Community | Priority email | Dedicated |
 
-Prices are in US dollars. Paying yearly costs about two months less than
-paying monthly for the same plan.
+Prices are in US dollars. Paying yearly for Pro costs about two months less
+than paying monthly. Enterprise is priced with you directly.
 
 ### Free
 
@@ -51,7 +51,7 @@ directly: write to [sales@activeagents.ai](mailto:sales@activeagents.ai).
 
 ## Billing
 
-- Plans are billed monthly or yearly.
+- Pro is billed monthly or yearly.
 - A pending invitation holds a seat, as described in
   [Join a workspace](/framework/hosted_dashboard#join-a-workspace).
 - Questions about an invoice or a plan change go to
