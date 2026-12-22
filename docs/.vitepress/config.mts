@@ -123,6 +123,7 @@ export default defineConfig({
           { text: 'Instructions', link: '/agents/instructions' },
           { text: 'Streaming', link: '/agents/streaming' },
           { text: 'Voice Input', link: '/agents/voice' },
+          { text: 'Browser Voice Recognition', link: '/agents/browser_voice' },
           { text: 'Callbacks', link: '/agents/callbacks' },
           { text: 'Error Handling', link: '/agents/error_handling' },
         ]
