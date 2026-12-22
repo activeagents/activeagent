@@ -78,6 +78,17 @@ class CaptureBodiesTest < ActiveSupport::TestCase
     assert_equal "result for search", attributes["tool.output.result"]
   end
 
+  test "without_bodies keeps them off the spans recorded inside its block, and only there" do
+    @config.capture_bodies = true
+
+    inside = ActiveAgent::Telemetry.without_bodies { tool_span_attributes }
+
+    assert_equal "search", inside["tool.name"]
+    assert_nil inside["tool.input.args"]
+    assert_nil inside["tool.output.result"]
+    assert_equal "result for search", tool_span_attributes["tool.output.result"]
+  end
+
   test "capture_bodies is off by default" do
     assert_not ActiveAgent::Telemetry::Configuration.new.capture_bodies?
   end

@@ -71,6 +71,25 @@ module ActiveAgent
         "#{'~' if estimated}$#{format("%.#{digits}f", amount)}"
       end
 
+      # One sentence for a list of failed checks, for a summary that is shown
+      # whole: how many failed and the first of them, cut at `limit`
+      # characters. Joining every failure and cutting the sentence drops the
+      # later ones mid-word, so the full list belongs in the caller's evidence.
+      #
+      #   failed_checks(["expected 6 nodes"], subject: "The artifact")
+      #   # => "The artifact failed 1 check: expected 6 nodes"
+      #   failed_checks(["expected 6 nodes", "no root"], subject: "The artifact")
+      #   # => "The artifact failed 2 checks. The first: expected 6 nodes"
+      #
+      # nil when nothing failed.
+      def failed_checks(failures, subject: "The answer", limit: 160)
+        list = Array(failures)
+        return nil if list.empty?
+
+        first = list.first.to_s.truncate(limit)
+        list.one? ? "#{subject} failed 1 check: #{first}" : "#{subject} failed #{list.size} checks. The first: #{first}"
+      end
+
       # A $/M token rate with at least two decimals and no trailing noise:
       # 5 → "$5.00/M", 0.075 → "$0.075/M".
       def per_million(rate)

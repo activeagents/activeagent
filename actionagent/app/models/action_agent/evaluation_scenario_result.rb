@@ -11,7 +11,10 @@ module ActionAgent
     belongs_to :evaluation_run
     belongs_to :scenario, class_name: "EvaluationScenario", foreign_key: :evaluation_scenario_id, inverse_of: :results
     belongs_to :agent_run, optional: true
-    has_many :annotations, class_name: "EvaluationAnnotation", dependent: :delete_all
+    has_many :annotations, class_name: "EvaluationAnnotation"
+    # Not `dependent:`, so a result can still be destroyed on an install that
+    # has not yet created the annotations table.
+    before_destroy { annotations.delete_all if EvaluationAnnotation.table_exists? }
 
     enum :status, { pending: 0, passed: 1, failed: 2, errored: 3 }
 

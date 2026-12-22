@@ -105,7 +105,7 @@ module ActionAgent
       {
         id: id,
         sandbox_session_id: sandbox_session&.session_id,
-        code_session_id: code_session_id,
+        code_session_id: (code_session_id if has_attribute?(:code_session_id)),
         repository: repository,
         base_branch: base_branch,
         branch: branch,

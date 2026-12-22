@@ -16,6 +16,12 @@ module ActionAgent
           return render(json: { error: [ "Source must be one of #{InteractionFeedback::REPORTED_SOURCES.join(", ")}" ] },
             status: :unprocessable_entity)
         end
+        unless InteractionFeedback.sources?
+          if input[:source] == "implicit"
+            return render(json: { error: [ InteractionFeedback::PENDING_MIGRATION ] }, status: :unprocessable_entity)
+          end
+          input = input.except(:source, :signal)
+        end
         trace = ActionAgent.trace_model.for_account(@account).find_by!(trace_id: input.delete(:trace_id))
         record = nil
         # Serialize concurrent changes and use the unique index for first-write

@@ -232,6 +232,47 @@ class JudgeCalibrationTest < ActionDispatch::IntegrationTest
     assert_equal %w[response_present human_agreement], evaluation.reload.criteria.map { |row| row["key"] }
   end
 
+  test "a sampled evaluation's judge is asked as its runs ask it, and one failing criterion fails the answer" do
+    @evaluation.update!(criteria: @evaluation.criteria + [
+      { "key" => "polite", "type" => "llm_judge", "config" => { "prompt" => "The answer is polite." } }
+    ])
+    rated_trace("Cancel order ABC-123", "Sorry, I cannot help with that.", { reviewer: "negative" })
+    prompts = []
+    judge = Class.new
+    judge.define_singleton_method(:prompt) do |message:, instructions:|
+      prompts << [ instructions, message ]
+      JudgeReply.new({ score: message.include?("polite") ? 1.0 : 0.5 }.to_json, "judge-model")
+    end
+
+    token = Calibration.start!(@evaluation)["token"]
+    service = Calibration.new(@evaluation)
+    service.stub(:judge_class, judge) { service.call(token) }
+    state = @evaluation.reload.config[Calibration::CONFIG_KEY]
+
+    assert_equal [ ActionAgent::EvaluationRunnerService::SAMPLE_SCORE_INSTRUCTIONS ], prompts.map(&:first).uniq
+    assert prompts.none? { |_instructions, message| message.include?("Cancel order ABC-123") }, "a sample run's judge never sees the user's message"
+    assert_equal [ "every", 1.0 ], state.values_at("pass_rule", "agreement"), "a mean of 0.75 would have passed an answer the run fails"
+  end
+
+  test "a judge that cannot be reached fails the check, and its calls record no message bodies" do
+    rated_trace("Where is order ABC-123?", "It shipped on Tuesday.", { end_user: "positive" })
+    withheld = []
+    judge = Class.new
+    judge.define_singleton_method(:prompt) do |**|
+      withheld << ActiveAgent::Telemetry.bodies_withheld?
+      raise "401 bad key"
+    end
+
+    token = Calibration.start!(@evaluation)["token"]
+    service = Calibration.new(@evaluation)
+    assert_raises(RuntimeError) { service.stub(:judge_class, judge) { service.call(token) } }
+    state = @evaluation.reload.config[Calibration::CONFIG_KEY]
+
+    assert_equal [ "failed", "401 bad key" ], state.values_at("status", "error")
+    assert_equal [ true ], withheld
+    assert_not ActiveAgent::Telemetry.bodies_withheld?
+  end
+
   test "a check cannot start without credentials for the judge" do
     ActionAgent::ProviderKey.delete_all
 

@@ -15,6 +15,13 @@ class EvalsFormatTest < ActiveSupport::TestCase
     assert_equal "—", Format.passes(nil, nil)
   end
 
+  def test_failed_checks_are_counted_and_the_first_is_quoted_whole
+    assert_equal "The artifact failed 1 check: expected 6 nodes", Format.failed_checks([ "expected 6 nodes" ], subject: "The artifact")
+    assert_equal "The answer failed 9 checks. The first: turn 1: no search", Format.failed_checks([ "turn 1: no search" ] + [ "later" ] * 8)
+    assert_equal 39, Format.failed_checks([ "x" * 500 ], subject: "It", limit: 20).length
+    assert_nil Format.failed_checks([])
+  end
+
   def test_percentages_round_half_up_to_a_whole_number
     assert_equal "88%", Format.percent(0.875)
     assert_equal "15%", Format.percent(0.145), "14.499999999999998 is 14.5"
