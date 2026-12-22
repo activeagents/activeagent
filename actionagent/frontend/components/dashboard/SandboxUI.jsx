@@ -1,6 +1,6 @@
-import React, { useMemo } from 'react';
+import React from 'react';
 import { useTheme } from '../../contexts/ThemeContext';
-import { diffLines, diffStats } from '../../utils/codeSessions.mjs';
+import ChangesView from './ChangesView';
 
 function sandboxStyles(darkMode) {
   return {
@@ -95,17 +95,8 @@ export function TranscriptRow({ row }) {
   }
 }
 
-const DIFF_LINE_CLASSES = {
-  add: { dark: 'text-green-400', light: 'text-green-700' },
-  del: { dark: 'text-red-400', light: 'text-red-700' },
-  hunk: { dark: 'text-blue-300', light: 'text-blue-700' },
-  meta: { dark: 'text-gray-400 font-semibold', light: 'text-gray-500 font-semibold' },
-  context: { dark: 'text-gray-300', light: 'text-gray-700' },
-};
-
-export function DiffView({ diff, pending, onReload }) {
+export function DiffView({ diff, pending, onReload, fill }) {
   const { muted, link } = useSandboxStyles();
-  const lines = useMemo(() => diffLines(diff), [diff]);
 
   if (diff == null) {
     // A session cancelled while running has its diff taken once its process
@@ -117,25 +108,7 @@ export function DiffView({ diff, pending, onReload }) {
       </p>
     ) : <p className={`text-xs ${muted}`}>No diff was recorded.</p>;
   }
-  if (lines.length === 0) return <p className={`text-xs ${muted}`}>No changes in the checkout.</p>;
+  if (!diff) return <p className={`text-xs ${muted}`}>No changes in the checkout.</p>;
 
-  return (
-    <div className="space-y-1">
-      <p className={`text-xs ${muted}`}>Diff · {diffStats(diff)}</p>
-      <DiffLines lines={lines} />
-    </div>
-  );
-}
-
-export function DiffLines({ lines, compact = false }) {
-  const { darkMode, surface } = useSandboxStyles();
-  return (
-    <pre className={`overflow-auto p-2 text-xs font-mono ${compact ? 'max-h-72' : 'max-h-96 rounded'}`} style={surface}>
-      {lines.map((line, index) => {
-        const tone = DIFF_LINE_CLASSES[line.kind] || DIFF_LINE_CLASSES.context;
-        // A diff's lines have no identity but their position.
-        return <div key={index} className={darkMode ? tone.dark : tone.light}>{line.text || ' '}</div>;
-      })}
-    </pre>
-  );
+  return <ChangesView diff={diff} fill={fill} />;
 }

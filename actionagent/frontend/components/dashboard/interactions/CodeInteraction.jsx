@@ -26,7 +26,9 @@ import {
   turnLine,
 } from '../../../utils/codeConversations.mjs';
 import { DiffView, TranscriptRow, useSandboxStyles } from '../SandboxUI';
-import SessionContext, { Icon } from './SessionContext';
+import SessionContext from './SessionContext';
+import { Icon } from '../WorkspaceIcon';
+import FullViewButton from '../FullViewButton';
 import LiveView from '../LiveView';
 
 const ORIGIN_LABELS = {
@@ -38,20 +40,9 @@ const ORIGIN_LABELS = {
 
 // One turn: what the person sent (and the dashboard's note ahead of it),
 // then Claude Code's transcript, its outcome, and the diff on demand.
-function Turn({ turn, sandboxId }) {
+function Turn({ turn, onViewDiff }) {
   const activity = useMemo(() => conversationActivity(turn.events), [turn.events]);
-  const [diff, setDiff] = useState(undefined);
   const status = codeSessionStatus(turn.status);
-
-  const showDiff = async () => {
-    if (diff !== undefined) {
-      setDiff(undefined);
-      return;
-    }
-    const res = await fetch(`/api/sandboxes/${encodeURIComponent(sandboxId)}/code_sessions/${turn.id}?after=${1e9}`);
-    const data = await res.json().catch(() => ({}));
-    setDiff(res.ok ? data.code_session?.diff ?? null : null);
-  };
 
   const renderRow = row => <TranscriptRow key={row.key} row={row} />;
   return (
@@ -78,15 +69,43 @@ function Turn({ turn, sandboxId }) {
         <span data-status={turn.status}>{status.label}</span>
         <span>{turnLine(turn)}</span>
         {!isCodeSessionActive(turn) && (
-          <button type="button" onClick={showDiff} aria-expanded={diff !== undefined}>
-            <Icon name="Diff" />{diff === undefined ? 'View diff' : 'Hide diff'}
+          <button type="button" onClick={() => onViewDiff(turn.id)}>
+            <Icon name="Changes" />View diff
           </button>
         )}
       </div>
-      {diff !== undefined && <DiffView diff={diff} />}
     </li>
   );
 }
+
+// Fetch just the recorded checkout patch, without replaying the transcript.
+function TurnChanges({ sandboxId, turnId }) {
+  const [result, setResult] = useState(null);
+  const [attempt, setAttempt] = useState(0);
+  const retry = () => setAttempt(value => value + 1);
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = async () => {
+      setResult(null);
+      try {
+        const path = `/api/sandboxes/${encodeURIComponent(sandboxId)}/code_sessions/${turnId}?after=${1e9}`;
+        const response = await fetch(path, { signal: controller.signal });
+        const data = await response.json();
+        if (!response.ok || !data.code_session) throw new Error(apiErrorMessage(data, 'Could not load changes.'));
+        if (!controller.signal.aborted) setResult(data.code_session);
+      } catch (error) {
+        if (!controller.signal.aborted) setResult({ failure: error.message });
+      }
+    };
+    void load();
+    return () => controller.abort();
+  }, [sandboxId, turnId, attempt]);
+  if (!result) return <p role="status">Loading changes…</p>;
+  if (result.failure) return <p role="alert">{result.failure} <button className="underline" onClick={retry}>Retry</button></p>;
+  return <DiffView fill diff={result.diff} pending={result.diff_pending} onReload={retry} />;
+}
+
+const tools = ['Context', 'Changes', 'Browser'];
 
 // A Claude Code or Codex conversation as an interaction: its turns, a
 // composer that sends the next one, and the sandbox's browser beside them,
@@ -104,6 +123,8 @@ function Workspace({ rootId, onBack = null }) {
   const [sending, setSending] = useState(false);
   const [handoff, setHandoff] = useState(null);
   const [pane, setPane] = useState(initialPane);
+  const [visitedChanges, setVisitedChanges] = useState(pane === 'Changes');
+  const [turnId, setTurnId] = useState(null);
   const [visitedBrowser, setVisitedBrowser] = useState(pane === 'Browser');
   const [driving, setDriving] = useState(false);
   const held = useRef(null);
@@ -162,6 +183,7 @@ function Workspace({ rootId, onBack = null }) {
 
   const choosePane = next => {
     setPane(next);
+    if (next === 'Changes') setVisitedChanges(true);
     if (next === 'Browser') setVisitedBrowser(true);
     // Leave an active handoff connected and visibly flagged until released.
     if (next === 'Chat' && wide && !driving) setVisitedBrowser(false);
@@ -263,20 +285,28 @@ function Workspace({ rootId, onBack = null }) {
   }
 
   const runner = runnerLabel(conversation);
+  const completed = conversation.turns.filter(turn => !isCodeSessionActive(turn));
+  const snapshot = completed.find(turn => String(turn.id) === String(turnId)) || completed.at(-1);
+  const viewDiff = id => {
+    setTurnId(id);
+    choosePane('Changes');
+  };
   const controls = (choices) => (
     <nav aria-label="Session view">
       {choices.map(name => (
         <button key={name} type="button" aria-label={name} aria-pressed={pane === name} onClick={() => choosePane(name)}>
           <Icon name={name === 'Chat' ? 'Messages' : name} />{name}
+          {name === 'Changes' && !!snapshot?.diff_stat?.files && <span className="aa-file-count">{snapshot.diff_stat.files}</span>}
           {name === 'Browser' && browserRunning && <i className="aa-online" title="Browser running" />}
         </button>
       ))}
+      {!wide && <FullViewButton />}
     </nav>
   );
 
   return (
-    <div ref={workspaceRef} className="aa-session" style={{ height }} data-testid="code-interaction">
-      {!wide && controls(['Chat', 'Context', 'Browser'])}
+    <div ref={workspaceRef} data-full-view="" className="aa-session" style={{ height }} data-testid="code-interaction">
+      {!wide && controls(['Chat', ...tools])}
       {pane !== 'Browser' && (driving || personRequest) && (
         <p role="alert" className={needsYouClass}>
           {driving ? 'You have browser control.' : runner + ' needs you: ' + personRequest.reason}{' '}
@@ -299,11 +329,11 @@ function Workspace({ rootId, onBack = null }) {
                 {' · '}{conversationLine(conversation)}
               </small>
             </div>
-            {wide && !sideBySide && controls(['Context', 'Browser'])}
+            {wide && !sideBySide && <>{controls(tools)}<FullViewButton /></>}
           </header>
           <ol {...scroll}>
             {conversation.turns.map(turn => (
-              <Turn key={turn.id} turn={turn} sandboxId={sandboxId} />
+              <Turn key={turn.id} turn={turn} onViewDiff={viewDiff} />
             ))}
           </ol>
           <form onSubmit={send}>
@@ -362,13 +392,24 @@ function Workspace({ rootId, onBack = null }) {
           </div>
         )}
 
-        <section className="aa-pane aa-inspector" hidden={pane === 'Chat'} aria-label="Session details">
+        <section className="aa-pane aa-inspector" data-full-view="" hidden={pane === 'Chat'} aria-label="Session details">
           {wide && <header>
-            {controls(['Context', 'Browser'])}
+            {controls(tools)}
+            <FullViewButton />
             <button aria-label="Close side panel" onClick={() => choosePane('Chat')}><Icon name="Close" /></button>
           </header>}
           <div className="aa-scroll" hidden={pane !== 'Context'}>
             <SessionContext turns={conversation.turns} />
+          </div>
+          <div className="aa-snapshot" hidden={pane !== 'Changes'}>
+            {snapshot ? <>
+              <select aria-label="Checkout snapshot" value={snapshot.id} onChange={event => setTurnId(event.target.value)}>
+                {completed.map(turn => <option key={turn.id} value={turn.id}>
+                  Checkout after turn {Number(turn.turn_index) + 1}
+                </option>)}
+              </select>
+              {visitedChanges && <TurnChanges key={snapshot.id} sandboxId={sandboxId} turnId={snapshot.id} />}
+            </> : <p>Changes appear when the first turn finishes.</p>}
           </div>
           <div className="aa-scroll p-4 space-y-3" hidden={pane !== 'Browser'} data-testid="code-interaction-browser">
             {visitedBrowser && (<>
@@ -428,20 +469,23 @@ function initialPane() {
     stored = window.localStorage.getItem(SHOW_BROWSER_KEY);
   } catch { /* URL alone decides. */ }
   if (params.get('browser') === '1') return 'Browser';
+  if (params.get('pane') === 'changes') return 'Changes';
   if (params.get('pane') === 'context') return 'Context';
+  if (!params.has('browser') && stored === 'changes') return 'Changes';
+  if (!params.has('browser') && stored === 'context') return 'Context';
   if (showBrowserPreference(search, stored)) return 'Browser';
   if (params.get('browser') === '0' || stored === '0') return 'Chat';
   return window.matchMedia?.('(min-width: 1024px)').matches ? 'Context' : 'Chat';
 }
 
 function rememberPane(pane) {
-  const value = pane === 'Browser' ? '1' : pane === 'Chat' ? '0' : 'context';
+  const value = pane === 'Browser' ? '1' : pane === 'Chat' ? '0' : pane.toLowerCase();
   try {
     window.localStorage.setItem(SHOW_BROWSER_KEY, value);
   } catch { /* Storage may be disabled. */ }
   const url = new URL(window.location.href);
   url.searchParams.set('browser', pane === 'Browser' ? '1' : '0');
-  if (pane === 'Context') url.searchParams.set('pane', 'context');
+  if (pane === 'Context' || pane === 'Changes') url.searchParams.set('pane', value);
   else url.searchParams.delete('pane');
   if (url.protocol !== 'file:') window.history.replaceState(window.history.state, '', url);
 }

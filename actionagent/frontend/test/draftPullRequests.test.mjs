@@ -267,6 +267,7 @@ test('the card links the pull request, and offers to open a branch that has none
     onOpenBranch: noop,
   });
   assert.match(published, /href="https:\/\/github\.com\/acme\/shop\/pull\/12"[^>]*>#12 Add gadgets</);
+  assert.match(published, /href="https:\/\/github.com\/acme\/shop\/pull\/12\/files"/);
   assert.match(published, />Draft</);
   assert.match(published, /activeagent\/gadgets → main · 1 file/);
   assert.match(published, />Update draft PR</);

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { dashboardPath } from '../../utils/dashboardPath';
-import { apiErrorMessage, diffLines } from '../../utils/codeSessions.mjs';
+import { apiErrorMessage } from '../../utils/codeSessions.mjs';
 import {
   DEFAULT_UPDATE_MESSAGE,
   PULL_REQUEST_POLL_INTERVAL_MS,
@@ -27,7 +27,8 @@ import {
   toggleSelection,
 } from '../../utils/draftPullRequests.mjs';
 import FixVerification, { startFullSuite } from './evaluations/FixVerification';
-import { DiffLines, StatusBadge, useSandboxStyles } from './SandboxUI';
+import ChangesView from './ChangesView';
+import { StatusBadge, useSandboxStyles } from './SandboxUI';
 
 // The server's messages end without a full stop.
 function sentence(text) {
@@ -184,6 +185,11 @@ export function PullRequestCard({ pullRequest, publishing, error, opening, onOpe
             {pullRequest.branch}{pullRequest.base_branch ? ` → ${pullRequest.base_branch}` : ''}
             {pullRequest.files?.length ? ` · ${pullRequest.files.length} file${pullRequest.files.length === 1 ? '' : 's'}` : ''}
           </p>
+          {pullRequest.url && pullRequest.number && (
+            <a href={`${pullRequest.url}/files`} target="_blank" rel="noopener noreferrer" className={`text-xs ${link}`}>
+              View PR changes on GitHub
+            </a>
+          )}
           {pullRequest.status === 'draft_refused' && <p className={`text-xs ${muted}`}>{pullRequest.error_message}</p>}
           {pullRequest.status === 'failed' && pullRequest.error_message && (
             <p className={errorBox}>{pullRequest.error_message}</p>
@@ -457,8 +463,8 @@ export function DraftPullRequestDialogView({
   }
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-label={verb}>
-      <div className={`w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-lg border p-5 space-y-4 ${border} ${darkMode ? 'bg-gray-900' : 'bg-white'}`}>
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-2 sm:p-4" role="dialog" aria-modal="true" aria-label={verb}>
+      <div className={`w-full max-w-4xl max-h-[94dvh] overflow-y-auto rounded-xl border p-3 sm:p-5 space-y-4 ${border} ${darkMode ? 'bg-gray-900' : 'bg-white'}`}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className={`text-lg font-medium ${strong}`}>{verb}</p>
@@ -481,7 +487,7 @@ export function DraftPullRequestDialogView({
             )}
             {onApplyAllowlist && (hasUnreadFiles(files) || allowlistApplied) && (
               <div className="flex flex-wrap items-end gap-2">
-                <label className={`flex-1 min-w-[16rem] text-xs space-y-1 ${muted}`}>
+                <label className={`flex-1 min-w-[min(16rem,100%)] text-xs space-y-1 ${muted}`}>
                   <span>Only read paths matching</span>
                   <input
                     type="text"
@@ -512,9 +518,9 @@ export function DraftPullRequestDialogView({
                       onChange={() => onToggle(file.path)}
                     />
                     <span className={`w-4 text-xs font-mono ${muted}`}>{fileStatusLetter(file)}</span>
-                    <span className={`font-mono truncate ${file.refusal ? muted : strong}`}>{file.path}</span>
+                    <span className={`font-mono break-all ${file.refusal ? muted : strong}`}>{file.path}</span>
                     {file.size != null && file.status !== 'deleted' && <span className={`shrink-0 text-xs ${muted}`}>{formatBytes(file.size)}</span>}
-                    {file.refusal && <span className={`shrink-0 text-xs ${darkMode ? 'text-amber-300' : 'text-amber-700'}`}>{file.refusal_message}</span>}
+                    {file.refusal && <span className={`text-xs ${darkMode ? 'text-amber-300' : 'text-amber-700'}`}>{file.refusal_message}</span>}
                   </li>
                 ))}
               </ul>
@@ -529,7 +535,7 @@ export function DraftPullRequestDialogView({
             {chosen.length > 0 && (
               <div className="space-y-2">
                 <p className={`text-xs font-medium uppercase tracking-wide ${muted}`}>{local ? 'Selected changes' : 'What will be published'}</p>
-                {chosen.map((file) => <FileDiff key={file.path} file={file} classes={classes} />)}
+                <ChangesView files={chosen} />
               </div>
             )}
 
@@ -588,7 +594,7 @@ export function DraftPullRequestDialogView({
                 {!local && !available && sentence(publishing?.refusal || 'Publishing is not available for this sandbox')}
                 {!local && available && blocker}
               </p>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 {chosen.length > 0 && (
                   <a
                     href={dashboardPath((patchHref || ((paths, title) => patchPath(sandbox.session_id, paths, title)))(
@@ -610,22 +616,6 @@ export function DraftPullRequestDialogView({
           </>
         )}
       </div>
-    </div>
-  );
-}
-
-function FileDiff({ file, classes }) {
-  const { muted, border } = classes;
-  const lines = useMemo(() => diffLines(file.diff), [file.diff]);
-
-  return (
-    <div className={`rounded border ${border}`}>
-      <p className={`px-2 py-1 text-xs font-mono border-b ${border} ${muted}`}>{file.path}</p>
-      {file.binary ? (
-        <p className={`px-2 py-1 text-xs ${muted}`}>Binary file, {formatBytes(file.size)}: published as it is in the sandbox.</p>
-      ) : (
-        <DiffLines lines={lines} compact />
-      )}
     </div>
   );
 }

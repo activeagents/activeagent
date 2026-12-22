@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useSandboxStyles, StatusBadge } from './SandboxUI';
 import { apiErrorMessage } from '../../utils/codeSessions.mjs';
 import { browserStartBody, browserStatus, isBrowserActive } from '../../utils/liveView.mjs';
+import FullViewButton from './FullViewButton';
 import LiveView from './LiveView';
 
 // A ready checkout sandbox's browser: start and stop it, its status, and,
@@ -50,11 +51,12 @@ export default function BrowserPanel({ sandbox, modes, watchOnOpen = false, hand
   const running = browser?.status === 'running';
 
   return (
-    <div className={`mt-2 p-3 rounded-lg border space-y-3 ${border}`}>
+    <div data-full-view="" className={`aa-browser-panel mt-2 p-3 rounded-lg border space-y-3 ${border}`}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <p className={`text-sm font-medium ${strong}`}>Browser</p>
           {status && <StatusBadge tone={status.tone}>{status.label}</StatusBadge>}
+          {running && browser.live_url && <FullViewButton />}
         </div>
         {active ? (
           <button type="button" onClick={stop} disabled={busy !== null} className={secondaryButton}>

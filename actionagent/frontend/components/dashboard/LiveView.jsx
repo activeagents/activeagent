@@ -403,6 +403,7 @@ export default function LiveView({ sessionId, headed = false, watchOnOpen = fals
   const waitingForFile = fileChooserWaitLabel(state);
   const open = connection === 'open';
   const { frameSize } = state;
+  const aspectRatio = frameSize ? frameSize.width / frameSize.height : 16 / 10;
 
   return (
     <div className="space-y-2">
@@ -451,7 +452,7 @@ export default function LiveView({ sessionId, headed = false, watchOnOpen = fals
               role={mine ? 'application' : 'img'}
               aria-label={mine ? "The sandbox's browser: your mouse and keys go to it. Press Escape twice to leave it." : "Live view of the sandbox's browser"}
               className={`block w-full rounded-lg border bg-black ${mine ? 'cursor-default outline-none focus:ring-2 focus:ring-red-500' : ''} ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}
-              style={{ aspectRatio: frameSize ? `${frameSize.width} / ${frameSize.height}` : '16 / 10' }}
+              style={{ aspectRatio, '--frame-ratio': aspectRatio }}
               {...pointer}
             />
             {chooserOpen && (
