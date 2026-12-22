@@ -609,8 +609,10 @@ Who changed the shipping policy last week? | contains: policy
 | Option | Meaning |
 |---|---|
 | `tools: a, b` | A passing answer calls at least one of these tools |
+| `not_tools: a, b` | A passing answer calls none of these tools |
 | `contains: x, y` | The answer must contain each pattern (substring or regex) |
 | `not_contains: x` | The answer must not contain the pattern |
+| `tool_arguments: {"a":{"id":5}}` | A call to each named tool carries these arguments: a JSON object on the line, a `\|` inside it written `\u007c` (see [Tool expectations](/framework/evaluations#tool-expectations)) |
 | `key: k` | A stable key, so results line up across re-imports |
 | `group: g` | Overrides the heading for this line |
 
@@ -1206,7 +1208,7 @@ would ask, create the evaluation with `evaluations_create`, and add more later
 with `scenarios_merge`. Both take scenarios in the forms the New Evaluation
 form takes: `scenarios_text` (the [pasted line format](#scenario-evaluations),
 a JSON array, or a YAML or JSON suite document) or `scenarios`, an array of
-`{ prompt, key, group, notes, tools, contains, not_contains }` objects. A suite
+`{ prompt, key, group, notes, tools, not_tools, tool_arguments, contains, not_contains }` objects. A suite
 document's `production_only` scenarios are left out unless
 `include_production_only` is true. Put the expected-answer rubric in `notes`:
 it is what the judge grades the answer against.

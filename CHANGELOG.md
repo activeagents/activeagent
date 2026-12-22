@@ -19,10 +19,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   one fails with the new fault `forbidden_tool_called` or
   `tool_arguments_mismatch`. A tool called more than once meets its
   expectation when any one call does. The Markdown and HTML reports, the
-  run overview and the judge's recommendation prompt show both. A pasted
-  line takes `| not_tools: a, b`. Scenarios without either key are parsed,
-  scored and serialised as before. The dashboard's scenario editors do not
-  write the two keys yet.
+  run overview and the judge's recommendation prompt show both. The keys
+  directly under a tool's name are argument names, and the `matches`
+  patterns checked against one replay share one second. Both keys are read
+  under `expect` and beside a scenario's `prompt`, as `tools` is, so a suite
+  or catalog scenario with a top-level `not_tools` or `tool_arguments` gains
+  that expectation instead of keeping an extension field of that name. A
+  pasted line takes `| not_tools: a, b` and `| tool_arguments: {…}` (a JSON
+  object). Scenarios without either key are parsed, scored and serialised
+  as before. In the dashboard the suite editor writes both keys on its
+  lines, the scenario form edits `not_tools` and keeps a scenario's
+  `tool_arguments`, the catalog entry API takes both under `expect`, and
+  the suite an install pull request writes carries them.
 
 ## [1.10.0] - 2026-12-07
 

@@ -193,7 +193,9 @@ module ActionAgent
       expect = {
         "tools" => scenario.expected_tools.presence,
         "contains" => scenario.expected_patterns.presence,
-        "not_contains" => scenario.forbidden_patterns.presence
+        "not_contains" => scenario.forbidden_patterns.presence,
+        "not_tools" => scenario.forbidden_tools.presence,
+        "tool_arguments" => scenario.expected_tool_arguments.presence
       }.compact
       { "key" => scenario.key, "prompt" => scenario.prompt, "expect" => expect.presence, "notes" => scenario.notes.presence }.compact
     end

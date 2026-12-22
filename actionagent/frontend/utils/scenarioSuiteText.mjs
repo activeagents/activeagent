@@ -4,17 +4,26 @@
 // writes the same line; both are checked against
 // test/fixtures/suite-editor-lines.json.
 
-const EXPECTATION_FIELDS = ['tools', 'contains', 'not_contains'];
+const LIST_EXPECTATIONS = ['tools', 'not_tools', 'contains', 'not_contains'];
+
+// `tool_arguments` as the line holds it: JSON on one line, with each `|`
+// written as its escape so the line still splits into its options.
+function toolArgumentsText(toolArguments) {
+  return JSON.stringify(toolArguments).replace(/\|/g, '\\u007c');
+}
 
 // The line Save writes for one scenario:
-// `prompt | tools: a, b | contains: x | not_contains: y | notes: n | key: k`,
-// leaving out the options the scenario has no value for, except its key.
+// `prompt | tools: a, b | not_tools: c | contains: x | not_contains: y |
+// tool_arguments: {…} | notes: n | key: k`, leaving out the options the
+// scenario has no value for, except its key.
 export function scenarioLine(scenario) {
   const expectations = scenario.expectations || {};
   const options = [];
-  EXPECTATION_FIELDS.forEach((field) => {
+  LIST_EXPECTATIONS.forEach((field) => {
     if (expectations[field]?.length) options.push(`${field}: ${expectations[field].join(', ')}`);
   });
+  const toolArguments = expectations.tool_arguments;
+  if (toolArguments && Object.keys(toolArguments).length) options.push(`tool_arguments: ${toolArgumentsText(toolArguments)}`);
   if (scenario.notes) options.push(`notes: ${scenario.notes}`);
   options.push(`key: ${scenario.key}`);
   return `${scenario.prompt} | ${options.join(' | ')}`;

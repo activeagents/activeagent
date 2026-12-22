@@ -91,6 +91,51 @@ class ScenarioCatalogEntriesApiTest < ActionDispatch::IntegrationTest
     assert_equal 0, body.dig("catalog", "scenario_count")
   end
 
+  test "an edit from the scenario form keeps the expectations the form does not carry" do
+    document = YAML.safe_load(DOCUMENT)
+    document.dig("products", 0, "sets", 0, "scenarios", 0)["expect"] = {
+      "tools" => [ "add_item" ], "not_tools" => [ "empty_cart" ], "tool_arguments" => { "add_item" => { "item" => 7, "quantity" => 2 } }
+    }
+    catalog = import!(document.to_yaml)
+    scenario = catalog.scenarios.find_by!(key: "add_item")
+    path = "#{BASE}/#{catalog.id}/sets/#{scenario.set.id}/scenarios/#{scenario.id}"
+
+    patch path, params: { scenario: { prompt: "Add two of item 7.", expect: { tools: [ "add_item" ], contains: [ "added" ], not_contains: [] } } }, as: :json
+    assert_response :success, response.body
+    assert_equal({ "tools" => [ "add_item" ], "contains" => [ "added" ], "not_tools" => [ "empty_cart" ],
+                   "tool_arguments" => { "add_item" => { "item" => 7, "quantity" => 2 } } }, scenario.reload.expectations)
+    assert_includes catalog.reload.document, "empty_cart"
+
+    patch path, params: { scenario: { expect: { tools: [], contains: [], not_contains: [], not_tools: "clear_cart, empty_cart" } } }, as: :json
+    assert_response :success, response.body
+    assert_equal({ "not_tools" => %w[clear_cart empty_cart], "tool_arguments" => { "add_item" => { "item" => 7, "quantity" => 2 } } },
+      scenario.reload.expectations)
+
+    patch path, params: { scenario: { expect: { not_tools: [], tool_arguments: { add_item: { item: 8 } } } } }, as: :json
+    assert_response :success, response.body
+    assert_equal({ "tool_arguments" => { "add_item" => { "item" => 8 } } }, scenario.reload.expectations)
+
+    patch path, params: { scenario: { expect: { tool_arguments: { add_item: "item 8" } } } }, as: :json
+    assert_response :unprocessable_entity, response.body
+    assert_match(/tool_arguments must map each tool name/, body["errors"].sole)
+    assert_equal({ "tool_arguments" => { "add_item" => { "item" => 8 } } }, scenario.reload.expectations)
+
+    patch path, params: { scenario: { expect: { tool_arguments: {} } } }, as: :json
+    assert_response :success, response.body
+    assert_equal({}, scenario.reload.expectations)
+  end
+
+  test "a new scenario takes forbidden tools and tool arguments" do
+    catalog = import!
+    set = catalog.sets.find_by!(key: "uat")
+
+    post "#{BASE}/#{catalog.id}/sets/#{set.id}/scenarios",
+      params: { scenario: { key: "greet", prompt: "Hello!", expect: { not_tools: [ "add_item" ], tool_arguments: { greet: { name: "Sam" } } } } }, as: :json
+
+    assert_response :created, response.body
+    assert_equal({ "not_tools" => [ "add_item" ], "tool_arguments" => { "greet" => { "name" => "Sam" } } }, body["scenario"]["expectations"])
+  end
+
   test "editing and exporting an imported scenario retains its extension fields" do
     document = YAML.safe_load(DOCUMENT)
     input = document.dig("products", 0, "sets", 0, "scenarios", 0)

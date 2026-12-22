@@ -20,7 +20,7 @@ module ActionAgent
     REDACTED_ERROR = "Recorded error details withheld because they may contain credentials. Open the report for details."
 
     SHAPE_SCORE_KEYS = %w[response_present response_length min_length latency max_latency_ms token_budget tools_succeeded].freeze
-    EXPECTATION_SCORE_KEYS = %w[expected_tools expected_content forbidden_content].freeze
+    EXPECTATION_SCORE_KEYS = %w[expected_tools expected_content forbidden_content forbidden_tools expected_tool_arguments].freeze
 
     def initialize(owner:)
       @agents = ActionAgent.agents_for(owner)

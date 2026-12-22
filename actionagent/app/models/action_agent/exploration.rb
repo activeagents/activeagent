@@ -151,10 +151,13 @@ module ActionAgent
     # checked against frontend/test/fixtures/suite-editor-lines.json.
     def self.suite_editor_line(entry)
       expectations = entry["expectations"] || {}
-      options = EXPECTATION_KEYS.filter_map do |field|
+      options = ActiveAgent::Evals::ScenarioParser::LIST_EXPECTATIONS.filter_map do |field|
         values = Array(expectations[field])
         "#{field}: #{values.join(', ')}" if values.any?
       end
+      tool_arguments = expectations["tool_arguments"]
+      # A `|` is written as its JSON escape, so the line still splits into its options.
+      options << "tool_arguments: #{JSON.generate(tool_arguments).gsub('|') { '\\u007c' }}" if tool_arguments.present?
       options << "notes: #{entry['notes']}" if entry["notes"].present?
       options << "key: #{entry['key']}"
       "#{entry['prompt']} | #{options.join(' | ')}"

@@ -11,6 +11,8 @@ module ActionAgent
   #   "tools"        — tool names the agent is expected to call (any one of them)
   #   "contains"     — substrings or patterns the answer must include
   #   "not_contains" — substrings or patterns the answer must avoid
+  #   "not_tools"    — tool names the agent must not call
+  #   "tool_arguments" — tool name => what the arguments of a call to it must be
   #
   # `key` is stable within the suite ("blame_3"), so results of successive
   # runs line up by scenario even after the suite is re-imported.
@@ -41,6 +43,15 @@ module ActionAgent
 
     def forbidden_patterns
       Array(expectations["not_contains"]).map(&:to_s).reject(&:blank?)
+    end
+
+    def forbidden_tools
+      Array(expectations["not_tools"]).map(&:to_s).reject(&:blank?)
+    end
+
+    def expected_tool_arguments
+      value = expectations["tool_arguments"]
+      value.is_a?(Hash) ? value : {}
     end
 
     def as_json_summary
