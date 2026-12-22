@@ -30,6 +30,7 @@ Prompt credentials and provider settings stay separate.
 The app chooses the runtime. Reading these options starts no background
 work, opens no microphone and makes no network request. To keep speech
 entirely on the device, consume recognition results in the browser too.
+See [Browser Voice Recognition](/agents/browser_voice) for a local Vosk adapter.
 
 ## Accept results from an existing recognizer
 
