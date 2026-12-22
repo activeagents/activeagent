@@ -573,10 +573,7 @@ module ActiveAgent
 
       def html_scenario_row(cohort)
         scenario = cohort.first.scenario
-        expects = scenario.expected_tools.map { |tool| %(<span class="expect">#{h(tool)}</span>) }.join
-        expects += (scenario.expected_tool_arguments.keys - scenario.expected_tools).map do |tool|
-          %(<span class="expect" title="called with the expected arguments">#{h(tool)}(…)</span>)
-        end.join
+        expects = (scenario.expected_tools | scenario.expected_tool_arguments.keys).map { |tool| html_expected_tool(scenario, tool) }.join
         expects += scenario.forbidden_tools.map { |tool| %(<span class="expect forbid" title="must not be called">#{h(tool)}</span>) }.join
         cells = @models.map do |spec|
           mine = cohort.select { |candidate| candidate.label == spec.label }.sort_by(&:trial)
@@ -593,6 +590,16 @@ module ActiveAgent
         end
         %(<div class="mx"><div><div class="key"><a href="##{h(anchor(scenario))}">#{h(scenario.key)}</a></div>) +
           %(<div class="prompt">#{h(scenario.prompt)}</div></div><div class="expects">#{expects}</div>#{cells.join}#{total_cell}</div>)
+      end
+
+      # The chip of a tool the scenario expects: `tool`, or `tool(…)` with
+      # the expected arguments in its title.
+      def html_expected_tool(scenario, tool)
+        expected = scenario.expected_tool_arguments[tool]
+        return %(<span class="expect">#{h(tool)}</span>) if expected.nil?
+
+        arguments = expected.empty? ? "any arguments" : expected.to_json.truncate(ReportMarkdown::ARGUMENTS_LIMIT)
+        %(<span class="expect" title="called with #{h(arguments)}">#{h(tool)}(…)</span>)
       end
 
       def html_result_cell(result)
@@ -660,17 +667,29 @@ module ActiveAgent
 
       # One [label, css class] per distinct call: a call of an expected tool
       # is a hit, a call of a forbidden one reads as an error, an errored
-      # call carries ` ✗`, repeats carry ` ×k`.
+      # call carries ` ✗`, repeats carry ` ×k`. Where the scenario expects
+      # the tool's arguments, its calls are a hit only when one of them
+      # carried those arguments.
       def tool_call_labels(result)
-        expected = result.scenario.expected_tools | result.scenario.expected_tool_arguments.keys
-        forbidden = result.scenario.forbidden_tools
+        scenario = result.scenario
+        budget = ArgumentMatcher::PatternBudget.new
         result.replay.tool_calls.group_by { |call| [ call["name"].to_s, call["error"] ? true : false ] }.map do |(name, errored), calls|
           label = name.dup
           label << " ✗" if errored
           label << " ×#{calls.size}" if calls.size > 1
-          kind = errored || forbidden.include?(name) ? "call-err" : (expected.include?(name) ? "call-hit" : nil)
+          kind =
+            if errored || scenario.forbidden_tools.include?(name) then "call-err"
+            elsif expected_calls?(scenario, name, calls, budget) then "call-hit"
+            end
           [ label, kind ]
         end
+      end
+
+      def expected_calls?(scenario, name, calls, budget)
+        arguments = scenario.expected_tool_arguments[name]
+        return scenario.expected_tools.include?(name) if arguments.nil?
+
+        calls.any? { |call| ArgumentMatcher.match?(arguments, call["arguments"], budget: budget) }
       end
 
       # --- per-scenario details --------------------------------------------

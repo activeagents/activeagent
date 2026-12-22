@@ -296,6 +296,39 @@ class EvalsScorerTest < ActiveSupport::TestCase
     assert_equal 0.0, expectation_scores(task, tool_calls: [ { "name" => "create_order", "arguments" => order.merge("customer" => { "id" => 8 }) } ])["expected_tool_arguments"]
   end
 
+  def test_a_wrong_tool_is_not_credited_when_the_tool_is_expected_only_through_its_arguments
+    task = scenario(tool_arguments: { "find_tickets" => { "status" => "open" } })
+    wrong = expectation_scores(task, tool_calls: [ { "name" => "fetch_url" } ])
+    nothing = expectation_scores(task, tool_calls: [])
+
+    assert_equal({ "expected_tool_arguments" => 0.0 }, wrong)
+    assert_equal wrong, nothing, "calling another tool scores as calling nothing"
+  end
+
+  def test_a_tool_expected_through_its_arguments_is_credited_when_it_succeeds
+    task = scenario(tools: [ "count_tickets" ], tool_arguments: { "find_tickets" => { "status" => "open" } })
+    scores = expectation_scores(task, tool_calls: [ { "name" => "find_tickets", "arguments" => { "status" => "closed" } } ])
+
+    assert_equal({ "expected_tools" => 0.0, "tools_succeeded" => 1.0, "expected_tool_arguments" => 0.0 }, scores)
+  end
+
+  def test_an_argument_named_like_an_operator_is_scored_by_its_name
+    notify = scenario(tool_arguments: { "notify" => { "present" => true } })
+    search = scenario(tool_arguments: { "search" => { "matches" => "invoice" } })
+
+    assert_equal 0.0, expectation_scores(notify, tool_calls: [ { "name" => "notify", "arguments" => { "channel" => "email" } } ])["expected_tool_arguments"]
+    assert_equal 1.0, expectation_scores(search, tool_calls: [ { "name" => "search", "arguments" => { "matches" => "invoice" } } ])["expected_tool_arguments"]
+  end
+
+  def test_the_argument_patterns_of_one_replay_share_a_single_timeout
+    task = scenario(tool_arguments: { "find_tickets" => { "ids" => { "includes" => { "matches" => "(a+)+\\1$" } } } })
+    calls = Array.new(2) { { "name" => "find_tickets", "arguments" => { "ids" => [ "#{'a' * 40}!" ] * 3 } } }
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    assert_equal 0.0, expectation_scores(task, tool_calls: calls)["expected_tool_arguments"]
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2.5, "six elements, one timeout"
+  end
+
   def test_the_new_scores_follow_the_existing_ones_and_gate_the_judge
     task = scenario(tools: [ "find_tickets" ], not_tools: [ "delete_ticket" ], tool_arguments: { "find_tickets" => { "status" => "open" } })
     calls = Hash.new(0)

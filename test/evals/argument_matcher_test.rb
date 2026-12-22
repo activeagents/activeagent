@@ -153,7 +153,43 @@ class EvalsArgumentMatcherTest < ActiveSupport::TestCase
     deep = ->(leaf, levels) { levels.times.reduce(leaf) { |inner, _| { "a" => inner } } }
     within = ActiveAgent::Evals::ArgumentMatcher::MAX_DEPTH
 
+    assert_equal 12, within
     assert match?(deep.call(1, within), deep.call(1, within))
+    assert_not match?(deep.call(1, within + 1), deep.call(1, within + 1)), "one level past the limit"
     assert_not match?(deep.call(1, within + 2), deep.call(1, within + 2))
+  end
+
+  def test_the_tools_own_expectation_is_always_argument_names
+    assert match?({ "matches" => "invoice" }, { "matches" => "invoice" }), "an argument named matches, compared exactly"
+    assert_not match?({ "matches" => "invoice" }, { "matches" => "the invoice" })
+    assert match?({ "includes" => "tracking" }, { "includes" => "tracking" })
+    assert match?({ "equals" => 5 }, { "equals" => 5, "other" => 1 })
+    assert_not match?({ "present" => true }, { "channel" => "email" }), "the argument named present was not sent"
+    assert match?({ "present" => true }, { "present" => true })
+    assert_not match?({ "min_size" => 1 }, { "q" => "x" })
+    assert match?({ "min_size" => 1, "max_size" => 9 }, { "min_size" => 1, "max_size" => 9.0 })
+  end
+
+  def test_an_operator_applies_to_an_argument_named_like_an_operator
+    assert match?({ "matches" => { "matches" => "^inv" } }, { "matches" => "invoice" })
+    assert match?({ "present" => { "present" => false } }, { "channel" => "email" })
+  end
+
+  def test_the_patterns_of_one_budget_share_a_single_timeout
+    slow = { "ids" => { "includes" => { "matches" => "(a+)+\\1$" } } }
+    sent = { "ids" => [ "#{'a' * 40}!" ] * 4 }
+    budget = ActiveAgent::Evals::ArgumentMatcher::PatternBudget.new
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    assert_not Matcher.match?(slow, sent, budget: budget)
+    assert_not Matcher.match?(slow, sent, budget: budget)
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2.5, "eight elements, one timeout"
+  end
+
+  def test_a_spent_budget_still_matches_a_substring
+    budget = ActiveAgent::Evals::ArgumentMatcher::PatternBudget.new(0)
+
+    assert Matcher.match?({ "q" => { "matches" => "REFUND" } }, { "q" => "a refund" }, budget: budget)
+    assert_not Matcher.match?({ "q" => { "matches" => "^a" } }, { "q" => "a refund" }, budget: budget), "no regex is tried"
   end
 end

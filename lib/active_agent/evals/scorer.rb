@@ -86,24 +86,36 @@ module ActiveAgent
 
       # Whether `pattern` occurs in `text`: as a plain substring, case
       # insensitively, or else as a regex. A pattern that is not a valid
-      # regex, or that takes longer than PATTERN_TIMEOUT, only counts as a
-      # substring.
-      def self.matches_pattern?(text, pattern)
+      # regex, or that takes longer than `timeout` seconds, only counts as a
+      # substring. So does every pattern when `timeout` is zero or less.
+      def self.matches_pattern?(text, pattern, timeout: PATTERN_TIMEOUT)
         pattern = pattern.to_s
         return false if pattern.blank?
 
         text = text.to_s
         return true if text.downcase.include?(pattern.downcase)
+        return false unless timeout.positive?
 
-        text.match?(Regexp.new(pattern, Regexp::IGNORECASE, timeout: PATTERN_TIMEOUT))
+        text.match?(Regexp.new(pattern, Regexp::IGNORECASE, timeout: timeout))
       rescue RegexpError
         false
       end
 
       # Whether any call the replay made to `tool` had arguments that meet
-      # `expected` (see ArgumentMatcher).
-      def self.called_with?(replay, tool, expected)
-        replay.tool_calls.any? { |call| call["name"].to_s == tool.to_s && ArgumentMatcher.match?(expected, call["arguments"]) }
+      # `expected` (see ArgumentMatcher). The patterns in `expected` share
+      # `budget` across the calls.
+      def self.called_with?(replay, tool, expected, budget: ArgumentMatcher::PatternBudget.new)
+        replay.tool_calls.any? do |call|
+          call["name"].to_s == tool.to_s && ArgumentMatcher.match?(expected, call["arguments"], budget: budget)
+        end
+      end
+
+      # Returns the entries of `scenario.expected_tool_arguments` whose tool
+      # `replay` never called with the expected arguments. Every pattern in
+      # them shares one PATTERN_TIMEOUT.
+      def self.unmet_tool_arguments(scenario, replay)
+        budget = ArgumentMatcher::PatternBudget.new
+        scenario.expected_tool_arguments.reject { |tool, expected| called_with?(replay, tool, expected, budget: budget) }
       end
 
       private
@@ -126,16 +138,17 @@ module ActiveAgent
           scores["forbidden_content"] = hit ? 0.0 : 1.0
         end
         # A tool that ran without erroring is evidence only when it is one the
-        # scenario expected: a wrong tool that succeeded used to outscore
-        # calling nothing at all.
-        if replay.tool_calls.any? && (scenario.expected_tools.empty? || (scenario.expected_tools & replay.tool_names).any?)
+        # scenario expected, by name or through its arguments: a wrong tool
+        # that succeeded used to outscore calling nothing at all.
+        expected_tools = scenario.expected_tools | scenario.expected_tool_arguments.keys
+        if replay.tool_calls.any? && (expected_tools.empty? || (expected_tools & replay.tool_names).any?)
           scores["tools_succeeded"] = replay.failed_tool_calls.any? ? 0.0 : 1.0
         end
         if scenario.forbidden_tools.any?
           scores["forbidden_tools"] = (scenario.forbidden_tools & replay.tool_names).any? ? 0.0 : 1.0
         end
         if scenario.expected_tool_arguments.any?
-          met = scenario.expected_tool_arguments.count { |tool, expected| self.class.called_with?(replay, tool, expected) }
+          met = scenario.expected_tool_arguments.size - self.class.unmet_tool_arguments(scenario, replay).size
           scores["expected_tool_arguments"] = (met.to_f / scenario.expected_tool_arguments.size).round(3)
         end
 

@@ -85,4 +85,18 @@ class EvalsJudgeTest < ActiveSupport::TestCase
     assert_includes seen.last, "Expected tools: lookup_order\nTools that must not be called: cancel_order\n" \
                                "Expected tool arguments: {\"lookup_order\":{\"number\":\"ABC-123\"}}\n"
   end
+
+  def test_the_recommendation_prompt_shortens_long_expected_arguments
+    seen = []
+    judge = fake_judge { |_instructions, prompt| seen << prompt; '{"recommendation": "ok"}' }
+    diagnosis = ActiveAgent::Evals::Diagnosis::Result.new(fault: "low_quality", summary: "s", recommendation: "r", evidence: {})
+    long = scenario("order_1", "Where is order ABC-123?", tool_arguments: { "lookup_order" => { "number" => "N" * 2_000 } })
+
+    judge.recommend(scenario: long, replay: replay, diagnosis: diagnosis)
+    line = seen.first.lines.find { |text| text.start_with?("Expected tool arguments: ") }.chomp
+
+    assert_equal 600, ActiveAgent::Evals::Judge::TOOL_ARGUMENTS_LIMIT
+    assert_equal "Expected tool arguments: ".length + 600, line.length
+    assert line.end_with?("NNN...")
+  end
 end

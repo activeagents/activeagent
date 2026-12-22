@@ -260,6 +260,46 @@ class EvalsDiagnosisTest < ActiveSupport::TestCase
     assert_equal "expected_tool_not_called", result.fault
   end
 
+  def test_a_forbidden_tool_is_named_before_a_refusal
+    result = diagnose(
+      scenario: scenario("k_greet", "Hello!", not_tools: [ "find_tickets" ]),
+      replay: replay(answer: "I don't have access to that.", tool_calls: [ { "name" => "find_tickets" } ]),
+      score: 0.2
+    )
+
+    assert_equal "forbidden_tool_called", result.fault
+  end
+
+  def test_mismatched_arguments_are_named_before_what_the_answer_says
+    task = scenario("k_open", "Which tickets are open?", contains: [ "Bob" ], not_contains: [ "Alice" ],
+                    tool_arguments: { "find_tickets" => { "status" => "open" } })
+    ungrounded = diagnose(scenario: task, replay: replay(answer: "There are 5 open tickets, says Alice.", tool_calls: []))
+    content = diagnose(scenario: task, replay: replay(answer: "Alice says none.", tool_calls: [ { "name" => "find_tickets", "arguments" => {} } ]))
+
+    assert_equal "tool_arguments_mismatch", ungrounded.fault, "ahead of ungrounded_answer"
+    assert_equal "tool_arguments_mismatch", content.fault, "ahead of forbidden_content and missing_content"
+  end
+
+  def test_a_mismatch_keeps_only_the_first_calls_as_evidence
+    limit = ActiveAgent::Evals::Diagnosis::ARGUMENTS_EVIDENCE_LIMIT
+    calls = Array.new(limit + 2) { |page| { "name" => "find_tickets", "arguments" => { "status" => "closed", "page" => page } } }
+    result = diagnose(
+      scenario: scenario("k_open", "Which tickets are open?", tool_arguments: { "find_tickets" => { "status" => "open" } }),
+      replay: replay(answer: "There are none.", tool_calls: calls)
+    )
+
+    assert_equal 5, limit
+    assert_equal (0...limit).to_a, result.evidence["sent"].map { |arguments| arguments["page"] }
+  end
+
+  def test_arguments_the_scores_say_were_met_are_not_checked_again
+    task = scenario("k_open", "Which tickets are open?", tool_arguments: { "find_tickets" => { "status" => "open" } })
+    wrong = replay(answer: "There are none.", tool_calls: [ { "name" => "find_tickets", "arguments" => { "status" => "closed" } } ])
+
+    assert_nil diagnose(scenario: task, replay: wrong, scores: { "expected_tool_arguments" => 1.0 })
+    assert_equal "tool_arguments_mismatch", diagnose(scenario: task, replay: wrong, scores: { "expected_tool_arguments" => 0.0 }).fault
+  end
+
   def test_the_new_faults_are_part_of_the_taxonomy
     assert_includes ActiveAgent::Evals::Diagnosis::FAULTS, "forbidden_tool_called"
     assert_includes ActiveAgent::Evals::Diagnosis::FAULTS, "tool_arguments_mismatch"

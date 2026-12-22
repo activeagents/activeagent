@@ -901,7 +901,7 @@ results (see [Scenario evaluations](/framework/dashboard#scenario-evaluations)).
 | Class | Role |
 |---|---|
 | `Scenario` | One task: prompt, group, expected and forbidden tools, expected tool arguments, content that must / must not appear, notes |
-| `ScenarioParser` | Pasted text, JSON, or grouped YAML suites → scenarios. Lines, `# Heading` groups, backticked prompts with notes, `\| tools: a, b \| not_tools: c \| contains: x` options |
+| `ScenarioParser` | Pasted text, JSON, or grouped YAML suites → scenarios. Lines, `# Heading` groups, backticked prompts with notes, `\| tools: a, b \| not_tools: c \| contains: x \| tool_arguments: {…}` options |
 | `Suite` | A YAML suite with groups; later documents override by key, so a deployment can add or reword tasks |
 | `PassThresholds` | A suite's `pass` block as data: the score every answer must reach, the share of answers that must pass for the suite and for each group, and which groups are gated; layered key by key across documents |
 | `GateCheck` | A report held to its pass gates: `met?`, the `unmet` gates and the `message` a failing assertion prints — each unmet gate as its sentence, then the failures to read per group. `TestHelper#assert_meets_pass_gates` and the RSpec matcher `meet_its_pass_gates` are built on it, each loaded by its own require |
@@ -1035,19 +1035,25 @@ the calls must look like:
 ```
 
 `not_tools` lists tools the scenario forbids. A replay that calls any of
-them scores `forbidden_tools` 0.0 and fails with `forbidden_tool_called`,
-whether or not the call succeeded; a replay that calls none scores 1.0.
+them scores `forbidden_tools` 0.0, whether or not the call succeeded, and
+fails; a replay that calls none scores 1.0. The fault is
+`forbidden_tool_called`, unless a tool call errored: a `tool_error` is named
+first (see [Faults](#faults) for the order).
 
 `tool_arguments` maps a tool name to what the arguments of a call to it must
 be. Arguments the expectation does not name may hold anything.
 `expected_tool_arguments` is the share of the listed tools that were called
-with their arguments, and anything below 1.0 fails with
-`tool_arguments_mismatch`. A tool called more than once meets its
+with their arguments, and anything below 1.0 fails. The fault is
+`tool_arguments_mismatch` unless an earlier one applies, such as
+`expected_tool_not_called` when the tool is also listed under `tools` and
+none of those was called. A tool called more than once meets its
 expectation when any one of its calls does, with every argument on that one
 call. A call that errored still counts here: this score reads what the agent
 asked for, and `tools_succeeded` says whether it worked. A tool listed here
 does not have to be listed under `tools`, and one that was never called
-meets nothing. `lookup_order: {}` expects a call with any arguments.
+meets nothing. `lookup_order: {}` expects a call with any arguments. A tool
+listed here counts as an expected tool for `tools_succeeded`, so a
+successful call to some other tool earns nothing.
 
 Each argument is written as the value it must have, or as operators:
 
@@ -1057,7 +1063,7 @@ Each argument is written as the value it must have, or as operators:
 | a list | be that list, element for element, in order |
 | a hash of argument names | be a hash whose named keys meet their own expectations, so a nested argument is written as it is nested |
 | `{ matches: "text" }` | be a string, number or boolean that contains the text in any case, or matches it as a regex (`Scorer.matches_pattern?`, the same bounded match `contains` uses) |
-| `{ present: true }` / `{ present: false }` | have been sent and not be empty / be missing, `null` or empty |
+| `{ present: true }` / `{ present: false }` | have been sent and not be empty / be missing, `null` or empty. A string of only whitespace is empty, and `false` is a value that was sent |
 | `{ min_size: 1 }`, `{ max_size: 5 }` | be a list, hash or string of at least / at most that many elements |
 | `{ includes: … }` | be a list with at least one element that meets the expectation, which is itself a value, a nested hash or operators |
 | `{ equals: … }` | equal the value, whatever its shape |
@@ -1066,14 +1072,25 @@ Several operators in one hash must all hold (`{ min_size: 2, includes: urgent }`
 A hash is read as operators only when every key in it is one; with any
 other key it is a nested argument. To expect an argument that is itself a
 hash with a key named like an operator, wrap it: `{ equals: { matches: x } }`.
-A pattern that is not a valid regex, or takes longer than a second, only
-counts as a substring. Nothing in an expectation is evaluated as code.
+The keys directly under a tool's name are always argument names, never
+operators: `notify: { present: true }` expects an argument named `present`
+to be `true`, and `search: { matches: { matches: "^inv" } }` applies the
+operator to an argument named `matches`.
+A pattern that is not a valid regex only counts as a substring. So does one
+that runs out of time: the `matches` patterns checked against one replay
+share a single second, the time one `contains` pattern may take on an
+answer. Nothing in an expectation is evaluated as code.
 
-A suite or catalog document reads both keys under `expect` (or
-`expectations`) only. A pasted line takes `| not_tools: a, b`, and a pasted
-JSON object takes `not_tools` beside `tools`; `tool_arguments` is structured,
-so it is written in a YAML or JSON document. Scenarios that use neither key
-are scored exactly as before, with the same score keys.
+Both keys are read under `expect` (or `expectations`) and, as `tools`,
+`contains` and `not_contains` are, beside the scenario's `prompt`; `expect`
+wins where both name one. A suite or catalog scenario with a `not_tools` or
+`tool_arguments` key of its own therefore gains that expectation, and the
+key is no longer kept as an extension field. `tool_arguments` in any other
+shape than tool name => hash is refused (`ArgumentError`, or `ParseError`
+from the parser). A pasted line takes `| not_tools: a, b` and
+`| tool_arguments: {"lookup_order":{"number":"ABC-123"}}`, a JSON object on
+the line in which a `|` inside a string is written `\u007c`. Scenarios that
+use neither key are scored exactly as before, with the same score keys.
 
 A `contains` or `not_contains` entry is tried against the answer as a
 case-insensitive substring and then as a regex (`Scorer.matches_pattern?`),

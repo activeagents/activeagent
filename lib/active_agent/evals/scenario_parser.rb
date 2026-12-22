@@ -12,10 +12,12 @@ module ActiveAgent
     #     as in a list copied from an issue:
     #     `` 3. `Show me all tickets with no assignee` — 12 in the sample data ``
     #   - trailing ` | tools: a, b | not_tools: c | contains: x | not_contains: y | key: k`
-    #     options on a line
+    #     options on a line, and ` | tool_arguments: {"a":{"id":5}}`, a JSON
+    #     object on the line (a `|` inside it is written `\u007c`)
     #   - a JSON array of strings, or of objects with `prompt` (or `message`),
     #     `group`, `key`, `notes`, `tools`, `not_tools`, `contains`,
-    #     `not_contains`, and an `expect` object for `tool_arguments`
+    #     `not_contains` and `tool_arguments`, or an `expect` object holding
+    #     the expectations
     #   - a grouped Suite document in YAML or JSON, retaining its expectations,
     #     group names, stable keys, notes and production-only flags
     #
@@ -43,7 +45,7 @@ module ActiveAgent
       # Only a backticked span that opens the line is the prompt; a message
       # that merely mentions `some_tool` is kept whole.
       BACKTICK_PROMPT = /\A`([^`]+)`/
-      OPTION_KEYS = %w[tools not_tools contains not_contains key group notes].freeze
+      OPTION_KEYS = %w[tools not_tools contains not_contains tool_arguments key group notes].freeze
       # The expectations that are lists of names or patterns.
       LIST_EXPECTATIONS = %w[tools not_tools contains not_contains].freeze
       MAX_KEY_PREFIX = 40
@@ -139,6 +141,7 @@ module ActiveAgent
               raise ParseError, "scenario expectations must be an object"
             end
             validate_tool_arguments(expectations["tool_arguments"]) if expectations
+            validate_tool_arguments(entry["tool_arguments"])
           end
         end
 
@@ -148,6 +151,7 @@ module ActiveAgent
         end
       end
 
+      # Returns the tool arguments as a Scenario keeps them.
       def validate_tool_arguments(value)
         Scenario.tool_arguments(value)
       rescue ArgumentError => e
@@ -175,6 +179,7 @@ module ActiveAgent
           # matrix read each field as an array.
           expectations[field] = Array(expectations[field]) if expectations.key?(field)
         end
+        expectations["tool_arguments"] ||= entry["tool_arguments"] if entry.key?("tool_arguments")
         validate_tool_arguments(expectations["tool_arguments"])
 
         scenario(
@@ -240,7 +245,17 @@ module ActiveAgent
           key: options["key"],
           notes: [ notes, options["notes"] ].compact.join(" ").presence,
           expectations: options.slice(*LIST_EXPECTATIONS).transform_values { |value| split_list(value) }
+                               .merge("tool_arguments" => line_tool_arguments(options["tool_arguments"]))
         )
+      end
+
+      # The `tool_arguments` option of a line, a JSON object.
+      def line_tool_arguments(value)
+        return nil if value.blank?
+
+        validate_tool_arguments(JSON.parse(value))
+      rescue JSON::ParserError
+        raise ParseError, "a line's tool_arguments must be a JSON object: #{value.truncate(80).inspect}"
       end
 
       # `prompt | tools: a, b | contains: x` → [prompt, { "tools" => "a, b", ... }]

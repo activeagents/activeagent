@@ -37,10 +37,9 @@ module ActiveAgent
                           keyword_init: true) do
       # Builds a scenario from a hash — ScenarioParser output, a suite entry, or
       # a persisted record's attributes. Expectations are read from an
-      # `expectations`/`expect` sub-hash (`tools`, `contains`, `not_contains`)
-      # or from those keys at the top level. `not_tools` and `tool_arguments`
-      # are read from the sub-hash only: at the top level of a catalog or
-      # suite document those names are extension fields.
+      # `expectations`/`expect` sub-hash (`tools`, `contains`, `not_contains`,
+      # `not_tools`, `tool_arguments`) or from those keys at the top level.
+      # The sub-hash wins where both name an expectation.
       # Pass +metadata+ when extension fields have been separated from a
       # document; its literal `metadata` key may itself be an extension.
       def self.from_hash(attributes, group: nil, group_name: nil, metadata: nil)
@@ -62,8 +61,8 @@ module ActiveAgent
           tags: list(attrs["tags"]),
           params: (attrs["params"] || {}).to_h.deep_stringify_keys,
           metadata: (metadata || {}).to_h.deep_stringify_keys,
-          forbidden_tools: list(expect["not_tools"]),
-          expected_tool_arguments: tool_arguments(expect["tool_arguments"])
+          forbidden_tools: list(expect["not_tools"] || attrs["not_tools"]),
+          expected_tool_arguments: tool_arguments(expect["tool_arguments"] || attrs["tool_arguments"])
         )
       end
 
@@ -112,6 +111,7 @@ module ActiveAgent
       end
     end
 
-    Scenario::DOCUMENT_KEYS = %w[key prompt expect expectations tools contains not_contains notes tags params production_only position].freeze
+    Scenario::DOCUMENT_KEYS = %w[key prompt expect expectations tools contains not_contains not_tools tool_arguments
+                                 notes tags params production_only position].freeze
   end
 end

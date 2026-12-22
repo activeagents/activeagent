@@ -44,12 +44,25 @@ class EvalsScenarioTest < ActiveSupport::TestCase
     assert_equal %w[cancel_order], Scenario.from_hash({ "prompt" => "Hello?", "expectations" => { "not_tools" => "cancel_order" } }).forbidden_tools
   end
 
-  def test_the_new_expectations_are_not_read_from_the_top_level
-    scenario = Scenario.from_hash({ "key" => "s", "prompt" => "Hello?", "not_tools" => [ "cancel_order" ],
+  def test_the_new_expectations_are_read_from_the_top_level_as_the_old_ones_are
+    scenario = Scenario.from_hash({ "key" => "s", "prompt" => "Hello?", "tools" => [ "lookup_order" ], "not_tools" => [ "cancel_order" ],
                                     "tool_arguments" => { "lookup_order" => { "number" => "ABC-123" } } })
 
-    assert_equal [], scenario.forbidden_tools
-    assert_equal({}, scenario.expected_tool_arguments)
+    assert_equal %w[lookup_order], scenario.expected_tools
+    assert_equal %w[cancel_order], scenario.forbidden_tools
+    assert_equal({ "lookup_order" => { "number" => "ABC-123" } }, scenario.expected_tool_arguments)
+  end
+
+  def test_an_expectation_under_expect_wins_over_the_top_level
+    scenario = Scenario.from_hash({ "prompt" => "Hello?", "not_tools" => [ "cancel_order" ], "tool_arguments" => { "a" => { "q" => 1 } },
+                                    "expect" => { "not_tools" => [ "refund_order" ], "tool_arguments" => { "b" => { "q" => 2 } } } })
+
+    assert_equal %w[refund_order], scenario.forbidden_tools
+    assert_equal({ "b" => { "q" => 2 } }, scenario.expected_tool_arguments)
+  end
+
+  def test_top_level_tool_arguments_that_are_not_a_hash_per_tool_raise
+    assert_raises(ArgumentError) { Scenario.from_hash({ "prompt" => "Hello?", "tool_arguments" => [ "lookup_order" ] }) }
   end
 
   def test_expectations_round_trip_through_from_hash
@@ -72,6 +85,18 @@ class EvalsScenarioTest < ActiveSupport::TestCase
       end
       assert_match(/tool_arguments must map each tool name to a hash/, error.message)
     end
+  end
+
+  def test_tool_arguments_need_a_tool_name
+    [ { "" => { "a" => 1 } }, { " " => { "a" => 1 } }, { nil => { "a" => 1 } } ].each do |value|
+      assert_raises(ArgumentError, value.inspect) { Scenario.tool_arguments(value) }
+    end
+  end
+
+  def test_tool_arguments_are_kept_with_string_keys_at_every_level
+    arguments = Scenario.tool_arguments({ lookup_order: { filter: { status: :open, tags: [ { name: "vip" } ] } } })
+
+    assert_equal({ "lookup_order" => { "filter" => { "status" => :open, "tags" => [ { "name" => "vip" } ] } } }, arguments)
   end
 
   def test_a_tool_expected_with_any_arguments_is_kept

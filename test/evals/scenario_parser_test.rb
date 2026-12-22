@@ -301,14 +301,59 @@ class EvalsScenarioParserTest < ActiveSupport::TestCase
     assert_equal %w[greet], scenario.expected_tools
   end
 
-  def test_json_objects_take_not_tools_at_the_top_level_and_tool_arguments_under_expect
+  def test_json_objects_take_the_new_expectations_at_the_top_level_or_under_expect
     parsed = parse([
-      { prompt: "Hello!", not_tools: "lookup_order" },
+      { prompt: "Hello!", not_tools: "lookup_order", tool_arguments: { greet: { name: "Sam" } } },
       { prompt: "Where is order ABC-123?", expect: { not_tools: [ "cancel_order" ], tool_arguments: { lookup_order: { number: "ABC-123" } } } }
     ].to_json)
 
-    assert_equal({ "not_tools" => [ "lookup_order" ] }, parsed.first["expectations"])
+    assert_equal({ "not_tools" => [ "lookup_order" ], "tool_arguments" => { "greet" => { "name" => "Sam" } } }, parsed.first["expectations"])
     assert_equal({ "not_tools" => [ "cancel_order" ], "tool_arguments" => { "lookup_order" => { "number" => "ABC-123" } } }, parsed.last["expectations"])
+  end
+
+  def test_a_suite_scenario_takes_the_new_expectations_beside_its_tools
+    suite = <<~YAML
+      suite: support
+      groups:
+        - key: orders
+          scenarios:
+            - key: one
+              prompt: Where is order ABC-123?
+              tools: [lookup_order]
+              not_tools: [cancel_order]
+              tool_arguments:
+                lookup_order: { number: ABC-123 }
+    YAML
+    expected = { "tools" => [ "lookup_order" ], "not_tools" => [ "cancel_order" ], "tool_arguments" => { "lookup_order" => { "number" => "ABC-123" } } }
+
+    assert_equal expected, ActiveAgent::Evals::ScenarioParser.parse(suite).sole["expectations"]
+    assert_equal expected, ActiveAgent::Evals::ScenarioParser.parse(YAML.safe_load(suite).to_json).sole["expectations"]
+    assert_equal({}, ActiveAgent::Evals::Suite.new([ YAML.safe_load(suite) ]).all_scenarios.sole.metadata)
+  end
+
+  def test_top_level_tool_arguments_that_are_not_an_object_per_tool_are_a_parse_error
+    suite = "suite: s\ngroups:\n  - key: g\n    scenarios:\n      - prompt: Hello?\n        tool_arguments: [lookup_order]\n"
+
+    assert_raises(ActiveAgent::Evals::ScenarioParser::ParseError) { ActiveAgent::Evals::ScenarioParser.parse(suite) }
+    assert_raises(ActiveAgent::Evals::ScenarioParser::ParseError) { parse([ { prompt: "Hello?", tool_arguments: [ "lookup_order" ] } ].to_json) }
+  end
+
+  def test_a_line_takes_tool_arguments_as_a_json_object
+    line = 'Where is order ABC-123? | tools: lookup_order | tool_arguments: {"lookup_order":{"number":"ABC-123","note":"a \\u007c b"}} | key: k1'
+    parsed = ActiveAgent::Evals::ScenarioParser.parse(line).sole
+
+    assert_equal "Where is order ABC-123?", parsed["prompt"]
+    assert_equal "k1", parsed["key"]
+    assert_equal({ "tools" => [ "lookup_order" ], "tool_arguments" => { "lookup_order" => { "number" => "ABC-123", "note" => "a | b" } } },
+                 parsed["expectations"])
+  end
+
+  def test_a_line_whose_tool_arguments_cannot_be_read_is_a_parse_error
+    [ "{not json", '["lookup_order"]', '{"lookup_order":"ABC-123"}' ].each do |value|
+      assert_raises(ActiveAgent::Evals::ScenarioParser::ParseError, value) do
+        ActiveAgent::Evals::ScenarioParser.parse("Where is order ABC-123? | tool_arguments: #{value}")
+      end
+    end
   end
 
   def test_tool_arguments_that_are_not_an_object_per_tool_are_a_parse_error

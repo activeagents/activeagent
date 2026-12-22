@@ -229,7 +229,9 @@ module ActiveAgent
       end
 
       def tool_arguments_mismatch
-        unmet = @scenario.expected_tool_arguments.reject { |tool, expected| Scorer.called_with?(@replay, tool, expected) }
+        return nil if @scores["expected_tool_arguments"].to_f >= 1.0
+
+        unmet = Scorer.unmet_tool_arguments(@scenario, @replay)
         return nil if unmet.empty?
 
         tool, expected = unmet.first

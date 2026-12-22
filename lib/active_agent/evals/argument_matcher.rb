@@ -32,8 +32,10 @@ module ActiveAgent
     #       includes: the argument is an array and at least one element
     #                 meets this expectation
     #
-    # A hash counts as operators when every key in it is one; a hash with any
-    # other key is a nested argument.
+    # Below the tool's own expectation, a hash counts as operators when every
+    # key in it is one; a hash with any other key is a nested argument. The
+    # tool's own expectation is always argument names, so `{ present: true }`
+    # there expects an argument named `present` to be true.
     #
     #   ArgumentMatcher.match?({ "status" => "open", "tags" => { "includes" => "urgent" } },
     #                          { "status" => "open", "tags" => %w[billing urgent], "page" => 1 })
@@ -43,13 +45,33 @@ module ActiveAgent
       # How deep an expectation may nest. A deeper one does not match.
       MAX_DEPTH = 12
 
+      # PatternBudget is the time the `matches` patterns checked against it
+      # may take as regexes, in total. Once it is spent a pattern only counts
+      # as a substring, as a pattern that timed out on its own does.
+      class PatternBudget
+        def initialize(seconds = Scorer::PATTERN_TIMEOUT)
+          @remaining = seconds.to_f
+        end
+
+        def matches?(text, pattern)
+          started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+          Scorer.matches_pattern?(text, pattern, timeout: @remaining)
+        ensure
+          @remaining -= Process.clock_gettime(Process::CLOCK_MONOTONIC) - started
+        end
+      end
+
       module_function
 
       # Whether `arguments`, one tool call's arguments, meet `expected`.
       # Arguments recorded as a JSON string are parsed first; anything that
-      # is not a hash by then is read as no arguments.
-      def match?(expected, arguments)
-        meets?(expected, arguments_hash(arguments), 0)
+      # is not a hash by then is read as no arguments. The `matches` patterns
+      # share `budget`; pass one budget to every check of the same replay.
+      def match?(expected, arguments, budget: PatternBudget.new)
+        arguments = arguments_hash(arguments)
+        return same?(expected, arguments) unless expected.is_a?(Hash)
+
+        named?(expected.transform_keys(&:to_s), arguments, 0, budget)
       end
 
       def arguments_hash(arguments)
@@ -60,35 +82,42 @@ module ActiveAgent
       end
       private_class_method :arguments_hash
 
-      def meets?(expected, actual, depth)
+      def meets?(expected, actual, depth, budget)
         return false if depth > MAX_DEPTH
         return same?(expected, actual) unless expected.is_a?(Hash)
 
         expected = expected.transform_keys(&:to_s)
         if operators?(expected)
-          expected.all? { |operator, operand| holds?(operator, operand, actual, depth) }
-        elsif actual.is_a?(Hash)
-          actual = actual.transform_keys(&:to_s)
-          expected.all? { |name, value| meets?(value, actual[name], depth + 1) }
+          expected.all? { |operator, operand| holds?(operator, operand, actual, depth, budget) }
         else
-          false
+          named?(expected, actual, depth, budget)
         end
       end
       private_class_method :meets?
+
+      # Whether `actual` is a hash holding what `expected` says of each
+      # argument it names.
+      def named?(expected, actual, depth, budget)
+        return false unless actual.is_a?(Hash)
+
+        actual = actual.transform_keys(&:to_s)
+        expected.all? { |name, value| meets?(value, actual[name], depth + 1, budget) }
+      end
+      private_class_method :named?
 
       def operators?(expected)
         expected.any? && expected.keys.all? { |key| OPERATORS.include?(key) }
       end
       private_class_method :operators?
 
-      def holds?(operator, operand, actual, depth)
+      def holds?(operator, operand, actual, depth, budget)
         case operator
         when "equals" then same?(operand, actual)
-        when "matches" then text?(actual) && Scorer.matches_pattern?(actual.to_s, operand)
+        when "matches" then text?(actual) && budget.matches?(actual.to_s, operand)
         when "present" then presence?(operand, actual)
         when "min_size" then sized?(actual) && operand.is_a?(Integer) && actual.size >= operand
         when "max_size" then sized?(actual) && operand.is_a?(Integer) && actual.size <= operand
-        when "includes" then actual.is_a?(Array) && actual.any? { |element| meets?(operand, element, depth + 1) }
+        when "includes" then actual.is_a?(Array) && actual.any? { |element| meets?(operand, element, depth + 1, budget) }
         end
       end
       private_class_method :holds?
