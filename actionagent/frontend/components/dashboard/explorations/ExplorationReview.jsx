@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Badge, Button, Card, MicroLabel, MONO, Panel } from '../primitives';
+import { Badge, Button, Card, MicroLabel, MONO, Panel, SegmentedControl } from '../primitives';
 import ExplorationBudgetMeter from './ExplorationBudgetMeter';
 import ExplorationCandidate from './ExplorationCandidate';
 import { useActionCable } from '../../../hooks/useActionCable';
@@ -9,7 +9,8 @@ import { liveUpdate } from '../../../utils/liveUpdates.mjs';
 import { timeAgo } from '../../../utils/format';
 import { stopReasonText } from '../../../utils/explorer.mjs';
 import {
-  EXPLORATION_POLL_INTERVAL_MS, STATUS_TONES, isExplorationActive, keepOpenSelection, preselectedIds, runEstimate, runEstimateText,
+  ALL_KINDS, EXPLORATION_POLL_INTERVAL_MS, STATUS_TONES, filterByKind, isExplorationActive, isUiCandidate, keepOpenSelection,
+  kindFilterOptions, preselectedIds, runEstimate, runEstimateText,
 } from '../../../utils/explorations.mjs';
 
 async function readJson(res) {
@@ -27,6 +28,10 @@ const SOURCE_LABELS = { explorer: 'explorer agent', external: 'submitted from ou
 // The open, answerable candidates start selected, at most the host's
 // preselect_limit of them, until the reviewer changes the selection.
 //
+// An exploration with a form_fill or render_view candidate offers a filter
+// by kind. It changes which candidates are listed, and not which are
+// selected: Accept still takes every selected candidate.
+//
 // With `scenarioSet` ({ id, label }), as the Scenarios page's generator
 // passes it, accepted candidates become scenarios of that set of a scenario
 // collection instead of the evaluation's, and there is no Accept and run.
@@ -40,6 +45,7 @@ export default function ExplorationReview({ explorationId, onLoaded, scenarioSet
   const [problems, setProblems] = useState({});
   const [result, setResult] = useState(null);
   const [confirmation, setConfirmation] = useState(null);
+  const [kindFilter, setKindFilter] = useState(ALL_KINDS);
 
   const onLoadedRef = useRef(onLoaded);
   onLoadedRef.current = onLoaded;
@@ -161,6 +167,8 @@ export default function ExplorationReview({ explorationId, onLoaded, scenarioSet
   const counts = exploration.counts || {};
   const estimate = runEstimate({ evaluation: detail.evaluation, candidates, selectedIds: selected });
   const answerableOpen = preselectedIds(candidates);
+  const filterable = candidates.some(isUiCandidate);
+  const listed = filterable ? filterByKind(candidates, kindFilter) : candidates;
 
   const review = (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="exploration-review">
@@ -225,7 +233,17 @@ export default function ExplorationReview({ explorationId, onLoaded, scenarioSet
           </div>
         ) : (
           <ul style={{ margin: 0, padding: 0 }}>
-            {candidates.map((candidate) => (
+            {filterable && (
+              <li style={{ listStyle: 'none', padding: '10px 0' }} data-testid="exploration-kind-filter">
+                <SegmentedControl options={kindFilterOptions()} value={kindFilter} onChange={setKindFilter} />
+              </li>
+            )}
+            {listed.length === 0 && (
+              <li style={{ listStyle: 'none', padding: '12px 0', fontSize: 13, color: 'var(--color-text-secondary)' }}>
+                No candidate of this kind.
+              </li>
+            )}
+            {listed.map((candidate) => (
               <ExplorationCandidate
                 key={candidate.id}
                 candidate={candidate}

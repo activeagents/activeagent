@@ -1,7 +1,7 @@
 // Pure helpers for reviewing an exploration's candidate scenarios (see
 // ActionAgent::Exploration): which candidates start selected, the budget
-// meter, the replay link, what accepting and running will cost, and the
-// edit a reviewer sends.
+// meter, the replay link, what accepting and running will cost, the edit a
+// reviewer sends, and a candidate's kind with the form or view it records.
 
 export const EXPLORATION_POLL_INTERVAL_MS = 3000;
 
@@ -13,6 +13,23 @@ export const VERDICTS = {
   needs_tool: { label: 'needs a tool', tone: 'warning', title: 'The agent cannot call every tool a good answer needs.' },
   unverified: { label: 'unverified', tone: 'muted', title: 'The agent\'s tools could not be read when this was checked.' },
 };
+
+// A candidate's kind (Exploration::KINDS). `filter` is its label in the
+// review's kind filter.
+export const KINDS = {
+  question: { label: 'Question', filter: 'Questions', title: 'A question a user would ask the agent.' },
+  form_fill: {
+    label: 'Form fill', filter: 'Form fill', tone: 'accent',
+    title: 'A good answer renders one of the app\'s forms with render_ui, filled in from the request.',
+  },
+  render_view: {
+    label: 'Render view', filter: 'Render view', tone: 'accent',
+    title: 'A good answer renders the app\'s data with render_ui, as a table, card, stats, list or chart.',
+  },
+};
+
+// The value of the kind filter that shows every candidate.
+export const ALL_KINDS = 'all';
 
 export const STATUS_TONES = {
   pending: 'info', running: 'info', review: 'accent', closed: 'success', failed: 'error',
@@ -43,6 +60,75 @@ export function preselectedIds(candidates = [], limit = null) {
 export function keepOpenSelection(selected = [], candidates = []) {
   const open = new Set(candidates.filter(isOpenCandidate).map((candidate) => candidate.id));
   return selected.filter((id) => open.has(id));
+}
+
+// The kind of `candidate`: one of KINDS' keys. A candidate stored before
+// kinds existed, or with a kind this dashboard does not know, is a question.
+export function candidateKind(candidate) {
+  return Object.hasOwn(KINDS, candidate?.kind) ? candidate.kind : 'question';
+}
+
+// Returns whether a good answer to `candidate` is rendered UI.
+export function isUiCandidate(candidate) {
+  return candidateKind(candidate) !== 'question';
+}
+
+// The options of the review's kind filter, as SegmentedControl takes them:
+// every candidate first, then each kind.
+export function kindFilterOptions() {
+  return [{ value: ALL_KINDS, label: 'All' }, ...Object.entries(KINDS).map(([value, kind]) => ({ value, label: kind.filter }))];
+}
+
+// `candidates` of `kind`, or all of them for ALL_KINDS or no kind.
+export function filterByKind(candidates = [], kind = ALL_KINDS) {
+  if (!kind || kind === ALL_KINDS) return candidates;
+  return candidates.filter((candidate) => candidateKind(candidate) === kind);
+}
+
+function fieldDetail(field) {
+  const options = Array.isArray(field.options) ? field.options.filter((option) => typeof option === 'string') : [];
+  return [
+    field.name,
+    field.type,
+    field.required ? 'required' : null,
+    options.length ? `options: ${options.join(', ')}` : null,
+  ].filter(Boolean).join(' · ');
+}
+
+// What a form_fill or render_view candidate records about the UI a good
+// answer renders, as { heading, caption, rows }, or null for a question
+// and for a candidate that records none.
+//
+//   form_fill    heading "Form fields", caption the form's title, and a row
+//                per field: { label, detail }, the detail being its name,
+//                type, "required" and options
+//   render_view  heading "View", caption the component and title, and a row
+//                per column: { label, detail: '' }
+//
+// A list the server cut ends in a string saying how many entries were
+// dropped. It becomes a row of its own.
+export function candidateUiSummary(candidate) {
+  const kind = candidateKind(candidate);
+  const ui = candidate?.ui || {};
+  const note = (entry) => ({ label: entry, detail: '' });
+
+  if (kind === 'form_fill' && ui.form) {
+    const fields = Array.isArray(ui.form.fields) ? ui.form.fields : [];
+    return {
+      heading: 'Form fields',
+      caption: [ui.form.title, ui.form.submit ? `submit: ${ui.form.submit}` : null].filter(Boolean).join(' · '),
+      rows: fields.map((field) => (typeof field === 'string' ? note(field) : { label: field.label || field.name || '', detail: fieldDetail(field) })),
+    };
+  }
+  if (kind === 'render_view' && ui.view) {
+    const columns = Array.isArray(ui.view.columns) ? ui.view.columns : [];
+    return {
+      heading: 'View',
+      caption: [ui.view.component, ui.view.title].filter(Boolean).join(' · '),
+      rows: columns.filter((column) => typeof column === 'string').map(note),
+    };
+  }
+  return null;
 }
 
 function formatBudgetValue(key, value) {

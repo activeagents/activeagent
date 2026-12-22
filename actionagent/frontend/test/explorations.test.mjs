@@ -2,13 +2,20 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  ALL_KINDS,
+  KINDS,
   budgetMeters,
   candidateDraft,
   candidateEditPayload,
+  candidateKind,
   candidateReplayPath,
+  candidateUiSummary,
   explorationPath,
+  filterByKind,
   isExplorationActive,
+  isUiCandidate,
   keepOpenSelection,
+  kindFilterOptions,
   parseExplorationPath,
   preselectedIds,
   runEstimate,
@@ -16,8 +23,8 @@ import {
 } from '../utils/explorations.mjs';
 
 // The exploration review's rules: what starts selected, what the budget
-// meter shows, where a candidate's replay opens, and what an
-// accept-and-run will use.
+// meter shows, where a candidate's replay opens, what an accept-and-run
+// will use, and how a candidate's kind and recorded UI are shown.
 
 const candidates = [
   { id: 1, state: 'proposed', verdict: 'answerable' },
@@ -96,4 +103,76 @@ test('exploration paths, and which explorations are still walking', () => {
   assert.equal(isExplorationActive({ status: 'pending' }), true);
   assert.equal(isExplorationActive({ status: 'review' }), false);
   assert.equal(isExplorationActive(null), false);
+});
+
+const formFill = {
+  id: 8,
+  kind: 'form_fill',
+  ui: {
+    form: {
+      title: 'Book a visit',
+      submit: 'Book',
+      fields: [
+        { name: 'date', label: 'Date', type: 'text', required: true },
+        { name: 'reason', label: 'Reason', type: 'select', options: ['Follow-up', 'Checkup'] },
+        { name: 'notes', type: 'textarea' },
+        '[truncated: 4 more items]',
+      ],
+    },
+  },
+};
+const renderView = { id: 9, kind: 'render_view', ui: { view: { component: 'table', title: 'Open orders', columns: ['Order', 'Status'] } } };
+
+test('a candidate without a kind, or with one this dashboard does not know, is a question', () => {
+  assert.deepEqual(Object.keys(KINDS), ['question', 'form_fill', 'render_view']);
+  assert.equal(candidateKind({ id: 1 }), 'question');
+  assert.equal(candidateKind({ kind: 'tour' }), 'question');
+  assert.equal(candidateKind({ kind: 'toString' }), 'question');
+  assert.equal(candidateKind(null), 'question');
+  assert.equal(candidateKind(formFill), 'form_fill');
+  assert.equal(candidateKind(renderView), 'render_view');
+  assert.deepEqual([{ id: 1 }, formFill, renderView].map(isUiCandidate), [false, true, true]);
+});
+
+test('a form_fill candidate lists its fields, and a render_view candidate its columns', () => {
+  assert.deepEqual(candidateUiSummary(formFill), {
+    heading: 'Form fields',
+    caption: 'Book a visit · submit: Book',
+    rows: [
+      { label: 'Date', detail: 'date · text · required' },
+      { label: 'Reason', detail: 'reason · select · options: Follow-up, Checkup' },
+      { label: 'notes', detail: 'notes · textarea' },
+      { label: '[truncated: 4 more items]', detail: '' },
+    ],
+  });
+  assert.deepEqual(candidateUiSummary(renderView), {
+    heading: 'View',
+    caption: 'table · Open orders',
+    rows: [{ label: 'Order', detail: '' }, { label: 'Status', detail: '' }],
+  });
+  assert.deepEqual(candidateUiSummary({ kind: 'render_view', ui: { view: { component: 'card' } } }), { heading: 'View', caption: 'card', rows: [] });
+});
+
+test('a question, and a candidate that records no UI, has no UI summary', () => {
+  assert.equal(candidateUiSummary({ id: 1, ui: formFill.ui }), null);
+  assert.equal(candidateUiSummary({ kind: 'form_fill' }), null);
+  assert.equal(candidateUiSummary({ kind: 'form_fill', ui: renderView.ui }), null);
+  assert.equal(candidateUiSummary(null), null);
+});
+
+test('the kind filter lists every candidate, or those of one kind', () => {
+  const list = [{ id: 1 }, { id: 2, kind: 'question' }, formFill, renderView];
+
+  assert.deepEqual(kindFilterOptions(), [
+    { value: ALL_KINDS, label: 'All' },
+    { value: 'question', label: 'Questions' },
+    { value: 'form_fill', label: 'Form fill' },
+    { value: 'render_view', label: 'Render view' },
+  ]);
+  assert.equal(filterByKind(list, ALL_KINDS), list);
+  assert.equal(filterByKind(list), list);
+  assert.deepEqual(filterByKind(list, 'question').map((candidate) => candidate.id), [1, 2]);
+  assert.deepEqual(filterByKind(list, 'form_fill').map((candidate) => candidate.id), [8]);
+  assert.deepEqual(filterByKind(list, 'render_view').map((candidate) => candidate.id), [9]);
+  assert.deepEqual(filterByKind(undefined, 'form_fill'), []);
 });

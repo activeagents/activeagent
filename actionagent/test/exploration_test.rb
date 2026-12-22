@@ -39,7 +39,9 @@ class ExplorationTest < ActiveSupport::TestCase
     assert_equal "Gives A-17's status.", rows.first["notes"]
     assert_equal ActionAgent::Exploration::DEFAULT_GROUP, rows.first["group"]
     assert_equal({ "tools" => [ "lookup_order" ], "contains" => [], "not_contains" => [] }, rows.first["expectations"])
-    assert_equal({ total: 3, open: 3, accepted: 0, rejected: 0, answerable: 2, needs_tool: 1, unverified: 0 }, exploration.candidate_counts)
+    assert_equal({ total: 3, open: 3, accepted: 0, rejected: 0, answerable: 2, needs_tool: 1, unverified: 0,
+                   form_fill: 0, render_view: 0 }, exploration.candidate_counts)
+    assert_equal [ [ "question", nil ] ] * 3, rows.map { |row| row.values_at("kind", "ui") }
     assert_requested(:post, RUNTIME_URL, headers: { "Authorization" => "Bearer #{RUNTIME_TOKEN}" }, at_least_times: 1) do |request|
       JSON.parse(request.body)["method"] == "tools/list"
     end
@@ -116,6 +118,23 @@ class ExplorationTest < ActiveSupport::TestCase
     assert_equal [ 1, "proposed" ], [ exploration.reload.candidates.size, exploration.candidates.sole["state"] ]
   end
 
+  test "render_ui is added after the tools are counted, so a UI candidate may name 50 other tools and still be edited" do
+    fifty = Array.new(ActionAgent::Exploration::MAX_ITEMS) { |index| "tool_#{index}" }
+    exploration = explore(form_fill_candidate(tools: fifty), render_view_candidate(tools: fifty.first(49) + [ "render_ui" ]))
+
+    assert_equal [ fifty + [ "render_ui" ], fifty.first(49) + [ "render_ui" ] ], exploration.candidates.map { |row| row.dig("expectations", "tools") }
+    edited = exploration.update_candidate!(1, "prompt" => "Book me a visit")
+    assert_equal [ "edited", 51 ], [ edited["state"], edited.dig("expectations", "tools").size ]
+
+    {
+      form_fill_candidate(tools: fifty + [ "tool_50" ]) => /Candidate 1 has more than 50 tools entries/,
+      candidate("Hello", tools: fifty + [ "render_ui" ]) => /Candidate 1 has more than 50 tools entries/
+    }.each do |oversized, message|
+      error = assert_raises(ActionAgent::Exploration::InvalidCandidate) { exploration.add_candidates!([ oversized ]) }
+      assert_match message, error.message
+    end
+  end
+
   test "a group or tool name is scrubbed before it is cut, so no part of a secret survives the cut" do
     exploration = explore(candidate("Where is order A-17?", group: "g" * 190 + SECRET, tools: [ "t" * 190 + SECRET ]))
 
@@ -123,6 +142,99 @@ class ExplorationTest < ActiveSupport::TestCase
     assert_equal "#{'g' * 190}[REDACTED]", row["group"]
     assert_equal [ "#{'t' * 190}[REDACTED]" ], row.dig("expectations", "tools")
     assert_not_includes exploration.read_attribute_before_type_cast(:candidates).to_s, SECRET.first(10)
+  end
+
+  test "a form_fill or render_view candidate keeps its ui, expects render_ui and needs it until the agent has it" do
+    exploration = explore(form_fill_candidate, render_view_candidate(tools: [ "find_orders" ]), candidate("Where is order A-17?"))
+
+    form, view, question = exploration.candidates
+    assert_equal %w[form_fill render_view question], [ form, view, question ].map { |row| row["kind"] }
+    assert_equal({ "form" => { "title" => "Book a visit", "submit" => "Book", "fields" => BOOKING_FIELDS } }, form["ui"])
+    assert_equal({ "view" => { "component" => "table", "title" => "Open orders", "columns" => %w[Order Status Total] } }, view["ui"])
+    assert_equal [ [ "render_ui" ], %w[find_orders render_ui], [] ], [ form, view, question ].map { |row| row.dig("expectations", "tools") }
+    assert_equal [ [ "needs_tool", [ "render_ui" ] ] ] * 2, [ form, view ].map { |row| row.values_at("verdict", "missing_tools") }
+    assert_equal [ 1, 1, 3 ], exploration.candidate_counts.values_at(:form_fill, :render_view, :total)
+
+    give_render_ui!
+    with_tool = explore(form_fill_candidate, render_view_candidate(tools: %w[find_orders render_ui]))
+    assert_equal %w[answerable answerable], with_tool.candidates.map { |row| row["verdict"] }
+    assert_equal %w[find_orders render_ui], with_tool.candidates.second.dig("expectations", "tools"), "render_ui is not added twice"
+  end
+
+  test "an unknown kind, a form_fill without fields and a render_view without a view are refused; a question drops its ui" do
+    exploration = explore(candidate("Where is order A-17?", kind: "", ui: { "form" => { "fields" => BOOKING_FIELDS } }),
+      candidate("Where is order A-18?", kind: nil), candidate("Where is order A-19?", kind: "  "))
+    assert_equal [ [ "question", nil ] ] * 3, exploration.candidates.map { |row| row.values_at("kind", "ui") }
+
+    {
+      candidate("Hello", kind: "click_script") => /Candidate 1: kind must be question, form_fill or render_view/,
+      candidate("Hello", kind: [ "form_fill" ]) => /Candidate 1: kind must be question, form_fill or render_view/,
+      candidate("Hello", kind: { "name" => "render_view" }) => /Candidate 1: kind must be question, form_fill or render_view/,
+      candidate("Hello", kind: 7) => /Candidate 1: kind must be question, form_fill or render_view/,
+      candidate("Book a visit", kind: "form_fill") => /lists the form's fields in ui\.form\.fields/,
+      candidate("Book a visit", kind: "form_fill", ui: { "form" => { "title" => "Book", "fields" => [ { "type" => "text" } ] } }) =>
+        /lists the form's fields/,
+      candidate("Show my orders", kind: "render_view", ui: { "form" => { "fields" => BOOKING_FIELDS } }) =>
+        /nothing to render without a title or columns in ui\.view/,
+      render_view_candidate(ui: { "view" => { "component" => "kanban" } }) => /nothing to render/,
+      render_view_candidate(ui: { "view" => { "component" => "card", "title" => " ", "columns" => [] } }) => /nothing to render/
+    }.each do |invalid, message|
+      error = assert_raises(ActionAgent::Exploration::InvalidCandidate) { exploration.add_candidates!([ invalid ]) }
+      assert_match message, error.message
+    end
+    assert_equal 3, exploration.reload.candidates.size
+  end
+
+  test "a ui keeps only the documented keys, is scrubbed and cut, and an unknown type or component gets the default" do
+    fields = Array.new(35) { |index| { "name" => "field_#{index}", "label" => "Field #{index}" } }
+    fields[0] = { "name" => "card", "label" => "Card #{SECRET}", "type" => "password", "value" => "4242 4242", "placeholder" => "typed",
+                  "options" => [ "o" * 250 ], "required" => "true" }
+    exploration = explore(
+      form_fill_candidate(ui: { "form" => { "title" => "t" * 250, "fields" => fields, "action" => "/pay" }, "view" => { "columns" => [ "x" ] } }),
+      render_view_candidate(ui: { "view" => { "component" => "kanban", "columns" => [ "Paid with #{SECRET}" ], "rows" => [ [ "A-17" ] ] } }),
+      render_view_candidate(ui: { "view" => { "component" => "card", "title" => "Order A-17" } })
+    )
+
+    form, view, card = exploration.candidates.map { |row| row["ui"] }
+    assert_equal %w[form], form.keys
+    assert_equal %w[fields title], form["form"].keys.sort, "the submit label was not given, and action is not a form key"
+    assert_match(/\At{200}…\[truncated: 50 more characters\]\z/, form.dig("form", "title"))
+    assert_equal ActionAgent::Exploration::MAX_UI_FIELDS + 1, form.dig("form", "fields").size
+    assert_equal "[truncated: 5 more items]", form.dig("form", "fields").last
+    first = form.dig("form", "fields").first
+    assert_equal %w[label name options required type], first.keys.sort, "a typed value and a placeholder are never stored"
+    assert_equal [ "card", "Card [REDACTED]", "text", true ], first.values_at("name", "label", "type", "required")
+    assert_match(/\Ao{200}…\[truncated/, first["options"].sole)
+    assert_equal({ "name" => "field_1", "label" => "Field 1", "type" => "text" }, form.dig("form", "fields").second)
+    assert_equal({ "view" => { "component" => "table", "columns" => [ "Paid with [REDACTED]" ] } }, view)
+    assert_equal({ "view" => { "component" => "card", "title" => "Order A-17" } }, card)
+    assert_not_includes exploration.read_attribute_before_type_cast(:candidates).to_s, SECRET
+  end
+
+  test "an edit keeps a candidate's kind and ui, cannot change them, and cannot drop render_ui" do
+    exploration = explore(form_fill_candidate, candidate("Where is order A-17?"))
+    stored = exploration.candidates.first["ui"]
+
+    edited = exploration.update_candidate!(1, "prompt" => "Book me a follow-up visit", "tools" => [ "lookup_order" ],
+      "kind" => "question", "ui" => { "view" => { "component" => "table" } })
+
+    assert_equal [ "Book me a follow-up visit", "edited", "form_fill", stored ], edited.values_at("prompt", "state", "kind", "ui")
+    assert_equal %w[lookup_order render_ui], edited.dig("expectations", "tools")
+
+    question = exploration.update_candidate!(2, "prompt" => "Where is A-17?", "kind" => "form_fill", "ui" => { "form" => { "fields" => BOOKING_FIELDS } })
+    assert_equal [ "question", nil, [] ], [ question["kind"], question["ui"], question.dig("expectations", "tools") ]
+  end
+
+  test "a UI candidate is accepted into the evaluation with its group, rubric and render_ui, and survives the suite editor" do
+    exploration = explore(form_fill_candidate, render_view_candidate)
+
+    merged = exploration.accept!([ 1, 2 ])
+
+    scenarios = merged[:evaluation].scenarios.order(:position)
+    assert_equal [ "Generative UI / Appointments", "Generative UI / Orders" ], scenarios.map(&:group)
+    assert_equal [ { "tools" => [ "render_ui" ] } ] * 2, scenarios.map(&:expectations)
+    assert_equal "Renders a form with the fields date, reason and notes, with the date filled in.", scenarios.first.notes
+    assert_equal "Help me book a follow-up visit for next Tuesday afternoon", scenarios.first.prompt
   end
 
   test "a call, and an exploration's candidates, total at most MAX_BYTES of JSON" do

@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { Badge, Button, MONO } from '../primitives';
 import { navigateTo } from '../../../utils/dashboardPath';
 import {
-  VERDICTS, candidateDraft, candidateEditPayload, candidateReplayPath, isOpenCandidate,
+  KINDS, VERDICTS, candidateDraft, candidateEditPayload, candidateKind, candidateReplayPath, candidateUiSummary, isOpenCandidate, isUiCandidate,
 } from '../../../utils/explorations.mjs';
 
 const STATE_TONES = { proposed: 'info', edited: 'info', accepted: 'success', rejected: 'muted' };
@@ -23,7 +23,9 @@ function Field({ label, children }) {
 
 // One candidate in the "Found so far" list: its prompt, rubric, expected
 // tools (the ones the agent lacks marked), verdict and how it was found,
-// with its checkbox and the edit, reject and reconsider actions.
+// with its checkbox and the edit, reject and reconsider actions. A
+// form_fill or render_view candidate also shows its kind and, read-only,
+// the form fields or view columns it records.
 //
 // `onSave(id, payload)` and `onState(id, state)` resolve once the request
 // finished; `agentId` is the target agent's, for the needs-tool link.
@@ -36,6 +38,8 @@ export default function ExplorationCandidate({
   const missing = new Set(candidate.missing_tools || []);
   const provenance = candidate.provenance || {};
   const replayPath = candidateReplayPath(candidate);
+  const kind = KINDS[candidateKind(candidate)];
+  const ui = candidateUiSummary(candidate);
   const open = isOpenCandidate(candidate);
   const set = (field) => (event) => setDraft({ ...draft, [field]: event.target.value });
 
@@ -60,6 +64,9 @@ export default function ExplorationCandidate({
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
           <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--color-text-primary)' }}>{candidate.prompt}</span>
           <Badge tone={verdict.tone} title={verdict.title} testId={`candidate-verdict-${candidate.id}`}>{verdict.label}</Badge>
+          {isUiCandidate(candidate) && (
+            <Badge tone={kind.tone} title={kind.title} testId={`candidate-kind-${candidate.id}`}>{kind.label}</Badge>
+          )}
           <Badge tone={STATE_TONES[candidate.state] || 'muted'}>{candidate.state}</Badge>
           {candidate.group && <Badge>{candidate.group}</Badge>}
           {candidate.scenario_key && <span style={{ fontFamily: MONO, fontSize: 11, color: 'var(--color-text-muted)' }}>{candidate.scenario_key}</span>}
@@ -99,6 +106,23 @@ export default function ExplorationCandidate({
               </div>
             )}
           </>
+        )}
+
+        {ui && (
+          <div data-testid={`candidate-ui-${candidate.id}`} style={{ fontSize: 12, color: 'var(--color-text-secondary)' }}>
+            <span style={{ fontWeight: 600 }}>{ui.heading}</span>
+            {ui.caption && <span> · {ui.caption}</span>}
+            {ui.rows.length > 0 && (
+              <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                {ui.rows.map((row, index) => (
+                  <li key={index}>
+                    <span style={{ color: 'var(--color-text-cell)' }}>{row.label}</span>
+                    {row.detail && <span style={{ fontFamily: MONO, fontSize: 11 }}> · {row.detail}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
 
         {problem && <div style={{ fontSize: 12, color: 'var(--color-error-text)' }}>{problem}</div>}

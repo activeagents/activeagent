@@ -59,6 +59,86 @@ class ExplorerAgentTest < ActiveSupport::TestCase
     assert_equal 1, exploration.usage["steps"]
   end
 
+  test "propose_candidate stores a form_fill candidate's kind and ui, and answers that it needs render_ui" do
+    ScriptedExplorer.script(
+      [ [ :browser_navigate, { url: "/appointments/new" } ] ],
+      [ [ :propose_candidate, {
+        prompt: "Help me book a follow-up visit for next Tuesday afternoon", kind: "form_fill", group: "Generative UI / Appointments",
+        rubric: "Renders a form with the fields date, reason and notes, with the date filled in.",
+        ui: { form: { title: "Book a visit", fields: BOOKING_FIELDS } }
+      } ] ],
+      [ [ :propose_candidate, { prompt: "Take the tour", rubric: "Shows it.", kind: "tour" } ] ],
+      [ [ :finish, {} ] ]
+    )
+
+    exploration = walk(pending_exploration!)
+
+    stored, refused = results_for("propose_candidate")
+    assert_equal [ true, "needs_tool", [ "render_ui" ] ], stored.values_at(:proposed, :verdict, :missing_tools)
+    assert_match(/kind must be/, refused[:error])
+    row = exploration.candidates.sole
+    assert_equal [ "form_fill", "Generative UI / Appointments" ], row.values_at("kind", "group")
+    assert_equal({ "form" => { "title" => "Book a visit", "fields" => BOOKING_FIELDS } }, row["ui"])
+    assert_equal [ "/appointments/new" ], row.dig("provenance", "urls").last(1)
+    schema = ScriptedExplorer.schemas.first.map(&:to_h).find { |tool| tool.to_json.include?("propose_candidate") }.to_json
+    assert_includes schema, "form_fill"
+    assert_includes schema, "Names and labels only, never values."
+  end
+
+  test "propose_candidate declares the ui's properties, the same schema explorations_submit declares" do
+    proposed = ActionAgent::ExplorerExecutionService::TOOL_DEFINITIONS.find { |tool| tool[:name] == "propose_candidate" }.dig(:parameters, :properties, :ui)
+    submitted = ActionAgent::Api::McpDashboardTools::DEFINITIONS.find { |tool| tool[:name] == "explorations_submit" }
+      .dig(:inputSchema, :properties, :candidates, :items, :properties, :ui)
+
+    assert_same ActionAgent::Exploration::UI_SCHEMA, proposed
+    assert_same proposed, submitted
+    field = proposed.dig(:properties, :form, :properties, :fields, :items, :properties)
+    assert_equal %i[submit title fields].sort, proposed.dig(:properties, :form, :properties).keys.sort
+    assert_equal %i[label name options required type], field.keys.sort
+    assert_equal [ ActionAgent::Exploration::FORM_FIELD_TYPES, "boolean", "string" ],
+      [ field.dig(:type, :enum), field.dig(:required, :type), field.dig(:options, :items, :type) ]
+    view = proposed.dig(:properties, :view, :properties)
+    assert_equal %i[columns component title], view.keys.sort
+    assert_equal [ ActionAgent::Exploration::VIEW_COMPONENTS, "string" ], [ view.dig(:component, :enum), view.dig(:columns, :items, :type) ]
+  end
+
+  test "the instructions ask for form_fill and render_view candidates in full only when the assistant can render UI" do
+    instructions = lambda do
+      exploration = pending_exploration!
+      ActionAgent::ExplorerExecutionService.new(exploration, exploration.agent_run).composed_instructions
+    end
+
+    without = instructions.call
+    assert_includes without, "The assistant cannot render UI (it has no render_ui tool). Propose at most three form_fill or render_view"
+    assert_not_includes without, "Look for two more kinds of candidate"
+    assert_includes without, "You find\nwhat a user of the app would ask"
+
+    give_render_ui!
+    with = instructions.call
+    assert_includes with, "- render_ui: "
+    assert_includes with, "Look for two more kinds of candidate"
+    assert_includes with, "Propose a form_fill candidate."
+    assert_includes with, "Propose a render_view\n"
+    assert_includes with, "Group these as \"Generative UI / <part of the app>\"."
+    assert_includes with, "Never write\nask_user or request_approval into a rubric"
+    assert_not_includes with, "The assistant cannot render UI"
+    assert_not_includes with, "The assistant's tools are not known"
+    assert_not_includes without, "The assistant's tools are not known"
+
+    unread = ActionAgent::RuntimeToolRoster.stub(:new, ->(*, **) { raise "sandbox down" }) { instructions.call }
+    @project.target_agent.update!(tools: @project.target_agent.tools.to_a - [ "ui" ])
+    WebMock.reset!
+    stub_runtime(fail: true)
+    incomplete = instructions.call
+    [ unread, incomplete ].each do |unknown|
+      assert_includes unknown, "The assistant's tools are not known, so whether it can render UI (the render_ui tool) is not either. " \
+                               "Propose at most three form_fill or render_view candidates in all; each will stay unverified."
+      assert_not_includes unknown, "The assistant cannot render UI"
+      assert_not_includes unknown, "Look for two more kinds of candidate"
+    end
+    assert_includes unread, "The assistant's tools could not be read"
+  end
+
   test "the explorer cannot navigate off the app" do
     ScriptedExplorer.script(
       [ [ :browser_navigate, { url: "https://evil.example/steal" } ] ],

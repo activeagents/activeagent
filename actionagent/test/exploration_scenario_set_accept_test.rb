@@ -54,6 +54,31 @@ class ExplorationScenarioSetAcceptTest < ActionDispatch::IntegrationTest
     assert_equal "Gives the status and carrier.", scenario.reload.notes
   end
 
+  test "a form_fill or render_view candidate's scenario is also tagged generative_ui, and a question's is not" do
+    id = submit([ form_fill_candidate, render_view_candidate, candidate("Where is order A-17?") ])
+
+    post "#{BASE}/#{id}/accept", params: { candidate_ids: [ 1, 2, 3 ], scenario_set_id: @set.id }, as: :json
+    assert_response :success, response.body
+
+    tags = @set.scenarios.order(:position).pluck(:key, :tags).to_h
+    assert_equal({ "x#{id}_1" => %w[explored generative_ui], "x#{id}_2" => %w[explored generative_ui], "x#{id}_3" => %w[explored] }, tags)
+    assert_equal({ "tools" => [ "render_ui" ] }, @set.scenarios.find_by!(key: "x#{id}_1").expectations)
+  end
+
+  test "a \"Generative UI / Orders\" group is accepted into the evaluation and comes back unchanged through the suite editor" do
+    id = submit([ render_view_candidate ])
+
+    post "#{BASE}/#{id}/accept", params: { candidate_ids: [ 1 ] }, as: :json
+    assert_response :success, response.body
+
+    scenario = @project.reload.evaluation.scenarios.find_by!(key: "x#{id}_1")
+    assert_equal [ "Generative UI / Orders", { "tools" => [ "render_ui" ] } ], [ scenario.group, scenario.expectations ]
+    line = ActionAgent::Exploration.suite_editor_line(scenario.attributes.slice("key", "prompt", "notes", "expectations"))
+    parsed = ActiveAgent::Evals::ScenarioParser.parse("# #{scenario.group}\n#{line}").sole
+    assert_equal scenario.attributes.values_at("key", "prompt", "group", "notes", "expectations"),
+      parsed.values_at("key", "prompt", "group", "notes", "expectations")
+  end
+
   test "a key the set already holds from elsewhere, a rejected candidate and another owner's set are refused" do
     id = submit([ candidate("Where is order A-17?"), candidate("Cancel A-17") ])
     @set.scenarios.create!(key: "x#{id}_1", prompt: "Written by hand")

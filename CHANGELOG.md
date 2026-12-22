@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Explorations propose generative UI scenarios** (`actionagent`). A
+  candidate now has a `kind`: `question`, `form_fill` or `render_view`.
+  On a page with a form, the explorer proposes a scenario whose good
+  answer renders that form with `render_ui`, pre-filled from the request;
+  on a page that shows data, one whose good answer renders it as a table,
+  card, stats, list or chart. The form's fields or the view's columns are
+  stored with the candidate and shown in review, which can filter by
+  kind. Such a candidate expects `render_ui`, so it reads "needs tool"
+  for an agent without the Generative UI toolbox, and it is tagged
+  `generative_ui` when accepted into a scenario set. `explorations_submit`
+  accepts `kind` and `ui`. No migration.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a

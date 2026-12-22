@@ -81,4 +81,32 @@ module ExplorationSetup
   def candidate(prompt, tools: [], rubric: nil, **extra)
     { "prompt" => prompt, "tools" => tools, "rubric" => rubric }.compact.merge(extra.stringify_keys)
   end
+
+  # The fields of an appointment booking form, as a form_fill candidate
+  # records them.
+  BOOKING_FIELDS = [
+    { "name" => "date", "label" => "Date", "type" => "text", "required" => true },
+    { "name" => "reason", "label" => "Reason", "type" => "select", "options" => %w[Follow-up Checkup] },
+    { "name" => "notes", "label" => "Notes", "type" => "textarea" }
+  ].freeze
+
+  # A form_fill candidate for the booking form.
+  def form_fill_candidate(prompt = "Help me book a follow-up visit for next Tuesday afternoon", **extra)
+    candidate(prompt, rubric: "Renders a form with the fields date, reason and notes, with the date filled in.",
+      group: "Generative UI / Appointments", kind: "form_fill",
+      ui: { "form" => { "title" => "Book a visit", "submit" => "Book", "fields" => BOOKING_FIELDS } }, **extra)
+  end
+
+  # A render_view candidate for an orders table.
+  def render_view_candidate(prompt = "Show me my open orders", **extra)
+    candidate(prompt, rubric: "Renders a table of the open orders with the columns listed.", group: "Generative UI / Orders",
+      kind: "render_view", ui: { "view" => { "component" => "table", "title" => "Open orders", "columns" => %w[Order Status Total] } },
+      **extra)
+  end
+
+  # Gives the project's target agent the Generative UI toolbox.
+  def give_render_ui!(project = @project)
+    agent = project.target_agent
+    agent.update!(tools: agent.tools.to_a | [ "ui" ])
+  end
 end

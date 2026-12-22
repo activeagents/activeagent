@@ -204,7 +204,8 @@ module ActionAgent
                        "the result gives each candidate's verdict (answerable, needs_tool with the missing tools, or " \
                        "unverified when the tools could not be read) so you can revise, and the review link. Nothing " \
                        "reaches the evaluation until a person accepts it. Pass exploration_id to add to an exploration " \
-                       "you submitted earlier.",
+                       "you submitted earlier. A candidate whose good answer is rendered UI has kind form_fill or " \
+                       "render_view and a ui description; it expects the render_ui tool.",
           inputSchema: {
             type: "object",
             properties: {
@@ -223,8 +224,15 @@ module ActionAgent
                   properties: {
                     prompt: {
                       type: "string", maxLength: Exploration::MAX_STRING,
-                      description: "A question a user of the app would ask its agent"
+                      description: "A question or request a user of the app would put to its agent"
                     },
+                    kind: {
+                      type: "string", enum: Exploration::KINDS,
+                      description: "question (the default), form_fill when a good answer renders one of the app's " \
+                                   "forms for the user, render_view when it renders the app's data as a table, card, " \
+                                   "stats, list or chart"
+                    },
+                    ui: Exploration::UI_SCHEMA,
                     group: { type: "string", description: "The scenario group it belongs to" },
                     rubric: {
                       type: "string", maxLength: Exploration::MAX_STRING,
@@ -678,7 +686,7 @@ module ActionAgent
 
         {
           exploration: exploration.summary,
-          candidates: stored.map { |candidate| candidate.slice("id", "prompt", "verdict", "missing_tools", "state") },
+          candidates: stored.map { |candidate| candidate.slice("id", "kind", "prompt", "verdict", "missing_tools", "state") },
           review_url: "#{request.base_url}#{request.script_name}/explorations/#{exploration.id}"
         }
       rescue Exploration::InvalidCandidate, Exploration::CandidateLimitExceeded => e

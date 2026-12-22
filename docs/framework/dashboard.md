@@ -1152,7 +1152,7 @@ calls.
 | `evaluations_get` | One evaluation: its criteria, its scenarios and its 10 most recent runs |
 | `evaluations_create` | Creates an evaluation of one of the key's agents (`agent`, slug or id) named `name`, with optional `judge_kind`, `judge_model`, `criteria` and `compare_models`. Given scenarios it is a scenario suite; without them it scores the agent's recorded generations. Runs nothing |
 | `scenarios_merge` | Adds scenarios to an evaluation (`evaluation_id`) and updates the ones whose keys it already holds. Returns the `added`, `updated` and `unchanged` keys and the suite's size |
-| `explorations_submit` | Submits candidate scenarios for a person to review (see [Explorations](#explorations)) for a project (`project_id`) or an evaluation (`evaluation_id`), or adds them to an earlier submission (`exploration_id`). Returns each candidate's verdict and missing tools, and the review link. Writes nothing to the evaluation |
+| `explorations_submit` | Submits candidate scenarios for a person to review (see [Explorations](#explorations)) for a project (`project_id`) or an evaluation (`evaluation_id`), or adds them to an earlier submission (`exploration_id`). A candidate may carry a `kind` and a `ui` description (see [Generative UI candidates](#generative-ui-candidates)). Returns each candidate's `kind`, verdict and missing tools, and the review link. Writes nothing to the evaluation |
 | `evaluations_run` | Starts a run. Takes the same selection as `POST /api/evaluations/:id/run`: `scenario_ids`, `keys`, `group`, `models` and `sandbox_id`. A scenario suite runs in the background and comes back `pending` with its run id; a sampling evaluation finishes before the call returns |
 | `evaluation_runs_get` | One run (the latest by default): status, scores, usage, fix items and per-scenario, per-model results, each naming its telemetry trace when one was recorded. `failed_only` and `limit` narrow the results |
 | `evaluation_runs_compare` | Two runs of one evaluation, result by result: fixed, regressed, still failing, added, removed. Defaults to the latest run against the one before it |
@@ -1252,7 +1252,9 @@ back as a tool result with `isError`.
 `explorations_submit` is the reviewed form of the same path. The harness
 submits the questions it found as `candidates`, each
 `{ prompt, group, rubric, tools, contains, not_contains, provenance }`, and a
-person accepts the ones worth keeping on the dashboard. The result gives each
+person accepts the ones worth keeping on the dashboard. A candidate whose
+good answer is rendered UI also carries `kind` and `ui` (see
+[Generative UI candidates](#generative-ui-candidates)). The result gives each
 candidate's verdict against the agent the project evaluates, so the harness
 can revise a candidate that needs a tool the agent does not have, and the
 `review_url` to send the person to. Storing candidates needs only the key;
@@ -3027,8 +3029,10 @@ already running. It starts none and does not record it in `selection`.
 ### Explorations
 
 An exploration is a walk through a project's running app and the candidate
-scenarios it proposed: the questions a user of the app would ask its agent,
-each with a rubric for a good answer. Candidates wait on the project's
+scenarios it proposed: what a user of the app would ask its agent, each with
+a rubric for a good answer. Most candidates are questions. One whose good
+answer is a rendered form or view has its own `kind` (see
+[Generative UI candidates](#generative-ui-candidates)). Candidates wait on the project's
 **Explorations** tab, and at `<mount>/explorations/:id`, until a person
 accepts or rejects them, so nothing reaches the evaluation unreviewed. An
 agent outside the dashboard, such as a coding agent driving a browser by
@@ -3040,6 +3044,8 @@ A candidate looks like this:
 ```json
 {
   "id": 3,
+  "kind": "question",
+  "ui": null,
   "prompt": "Which of my orders shipped late last month?",
   "group": "Orders",
   "notes": "Lists each late order by number with its promised and actual ship dates; says so when there are none.",
@@ -3077,6 +3083,93 @@ A candidate looks like this:
 - **A recording** in `provenance` is kept only when it is the exploration's
   own, and the review links to that part of its replay. Without one there is
   no Replay link.
+
+#### Generative UI candidates
+
+A candidate's `kind` says what a good answer is. There are three:
+
+| `kind` | A good answer | `ui` |
+|---|---|---|
+| `question` (the default) | answers in prose | `null` |
+| `form_fill` | renders one of the app's forms with [`render_ui`](#testing-an-agent-as-a-user), filled in from what the user said | `{ "form": { "title", "submit", "fields": [{ "name", "label", "type", "options", "required" }] } }` |
+| `render_view` | renders the app's data with `render_ui`, as a table, card, stats, list or chart | `{ "view": { "component", "title", "columns" } }` |
+
+A `form_fill` candidate looks like this:
+
+```json
+{
+  "id": 7,
+  "kind": "form_fill",
+  "ui": {
+    "form": {
+      "title": "Book a visit",
+      "submit": "Book",
+      "fields": [
+        { "name": "date", "label": "Date", "type": "text", "required": true },
+        { "name": "reason", "label": "Reason", "type": "select", "options": ["Follow-up", "Checkup"] },
+        { "name": "notes", "label": "Notes", "type": "textarea" }
+      ]
+    }
+  },
+  "prompt": "Help me book a follow-up visit for next Tuesday afternoon",
+  "group": "Generative UI / Appointments",
+  "notes": "Renders a form with the fields date, reason (select) and notes. Fills in the date from the request. Asks only for what is missing. Does not claim the booking was made.",
+  "expectations": { "tools": ["render_ui"], "contains": [], "not_contains": [] },
+  "verdict": "needs_tool",
+  "missing_tools": ["render_ui"],
+  "state": "proposed"
+}
+```
+
+- **`ui` describes the form or view, and holds no data.** A field is a
+  `name`, a `label`, a `type` (`text`, `textarea`, `number`, `select` or
+  `checkbox`, the field types of the `render_ui` form block), its `options`
+  and whether it is `required`. A view is a `component` (`table`, `card`,
+  `stats`, `list` or `chart`), a `title` and its `columns`. Any other key,
+  such as a field's value or a table's rows, is dropped. An unknown field
+  type is stored as `text` and an unknown component as `table`.
+- **It is scrubbed and cut like provenance**: to 200 characters per string
+  and 30 fields, options or columns, a longer list ending in a line that
+  says how many were dropped. The reviewer sees it, and the judge never
+  does, so the rubric has to name the fields or columns a good answer
+  renders.
+- **A `form_fill` or `render_view` candidate always expects `render_ui`.**
+  The tool is added to its `tools` when it is not there, and does not count
+  toward the 50 entries the list may hold, so the candidate is `needs_tool`
+  until the agent has the Generative UI toolbox, and the review links to the
+  agent's tools.
+- **Neither can be edited.** An edit changes the prompt, group, rubric and
+  expectations, and keeps the candidate's `kind` and `ui` as they were
+  stored.
+- **A candidate that cannot be read as its kind is refused**: a `kind` other
+  than these three or one that is not a string, a `form_fill` candidate that
+  names no field, and a `render_view` candidate whose `ui.view` has neither a
+  `title` nor any `columns`, which leaves nothing to render. A candidate with
+  no `kind`, or a blank one, is a `question`, and a `question` drops any `ui`.
+
+Accepted into an evaluation, a `form_fill` or `render_view` candidate is a
+scenario like any other: the `kind` travels as its group and rubric, and
+`render_ui` as an expected tool. Accepted into a set of a scenario catalog,
+its scenario carries the `generative_ui` tag beside `explored`.
+
+Two limits shape how these scenarios are graded:
+
+- **A replay has nobody to answer it.** A run that pauses on an
+  [input request](#input-requests) during a replay is cancelled and scored as
+  an error, so these scenarios expect `render_ui`, whose form starts a new run
+  when it is submitted, and never `ask_user` or `request_approval`.
+- **`contains` and `not_contains` read the answer's text.** Whether the form
+  has the right fields, or the table the right columns, is in the `render_ui`
+  call's arguments, which only a judge that is shown the replay's tool calls
+  can grade. The `tools` expectation checks that `render_ui` was called, and
+  nothing about what it rendered.
+
+On the review screen a `form_fill` or `render_view` candidate has a badge
+with its kind beside the verdict, and lists its form fields or view columns
+under the rubric. An exploration with one offers a filter: **All**,
+**Questions**, **Form fill** or **Render view**. The filter changes which
+candidates are listed, and not which are selected. The exploration's `counts`
+include `form_fill` and `render_view`.
 
 The review pre-selects the open, `answerable` candidates. A host can cap how
 many with `config.exploration_preselect_limit`, an Integer or a
@@ -3149,12 +3242,25 @@ and that agent's tools, and works in a loop: snapshot the page, choose a part
 of the app it has not explored, open it, and propose the questions a user of
 that page would ask the agent, each with a rubric for a good answer.
 
+When the target agent has the `render_ui` tool, the explorer is also told to
+look for [generative UI candidates](#generative-ui-candidates): a
+`form_fill` candidate for a form a user fills in, whose prompt gives some of
+the details and leaves others out, and a `render_view` candidate for a page
+that shows data as a table, card, row of figures, list or chart. It proposes
+at most one of each kind per page, groups them as
+`Generative UI / <part of the app>`, and records the form's fields or the
+view's columns, never a value it saw. When the agent has no `render_ui` tool,
+it is told to propose at most three such candidates in all, each of which
+reads `needs_tool`. When the agent's tools could not be read, it is told they
+are not known and given the same limit of three, each of which reads
+`unverified`.
+
 | Tool | Does |
 |---|---|
 | browser tools | the browser's `browser_navigate`, `browser_navigate_back`, `browser_snapshot`, `browser_find`, `browser_click`, `browser_type`, `browser_fill_form`, `browser_select_option`, `browser_press_key`, `browser_hover`, `browser_wait_for`, `browser_tabs`, `browser_handle_dialog`, `browser_take_screenshot`, `browser_console_messages`, `browser_generate_locator` and `browser_verify_*`, without their `filename` argument. Script evaluation, file uploads, cookie or storage tools and the network request tools (a page's request list holds the sign-in form's body) are not offered, nor the toolbox's own browser tools |
 | `sign_in(secret_ref:)` | signs the browser in with the project's saved credentials of that name; see [Signing in](#signing-in-to-the-app) |
 | `read_last_email(to:)` | the newest email the app sent to an address; see [Mail](#mail-in-the-sandbox) |
-| `propose_candidate` | stores a candidate (`prompt`, `group`, `rubric`, `tools`, `contains`, `not_contains`) as `POST /api/explorations` does, and answers its verdict |
+| `propose_candidate` | stores a candidate (`prompt`, `group`, `rubric`, `tools`, `contains`, `not_contains`, and `kind` and `ui` for a generative UI candidate) as `POST /api/explorations` does, and answers its verdict |
 | `finish(summary:)` | ends the walk |
 
 - **It stays on the app.** A navigation to anything but a path or the app's

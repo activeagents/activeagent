@@ -3,8 +3,9 @@
 module ActionAgent
   # Used to run the engine's explorer agent for one Exploration: an AgentRun
   # of the project's explorer agent (Project#explorer_agent!) that walks the
-  # project's app in its sandbox browser and proposes the questions a user
-  # of the app would ask the project's target agent.
+  # project's app in its sandbox browser and proposes what a user of the app
+  # would ask the project's target agent: questions, and requests a good
+  # answer meets by rendering a form or a view of the app's data.
   #
   # The run is an ordinary one, so it is traced, its tool calls are logged
   # as events and its browser actions are recorded on the browser's session
@@ -108,13 +109,19 @@ module ActionAgent
       },
       {
         name: "propose_candidate",
-        description: "Proposes one evaluation scenario: a question a user of the page you just explored would ask " \
+        description: "Proposes one evaluation scenario: something a user of the page you just explored would ask " \
                      "the assistant, in the user's own words, with a rubric for a good answer. Never put steps, " \
                      "selectors or URLs in it; where you found it is recorded for you.",
         parameters: {
           type: "object",
           properties: {
-            prompt: { type: "string", description: "The user's question" },
+            prompt: { type: "string", description: "The user's question or request" },
+            kind: {
+              type: "string", enum: Exploration::KINDS,
+              description: "question (the default), form_fill when a good answer renders the page's form for the " \
+                           "user, render_view when it renders the page's data as a table, card, stats, list or chart"
+            },
+            ui: Exploration::UI_SCHEMA,
             group: { type: "string", description: "The part of the app it is about, such as Orders" },
             rubric: { type: "string", description: "What a good answer says or does, for the judge" },
             tools: { type: "array", items: { type: "string" }, description: "The assistant's tools a good answer needs" },
@@ -200,8 +207,8 @@ module ActionAgent
     def composed_instructions
       @composed_instructions ||= <<~TEXT
         You explore #{@project.repository}, a web application running in a sandbox, through its browser. You find
-        the questions a user of the app would ask #{target_agent_name}, an AI assistant for the app, and propose
-        each one with propose_candidate.
+        what a user of the app would ask #{target_agent_name}, an AI assistant for the app, and propose each one
+        with propose_candidate.
 
         #{target_tools_text}
 
@@ -216,6 +223,8 @@ module ActionAgent
         Candidates are questions for the assistant, not click scripts: never write steps, selectors or URLs into a
         prompt or rubric. Where you found each candidate is recorded for you. Prefer questions the assistant's tools
         can answer, and propose a question its tools cannot answer only when a user would clearly ask it.
+
+        #{generative_ui_text}
 
         #{sign_in_text}
 
@@ -370,7 +379,7 @@ module ActionAgent
     end
 
     def propose_candidate(kwargs)
-      raw = kwargs.to_h.stringify_keys.slice("prompt", "group", "rubric", "tools", "contains", "not_contains")
+      raw = kwargs.to_h.stringify_keys.slice("prompt", "group", "rubric", "tools", "contains", "not_contains", "kind", "ui")
       stored = @exploration.add_candidates!([ raw.merge("provenance" => segment_provenance) ], roster: roster).first
       start_segment
       { proposed: true, id: stored["id"], verdict: stored["verdict"], missing_tools: stored["missing_tools"] }
@@ -419,6 +428,39 @@ module ActionAgent
         "- #{name}: #{description.to_s.squish.truncate(ROSTER_DESCRIPTION_LIMIT)}"
       end
       "The assistant can call these tools:\n#{lines.join("\n")}"
+    end
+
+    # What the explorer is told about form_fill and render_view candidates:
+    # how to find and write them when the target agent can render UI, and
+    # to propose few of them when it cannot or when its tools are not known.
+    # The tools are not known when they could not be read, and when the
+    # tool is missing from a roster one of the agent's servers is missing
+    # from too: Exploration.verdict reads both as unverified.
+    def generative_ui_text
+      tool = Exploration::UI_TOOL
+      can_render = target_tools&.key?(tool)
+      if !can_render && !roster&.fetch(:complete)
+        return "The assistant's tools are not known, so whether it can render UI (the #{tool} tool) is not either. Propose " \
+               "at most three form_fill or render_view candidates in all; each will stay unverified."
+      end
+      unless can_render
+        return "The assistant cannot render UI (it has no #{tool} tool). Propose at most three form_fill or render_view " \
+               "candidates in all; each will be marked as needing that tool."
+      end
+
+      <<~TEXT.strip
+        The assistant can also answer with UI it renders in the conversation (#{tool}). Look for two more kinds of candidate:
+        - A form a user fills in. Propose a form_fill candidate. The prompt is the user asking, in their own words, for
+          help with what the form does, giving some of the details and leaving others out. The rubric says the assistant
+          renders a form with the fields you list, fills in what the user already said, asks only for what is missing,
+          and does not claim anything was saved or submitted. Pass the form's fields in ui.form: names, labels, types
+          and options, never the values you saw.
+        - A page that shows data as a table, a card, a row of figures, a list or a chart. Propose a render_view
+          candidate. The prompt asks for that data. The rubric says the answer renders it as that block with the columns
+          you list, from the assistant's tools and not invented. Pass ui.view.
+        Group these as "Generative UI / <part of the app>". Propose at most one of each kind per page. Never write
+        ask_user or request_approval into a rubric: a scenario is replayed with nobody there to answer.
+      TEXT
     end
 
     def sign_in_text
