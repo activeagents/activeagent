@@ -10,8 +10,10 @@ module ActiveAgent
     #
     #   run_error                — the run raised, or the agent returned nothing
     #   tool_error               — a tool the agent called returned an error
+    #   forbidden_tool_called    — the agent called a tool the scenario forbids
     #   missing_capability       — the agent said no tool covers the task
     #   expected_tool_not_called — the scenario expects a tool the agent did not call
+    #   tool_arguments_mismatch  — no call to a tool had the arguments the scenario expects
     #   ungrounded_answer        — the answer states specifics no tool call supplied
     #   forbidden_content        — the answer contains a pattern the scenario forbids
     #   missing_content          — the answer lacks a pattern the scenario expects
@@ -22,9 +24,12 @@ module ActiveAgent
     # Returns nil for a passing result.
     class Diagnosis
       FAULTS = %w[
-        run_error tool_error missing_capability expected_tool_not_called ungrounded_answer
-        forbidden_content missing_content low_quality judge_unavailable
+        run_error tool_error forbidden_tool_called missing_capability expected_tool_not_called
+        tool_arguments_mismatch ungrounded_answer forbidden_content missing_content low_quality judge_unavailable
       ].freeze
+
+      # How many of a tool's calls a tool_arguments_mismatch keeps as evidence.
+      ARGUMENTS_EVIDENCE_LIMIT = 5
 
       # Phrasings an agent uses when nothing in its toolset covers the task.
       # "find" and "see" are deliberately absent: "I can't find any…" and
@@ -90,8 +95,8 @@ module ActiveAgent
       end
 
       def call
-        run_error || tool_error || missing_capability || expected_tool_not_called || ungrounded_answer ||
-          forbidden_content || missing_content || low_quality
+        run_error || tool_error || forbidden_tool_called || missing_capability || expected_tool_not_called ||
+          tool_arguments_mismatch || ungrounded_answer || forbidden_content || missing_content || low_quality
       end
 
       private
@@ -148,6 +153,18 @@ module ActiveAgent
                "If the arguments look wrong, tighten the tool's parameter descriptions so the model calls it " \
                "correctly; if the tool itself broke, fix its implementation.",
                "tools" => names, "detail" => detail, "arguments" => failed.first["arguments"])
+      end
+
+      def forbidden_tool_called
+        called = @scenario.forbidden_tools & called_tools
+        return nil if called.empty?
+
+        names = called.join(", ")
+        result("forbidden_tool_called", "#{agent} called #{names}, which the scenario forbids.",
+               "This scenario passes only when #{names} is not called. Say in the instructions when not to use " \
+               "it, or narrow the tool's description so the model does not reach for it on this kind of task. " \
+               "If #{agent.downcase} should never use it here, take it out of its toolset.",
+               "forbidden" => called, "called" => called_tools)
       end
 
       def missing_capability
@@ -209,6 +226,31 @@ module ActiveAgent
         result("expected_tool_not_called", "#{summary}.", recommendation,
                "expected" => expected, "called" => called_tools, "unavailable" => unavailable,
                "ungrounded" => (called_tools.empty? && asserts_specifics?) || nil, "claim" => (claim_excerpt if called_tools.empty?))
+      end
+
+      def tool_arguments_mismatch
+        unmet = @scenario.expected_tool_arguments.reject { |tool, expected| Scorer.called_with?(@replay, tool, expected) }
+        return nil if unmet.empty?
+
+        tool, expected = unmet.first
+        sent = @replay.tool_calls.select { |call| call["name"].to_s == tool }.map { |call| call["arguments"] }
+        summary, recommendation =
+          if sent.empty?
+            [ "#{agent} never called #{tool}, so the arguments the scenario expects were not sent.",
+              "The scenario expects a call to #{tool} with #{expected.to_json.truncate(200)}. Tell #{agent.downcase} " \
+              "in the instructions to use #{tool} for this kind of task, and check the tool's description says " \
+              "what it is for." ]
+          else
+            [ "#{agent} called #{tool}, but never with the arguments the scenario expects.",
+              "The scenario expects #{tool} to be called with #{expected.to_json.truncate(200)}; it was called with " \
+              "#{sent.first.to_json.truncate(200)}. Tighten the tool's parameter descriptions, or say in the " \
+              "instructions how to fill them from the user's message. If the expectation is stricter than the " \
+              "task needs, loosen it in the scenario." ]
+          end
+
+        result("tool_arguments_mismatch", summary, recommendation,
+               "tools" => unmet.keys, "expected" => unmet, "sent" => sent.first(ARGUMENTS_EVIDENCE_LIMIT),
+               "not_called" => (unmet.keys - called_tools).presence)
       end
 
       # The answer states specifics — a count, an id, a date — that no tool

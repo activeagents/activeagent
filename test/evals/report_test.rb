@@ -1268,4 +1268,57 @@ class EvalsReportTest < ActiveSupport::TestCase
     assert_includes partly_priced.to_html, %(<div class="cost-line">~$0.0010</div>),
                     "a replay with no price makes the sum a lower bound, with no token working to show"
   end
+
+  # --- forbidden tools and tool arguments ---------------------------------------
+
+  def tool_expectation_report
+    strict = scenario("s_strict", "Which tickets are open?", group: "desk", tools: [ "find_tickets" ], not_tools: [ "index_status" ],
+                      tool_arguments: { "find_tickets" => { "status" => "open" }, "inbox_status" => {} })
+    results = [
+      result(strict, gpt, replay(answer: "Ticket 12 is open.", tool_calls: [
+        { "name" => "find_tickets", "arguments" => { "status" => "open" } }, { "name" => "inbox_status" }
+      ])),
+      result(strict, llama, replay(answer: "The index is fine.", tool_calls: [
+        { "name" => "find_tickets", "arguments" => { "status" => "open" } }, { "name" => "inbox_status" }, { "name" => "index_status" }
+      ]), score: 0.6)
+    ]
+    Report.new(results: results, models: models)
+  end
+
+  def test_markdown_lists_forbidden_tools_and_expected_arguments
+    markdown = tool_expectation_report.to_markdown
+
+    assert_includes markdown, "- Expects tools: `find_tickets`\n" \
+                              "- Expects `find_tickets` to be called with: `{\"status\":\"open\"}`\n" \
+                              "- Expects `inbox_status` to be called with: `{}`\n" \
+                              "- Expects no call to: `index_status`"
+    assert_includes markdown, "forbidden tool called"
+    assert_includes markdown, "The agent called index_status, which the scenario forbids."
+  end
+
+  def test_html_marks_forbidden_tools_and_the_calls_made_to_them
+    html = tool_expectation_report.to_html
+
+    assert_includes html, %(<span class="expect">find_tickets</span>) +
+                          %(<span class="expect" title="called with the expected arguments">inbox_status(…)</span>) +
+                          %(<span class="expect forbid" title="must not be called">index_status</span>)
+    assert_includes html, %(<span class="call-hit">find_tickets</span><span class="call-hit">inbox_status</span><span class="call-err">index_status</span>)
+    assert_includes html, "forbidden tool called"
+    assert_includes html, %(and no call to <code>index_status</code>)
+  end
+
+  def test_the_overview_says_what_a_pass_needs_of_the_tools
+    needs = ActiveAgent::Evals::Overview.pass_needs_text(tool_expectation_report.results.first.scenario.expectations)
+
+    assert_equal "A call to find_tickets, the expected arguments to find_tickets and inbox_status, and no call to index_status", needs
+  end
+
+  def test_a_report_of_scenarios_in_the_old_format_shows_no_new_expectation
+    [ report.to_markdown, report.to_html ].each do |text|
+      assert_not_includes text, "Expects no call to"
+      assert_not_includes text, "to be called with"
+      assert_not_includes text, %(class="expect forbid")
+    end
+    assert report.to_h["results"].none? { |entry| entry["scores"].key?("forbidden_tools") || entry["scores"].key?("expected_tool_arguments") }
+  end
 end

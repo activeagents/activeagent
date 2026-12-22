@@ -284,6 +284,55 @@
       "expectations": {},
       "threshold": 0.85,
       "text": "A reply that scores 85% or more"
+    },
+    {
+      "expectations": {
+        "not_tools": [
+          "delete_order"
+        ]
+      },
+      "text": "No call to delete_order"
+    },
+    {
+      "expectations": {
+        "tools": [
+          "a"
+        ],
+        "not_tools": [
+          "b",
+          "c"
+        ]
+      },
+      "text": "A call to a and no call to b or c"
+    },
+    {
+      "expectations": {
+        "tool_arguments": {
+          "find_orders": {
+            "status": "open"
+          }
+        }
+      },
+      "text": "The expected arguments to find_orders"
+    },
+    {
+      "expectations": {
+        "tools": [
+          "a"
+        ],
+        "tool_arguments": {
+          "a": {
+            "id": 1
+          }
+        },
+        "not_tools": [
+          "b"
+        ],
+        "not_contains": [
+          "z"
+        ]
+      },
+      "text": "A call to a, the expected arguments to a, no call to b, and no mention of z"
     }
   ],
   "pills": [
@@ -419,6 +468,25 @@
       "tone": "muted",
       "text": "waiting",
       "title": "This replay has not finished yet"
+    },
+    {
+      "result": {
+        "status": "failed",
+        "fault": "forbidden_tool_called",
+        "score": 0.5
+      },
+      "tone": "error",
+      "text": "forbidden tool",
+      "title": "The agent used a tool it should not have"
+    },
+    {
+      "result": {
+        "status": "failed",
+        "fault": "tool_arguments_mismatch"
+      },
+      "tone": "error",
+      "text": "wrong arguments",
+      "title": "The agent called a tool with the wrong arguments"
     }
   ],
   "findings": {

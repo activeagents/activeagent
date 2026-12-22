@@ -18,6 +18,11 @@ module ActiveAgent
     #   @return [Array<String>] substrings or patterns the answer must contain
     # @!attribute forbidden_patterns
     #   @return [Array<String>] substrings or patterns the answer must avoid
+    # @!attribute forbidden_tools
+    #   @return [Array<String>] tool names a passing answer never calls
+    # @!attribute expected_tool_arguments
+    #   @return [Hash{String => Hash}] tool name => what the arguments of a
+    #     call to it must be (see ArgumentMatcher)
     # @!attribute production_only
     #   @return [Boolean] whether a local environment cannot answer with real data
     # @!attribute tags
@@ -28,11 +33,14 @@ module ActiveAgent
     #   @return [Hash, nil] opaque extension fields from a catalog document
     Scenario = Struct.new(:key, :group, :group_name, :prompt, :expected_tools, :expected_patterns,
                           :forbidden_patterns, :notes, :production_only, :position, :tags, :params, :metadata,
+                          :forbidden_tools, :expected_tool_arguments,
                           keyword_init: true) do
       # Builds a scenario from a hash — ScenarioParser output, a suite entry, or
       # a persisted record's attributes. Expectations are read from an
       # `expectations`/`expect` sub-hash (`tools`, `contains`, `not_contains`)
-      # or from those keys at the top level.
+      # or from those keys at the top level. `not_tools` and `tool_arguments`
+      # are read from the sub-hash only: at the top level of a catalog or
+      # suite document those names are extension fields.
       # Pass +metadata+ when extension fields have been separated from a
       # document; its literal `metadata` key may itself be an extension.
       def self.from_hash(attributes, group: nil, group_name: nil, metadata: nil)
@@ -53,8 +61,22 @@ module ActiveAgent
           position: attrs["position"],
           tags: list(attrs["tags"]),
           params: (attrs["params"] || {}).to_h.deep_stringify_keys,
-          metadata: (metadata || {}).to_h.deep_stringify_keys
+          metadata: (metadata || {}).to_h.deep_stringify_keys,
+          forbidden_tools: list(expect["not_tools"]),
+          expected_tool_arguments: tool_arguments(expect["tool_arguments"])
         )
+      end
+
+      # `{ tool name => { argument name => expectation } }` with string keys.
+      # Anything else raises: an expectation dropped without a word would
+      # let a scenario pass that its author meant to fail.
+      def self.tool_arguments(value)
+        return {} if value.blank?
+
+        valid = value.is_a?(Hash) && value.all? { |tool, expected| tool.to_s.present? && expected.is_a?(Hash) }
+        raise ArgumentError, "tool_arguments must map each tool name to a hash of argument expectations" unless valid
+
+        value.to_h { |tool, expected| [ tool.to_s, expected.deep_stringify_keys ] }
       end
 
       def self.list(value)
@@ -69,12 +91,24 @@ module ActiveAgent
         {
           "tools" => expected_tools,
           "contains" => expected_patterns,
-          "not_contains" => forbidden_patterns
+          "not_contains" => forbidden_patterns,
+          "not_tools" => forbidden_tools,
+          "tool_arguments" => expected_tool_arguments
         }.reject { |_, value| value.blank? }
       end
 
+      # A scenario built without them (`Scenario.new`) has none.
+      def forbidden_tools
+        self[:forbidden_tools] || []
+      end
+
+      def expected_tool_arguments
+        self[:expected_tool_arguments] || {}
+      end
+
       def to_h
-        super.compact.reject { |field, value| %i[tags params metadata].include?(field) && value.blank? }
+        optional = %i[tags params metadata forbidden_tools expected_tool_arguments]
+        super.compact.reject { |field, value| optional.include?(field) && value.blank? }
       end
     end
 

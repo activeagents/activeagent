@@ -803,8 +803,10 @@ one fault, assigned from the evidence in this order:
 |---|---|---|
 | `run_error` | The replay raised, or the model returned nothing | Credentials, model name, throttling |
 | `tool_error` | A tool the agent called returned an error | Fix the tool, or its parameter descriptions |
+| `forbidden_tool_called` | The agent called a tool the scenario forbids | Say in the instructions when not to use it, or narrow its description |
 | `missing_capability` | The agent said no tool covers the task | Add the tool the recommendation names |
 | `expected_tool_not_called` | The scenario expects a tool the agent did not call | Enable the tool, or sharpen its description / the instructions |
+| `tool_arguments_mismatch` | No call to a tool carried the arguments the scenario expects | Tighten the tool's parameter descriptions, or loosen the expectation |
 | `ungrounded_answer` | The agent had tools, called none, and still stated specifics — a count, an id, a date — nothing supplied | Instruct it to answer only from tool results; add the tool that returns this data |
 | `forbidden_content` / `missing_content` | A content expectation failed | Instructions, or the tool's output |
 | `low_quality` | The answer scored below the run's threshold | Read the answer against the weakest criterion |

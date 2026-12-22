@@ -18,13 +18,22 @@ module ActiveAgent
     #   llm_judge         — the judge scores the answer against `config.prompt`
     #
     # The scenario's own expectations add `expected_tools`, `expected_content`,
-    # `forbidden_content` (when declared) and `tools_succeeded` (when any tool
-    # was called).
+    # `forbidden_content`, `forbidden_tools` and `expected_tool_arguments`
+    # (when declared) and `tools_succeeded` (when any tool was called).
+    #
+    # `forbidden_tools` is 0.0 when any call was made to a tool the scenario
+    # forbids, whether or not the call succeeded. `expected_tool_arguments`
+    # is the share of the tools with expected arguments that were called
+    # with them. A tool called more than once meets its expectation when any
+    # one of its calls does, and a call that errored still counts: what the
+    # agent asked for is scored here, and whether it worked by
+    # `tools_succeeded`.
     class Scorer
       RULE_CRITERION_TYPES = %w[response_present min_length max_latency_ms token_budget contains not_contains].freeze
       CRITERION_TYPES = (RULE_CRITERION_TYPES + %w[llm_judge]).freeze
       # The keys `score` adds from the scenario's own expectations.
-      EXPECTATION_KEYS = %w[expected_tools expected_content forbidden_content tools_succeeded].freeze
+      EXPECTATION_KEYS = %w[expected_tools expected_content forbidden_content tools_succeeded
+                            forbidden_tools expected_tool_arguments].freeze
 
       attr_reader :criteria, :judge, :judge_failed_expectations
 
@@ -91,6 +100,12 @@ module ActiveAgent
         false
       end
 
+      # Whether any call the replay made to `tool` had arguments that meet
+      # `expected` (see ArgumentMatcher).
+      def self.called_with?(replay, tool, expected)
+        replay.tool_calls.any? { |call| call["name"].to_s == tool.to_s && ArgumentMatcher.match?(expected, call["arguments"]) }
+      end
+
       private
 
       # The scores the scenario's own expectations add, in the order they appear
@@ -115,6 +130,13 @@ module ActiveAgent
         # calling nothing at all.
         if replay.tool_calls.any? && (scenario.expected_tools.empty? || (scenario.expected_tools & replay.tool_names).any?)
           scores["tools_succeeded"] = replay.failed_tool_calls.any? ? 0.0 : 1.0
+        end
+        if scenario.forbidden_tools.any?
+          scores["forbidden_tools"] = (scenario.forbidden_tools & replay.tool_names).any? ? 0.0 : 1.0
+        end
+        if scenario.expected_tool_arguments.any?
+          met = scenario.expected_tool_arguments.count { |tool, expected| self.class.called_with?(replay, tool, expected) }
+          scores["expected_tool_arguments"] = (met.to_f / scenario.expected_tool_arguments.size).round(3)
         end
 
         scores

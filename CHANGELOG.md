@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- A scenario can forbid tools and expect a tool's arguments. Under `expect`,
+  `not_tools` lists tools a passing answer never calls, and `tool_arguments`
+  maps a tool name to what the arguments of a call to it must be: exact
+  values, nested hashes, and the operators `matches` (a substring or a
+  bounded regex), `present`, `min_size`, `max_size`, `includes` and `equals`
+  (`ActiveAgent::Evals::ArgumentMatcher`). They are scored as
+  `forbidden_tools` and `expected_tool_arguments`, and a replay that misses
+  one fails with the new fault `forbidden_tool_called` or
+  `tool_arguments_mismatch`. A tool called more than once meets its
+  expectation when any one call does. The Markdown and HTML reports, the
+  run overview and the judge's recommendation prompt show both. A pasted
+  line takes `| not_tools: a, b`. Scenarios without either key are parsed,
+  scored and serialised as before. The dashboard's scenario editors do not
+  write the two keys yet.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a

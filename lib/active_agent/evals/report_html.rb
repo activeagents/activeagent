@@ -574,6 +574,10 @@ module ActiveAgent
       def html_scenario_row(cohort)
         scenario = cohort.first.scenario
         expects = scenario.expected_tools.map { |tool| %(<span class="expect">#{h(tool)}</span>) }.join
+        expects += (scenario.expected_tool_arguments.keys - scenario.expected_tools).map do |tool|
+          %(<span class="expect" title="called with the expected arguments">#{h(tool)}(…)</span>)
+        end.join
+        expects += scenario.forbidden_tools.map { |tool| %(<span class="expect forbid" title="must not be called">#{h(tool)}</span>) }.join
         cells = @models.map do |spec|
           mine = cohort.select { |candidate| candidate.label == spec.label }.sort_by(&:trial)
           if mine.empty? then %(<div class="cell"><div class="top"><span class="muted">—</span></div></div>)
@@ -655,14 +659,16 @@ module ActiveAgent
       end
 
       # One [label, css class] per distinct call: a call of an expected tool
-      # is a hit, an errored call carries ` ✗`, repeats carry ` ×k`.
+      # is a hit, a call of a forbidden one reads as an error, an errored
+      # call carries ` ✗`, repeats carry ` ×k`.
       def tool_call_labels(result)
-        expected = result.scenario.expected_tools
+        expected = result.scenario.expected_tools | result.scenario.expected_tool_arguments.keys
+        forbidden = result.scenario.forbidden_tools
         result.replay.tool_calls.group_by { |call| [ call["name"].to_s, call["error"] ? true : false ] }.map do |(name, errored), calls|
           label = name.dup
           label << " ✗" if errored
           label << " ×#{calls.size}" if calls.size > 1
-          kind = errored ? "call-err" : (expected.include?(name) ? "call-hit" : nil)
+          kind = errored || forbidden.include?(name) ? "call-err" : (expected.include?(name) ? "call-hit" : nil)
           [ label, kind ]
         end
       end
@@ -1059,6 +1065,7 @@ module ActiveAgent
         .prompt { font-size: 13px; line-height: 18px; color: var(--color-text-primary); }
         .expects { display: flex; flex-wrap: wrap; gap: 4px; align-content: flex-start; min-width: 0; }
         .expect { font-family: var(--font-mono); font-size: 11px; padding: 2px 6px; border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-text-cell); white-space: nowrap; }
+        .expect.forbid { text-decoration: line-through; color: var(--color-text-muted); }
         .cell { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
         .cell .top { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; font-family: var(--font-mono); font-size: 12px; }
         .cell .top .g { font-weight: 700; }

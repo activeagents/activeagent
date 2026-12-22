@@ -18,7 +18,8 @@ your agent, and optionally one that asks a judge model for a completion.
 
 1. **Scenarios** — a pasted list of user messages (`ScenarioParser`) or a YAML
    suite with groups (`Suite`). Each scenario can name the tools a passing
-   answer should call and content it must or must not contain.
+   answer should call, the tools it must not call, the arguments a call
+   must carry, and content the answer must or must not contain.
 2. **Models** — candidate models to compare (`ModelSpec`), from
    `provider/model` or a bare name whose provider is inferred.
 3. **Replay** — your callable runs the agent for each scenario × model and
@@ -126,12 +127,14 @@ the aggregate across scored criteria; `avg_task_completion` in each model's
 summary reports the judge's task-completion mean separately. Invalid judge
 scores are unscorable, and unusable recommendation fields are discarded.
 
-A replay that called none of its expected tools, printed a forbidden phrase,
-lacks content the scenario expects or had a tool call fail is a failed result
-whatever the judge says: `Diagnosis` assigns one of its evidence faults
-(`tool_error`, `missing_capability`, `expected_tool_not_called`,
-`ungrounded_answer`, `forbidden_content` or `missing_content`; see
-[Faults](#faults)) before it looks at quality. The judge grades every
+A replay that called none of its expected tools, called a forbidden one,
+called a tool without the arguments the scenario expects, printed a
+forbidden phrase, lacks content the scenario expects or had a tool call fail
+is a failed result whatever the judge says: `Diagnosis` assigns one of its
+evidence faults (`tool_error`, `forbidden_tool_called`, `missing_capability`,
+`expected_tool_not_called`, `tool_arguments_mismatch`, `ungrounded_answer`,
+`forbidden_content` or `missing_content`; see [Faults](#faults)) before it
+looks at quality. The judge grades every
 answered replay all the same by default; `judge_failed_expectations: false`
 skips it for every answered replay whose expectation scores fall short of
 1.0:
@@ -428,8 +431,10 @@ it from a host adapter — see
 |---|---|
 | `run_error` | The replay raised, or the agent returned nothing |
 | `tool_error` | A tool the agent called returned an error |
+| `forbidden_tool_called` | The agent called a tool the scenario forbids (`not_tools`) |
 | `missing_capability` | The agent said no tool covers the task |
 | `expected_tool_not_called` | The scenario expects a tool the agent did not call |
+| `tool_arguments_mismatch` | No call to a tool carried the arguments the scenario expects (`tool_arguments`) |
 | `ungrounded_answer` | The agent had tools, called none, and still stated specifics (a count, an id, a date) nothing supplied |
 | `forbidden_content` / `missing_content` | A content expectation failed |
 | `low_quality` | The answer scored below the threshold (0.7) |
@@ -895,14 +900,15 @@ results (see [Scenario evaluations](/framework/dashboard#scenario-evaluations)).
 
 | Class | Role |
 |---|---|
-| `Scenario` | One task: prompt, group, expected tools, content that must / must not appear, notes |
-| `ScenarioParser` | Pasted text, JSON, or grouped YAML suites → scenarios. Lines, `# Heading` groups, backticked prompts with notes, `\| tools: a, b \| contains: x` options |
+| `Scenario` | One task: prompt, group, expected and forbidden tools, expected tool arguments, content that must / must not appear, notes |
+| `ScenarioParser` | Pasted text, JSON, or grouped YAML suites → scenarios. Lines, `# Heading` groups, backticked prompts with notes, `\| tools: a, b \| not_tools: c \| contains: x` options |
 | `Suite` | A YAML suite with groups; later documents override by key, so a deployment can add or reword tasks |
 | `PassThresholds` | A suite's `pass` block as data: the score every answer must reach, the share of answers that must pass for the suite and for each group, and which groups are gated; layered key by key across documents |
 | `GateCheck` | A report held to its pass gates: `met?`, the `unmet` gates and the `message` a failing assertion prints — each unmet gate as its sentence, then the failures to read per group. `TestHelper#assert_meets_pass_gates` and the RSpec matcher `meet_its_pass_gates` are built on it, each loaded by its own require |
 | `ModelSpec` | `provider/model` or a bare name with provider inference (`claude-*` → anthropic, `gpt-*` → openai, `name:tag` → ollama, `vendor/model` → openrouter) |
 | `Replay` | What your agent produced: answer, tool calls, timing, tokens, cost, error |
 | `Scorer` | Rule criteria (`response_present`, `min_length`, `max_latency_ms`, `token_budget`, `contains`, `not_contains`, `llm_judge`) plus the scenario's expectations |
+| `ArgumentMatcher` | Whether one tool call's arguments meet a scenario's `tool_arguments` expectation: exact values, nested hashes, and the `matches` / `present` / `min_size` / `max_size` / `includes` / `equals` operators |
 | `Patterns` | Regex builders for a `contains` / `not_contains` entry: `number(count)` for a figure on its own, `share(count, total)` for its percentage, whole or one-decimal |
 | `Diagnosis` | One fault per failing result, with an evidence-based recommendation |
 | `Judge` | Prompts and parsing for scoring, refining recommendations, and picking a winner; you supply the completion call |
@@ -1005,6 +1011,69 @@ leaves the suite's threshold and the other groups as the shared document
 had them. A catalog's products and sets take the same block, refused as
 `Catalog::InvalidDocument` (see [Catalogs](#catalogs)).
 `Suite#pass_thresholds` is the result; see [Gating a suite](#gating-a-suite).
+
+### Tool expectations
+
+`tools` names tools a passing answer calls: any one of them is enough, and
+it is scored as `expected_tools`. Two more keys under `expect` say what else
+the calls must look like:
+
+```yaml
+- key: orders_3
+  prompt: Where is order ABC-123? Include tracking.
+  expect:
+    tools: [lookup_order]
+    not_tools: [cancel_order, refund_order]
+    tool_arguments:
+      lookup_order:
+        number: ABC-123
+        include: { includes: tracking }
+- key: greeting_1
+  prompt: Hello!
+  expect:
+    not_tools: [lookup_order]      # a plain answer is right here
+```
+
+`not_tools` lists tools the scenario forbids. A replay that calls any of
+them scores `forbidden_tools` 0.0 and fails with `forbidden_tool_called`,
+whether or not the call succeeded; a replay that calls none scores 1.0.
+
+`tool_arguments` maps a tool name to what the arguments of a call to it must
+be. Arguments the expectation does not name may hold anything.
+`expected_tool_arguments` is the share of the listed tools that were called
+with their arguments, and anything below 1.0 fails with
+`tool_arguments_mismatch`. A tool called more than once meets its
+expectation when any one of its calls does, with every argument on that one
+call. A call that errored still counts here: this score reads what the agent
+asked for, and `tools_succeeded` says whether it worked. A tool listed here
+does not have to be listed under `tools`, and one that was never called
+meets nothing. `lookup_order: {}` expects a call with any arguments.
+
+Each argument is written as the value it must have, or as operators:
+
+| Written as | The argument must |
+|---|---|
+| a string, number, boolean or `null` | equal it. Strings are compared exactly, numbers by value (`3` equals `3.0`), and `null` also matches an argument that was not sent |
+| a list | be that list, element for element, in order |
+| a hash of argument names | be a hash whose named keys meet their own expectations, so a nested argument is written as it is nested |
+| `{ matches: "text" }` | be a string, number or boolean that contains the text in any case, or matches it as a regex (`Scorer.matches_pattern?`, the same bounded match `contains` uses) |
+| `{ present: true }` / `{ present: false }` | have been sent and not be empty / be missing, `null` or empty |
+| `{ min_size: 1 }`, `{ max_size: 5 }` | be a list, hash or string of at least / at most that many elements |
+| `{ includes: … }` | be a list with at least one element that meets the expectation, which is itself a value, a nested hash or operators |
+| `{ equals: … }` | equal the value, whatever its shape |
+
+Several operators in one hash must all hold (`{ min_size: 2, includes: urgent }`).
+A hash is read as operators only when every key in it is one; with any
+other key it is a nested argument. To expect an argument that is itself a
+hash with a key named like an operator, wrap it: `{ equals: { matches: x } }`.
+A pattern that is not a valid regex, or takes longer than a second, only
+counts as a substring. Nothing in an expectation is evaluated as code.
+
+A suite or catalog document reads both keys under `expect` (or
+`expectations`) only. A pasted line takes `| not_tools: a, b`, and a pasted
+JSON object takes `not_tools` beside `tools`; `tool_arguments` is structured,
+so it is written in a YAML or JSON document. Scenarios that use neither key
+are scored exactly as before, with the same score keys.
 
 A `contains` or `not_contains` entry is tried against the answer as a
 case-insensitive substring and then as a regex (`Scorer.matches_pattern?`),
@@ -1207,7 +1276,8 @@ end
 ```
 
 `assert_eval_passes` scores the replay the way a dashboard run does — the
-scenario's `tools` / `contains` / `not_contains` expectations, any
+scenario's `tools` / `contains` / `not_contains` expectations (and
+`not_tools` / `tool_arguments`, see [Tool expectations](#tool-expectations)), any
 [criteria](#what-it-does), a judge if you pass one — and fails with the fault
 and the fix the [diagnosis](#faults) names:
 

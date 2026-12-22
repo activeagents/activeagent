@@ -399,4 +399,33 @@ class ActiveAgentEvalsCatalogTest < ActiveSupport::TestCase
       assert_match message, error.message
     end
   end
+
+  test "forbidden tools and tool arguments survive the canonical document" do
+    document = <<~YAML
+      catalog: support
+      products:
+        - key: triage
+          sets:
+            - key: smoke
+              scenarios:
+                - key: order_lookup
+                  prompt: Where is order ABC-123?
+                  expect:
+                    tools: [lookup_order]
+                    not_tools: [cancel_order]
+                    tool_arguments:
+                      lookup_order: { number: ABC-123, include: { includes: tracking } }
+                  not_tools: an extension field, as before
+    YAML
+    parsed = ActiveAgent::Evals::Catalog.parse(document)
+    scenario = parsed.set(:triage, :smoke).scenarios.first
+    reparsed = ActiveAgent::Evals::Catalog.parse(parsed.to_yaml)
+
+    assert_equal %w[cancel_order], scenario.forbidden_tools
+    assert_equal({ "lookup_order" => { "number" => "ABC-123", "include" => { "includes" => "tracking" } } }, scenario.expected_tool_arguments)
+    assert_equal({ "not_tools" => "an extension field, as before" }, scenario.metadata)
+    assert_equal parsed.to_h, reparsed.to_h
+    assert_equal parsed.digest, reparsed.digest
+    assert_equal scenario.expectations, reparsed.set(:triage, :smoke).scenarios.first.expectations
+  end
 end

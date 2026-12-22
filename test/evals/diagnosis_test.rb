@@ -182,4 +182,86 @@ class EvalsDiagnosisTest < ActiveSupport::TestCase
     assert_equal "low_quality", result.fault
     assert_match(/weakest on helpfulness/, result.summary)
   end
+
+  # --- forbidden tools and tool arguments ---------------------------------------
+
+  def test_a_call_to_a_forbidden_tool_is_a_fault_even_with_a_good_answer
+    result = diagnose(
+      scenario: scenario("k_greet", "Hello!", not_tools: %w[find_tickets fetch_url]),
+      replay: replay(answer: "Hello! How can I help?", tool_calls: [ { "name" => "find_tickets", "arguments" => {} } ])
+    )
+
+    assert_equal "forbidden_tool_called", result.fault
+    assert_equal "The agent called find_tickets, which the scenario forbids.", result.summary
+    assert_match(/passes only when find_tickets is not called/, result.recommendation)
+    assert_equal({ "forbidden" => [ "find_tickets" ], "called" => [ "find_tickets" ] }, result.evidence)
+  end
+
+  def test_no_fault_when_the_forbidden_tool_was_left_alone
+    task = scenario("k_greet", "Hello!", not_tools: [ "find_tickets" ])
+
+    assert_nil diagnose(scenario: task, replay: replay(answer: "Hello! How can I help?"))
+    assert_nil diagnose(scenario: task, replay: replay(answer: "Hello! How can I help?", tool_calls: [ { "name" => "fetch_url" } ]))
+  end
+
+  def test_a_forbidden_tool_that_errored_reads_as_the_tool_error
+    result = diagnose(
+      scenario: scenario("k_greet", "Hello!", not_tools: [ "find_tickets" ]),
+      replay: replay(answer: "Hello!", tool_calls: [ { "name" => "find_tickets", "error" => true, "detail" => "timeout" } ])
+    )
+
+    assert_equal "tool_error", result.fault
+  end
+
+  def test_a_tool_called_with_other_arguments_is_a_mismatch
+    result = diagnose(
+      scenario: scenario("k_open", "Which tickets are open?", tools: [ "find_tickets" ], tool_arguments: { "find_tickets" => { "status" => "open" } }),
+      replay: replay(answer: "There are none.", tool_calls: [ { "name" => "find_tickets", "arguments" => { "status" => "closed" } } ])
+    )
+
+    assert_equal "tool_arguments_mismatch", result.fault
+    assert_equal "The agent called find_tickets, but never with the arguments the scenario expects.", result.summary
+    assert_includes result.recommendation, 'called with {"status":"open"}; it was called with {"status":"closed"}'
+    assert_equal [ "find_tickets" ], result.evidence["tools"]
+    assert_equal({ "find_tickets" => { "status" => "open" } }, result.evidence["expected"])
+    assert_equal [ { "status" => "closed" } ], result.evidence["sent"]
+    assert_not result.evidence.key?("not_called")
+  end
+
+  def test_no_mismatch_when_one_of_the_calls_carried_the_arguments
+    result = diagnose(
+      scenario: scenario("k_open", "Which tickets are open?", tool_arguments: { "find_tickets" => { "status" => "open" } }),
+      replay: replay(answer: "Ticket 12 is open.", tool_calls: [
+        { "name" => "find_tickets", "arguments" => { "status" => "closed" } }, { "name" => "find_tickets", "arguments" => { "status" => "open" } }
+      ])
+    )
+
+    assert_nil result
+  end
+
+  def test_arguments_expected_of_a_tool_that_was_never_called
+    result = diagnose(
+      scenario: scenario("k_open", "Which tickets are open?", tool_arguments: { "find_tickets" => { "status" => "open" } }),
+      replay: replay(answer: "Let me know which project you mean.", tool_calls: [ { "name" => "fetch_url" } ])
+    )
+
+    assert_equal "tool_arguments_mismatch", result.fault
+    assert_equal "The agent never called find_tickets, so the arguments the scenario expects were not sent.", result.summary
+    assert_equal [ "find_tickets" ], result.evidence["not_called"]
+    assert_equal [], result.evidence["sent"]
+  end
+
+  def test_an_expected_tool_that_was_not_called_is_named_before_its_arguments
+    result = diagnose(
+      scenario: scenario("k_open", "Which tickets are open?", tools: [ "find_tickets" ], tool_arguments: { "find_tickets" => { "status" => "open" } }),
+      replay: replay(answer: "Let me know which project you mean.", tool_calls: [])
+    )
+
+    assert_equal "expected_tool_not_called", result.fault
+  end
+
+  def test_the_new_faults_are_part_of_the_taxonomy
+    assert_includes ActiveAgent::Evals::Diagnosis::FAULTS, "forbidden_tool_called"
+    assert_includes ActiveAgent::Evals::Diagnosis::FAULTS, "tool_arguments_mismatch"
+  end
 end

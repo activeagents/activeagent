@@ -252,4 +252,80 @@ class EvalsScenarioParserTest < ActiveSupport::TestCase
     assert_equal({ "contains" => [ "30" ], "not_contains" => [ "yes, we price" ] }, parsed.first["expectations"])
     assert_equal [ "30" ], ActiveAgent::Evals::ScenarioParser.scenarios([ { prompt: "Can I get a refund?", expect: { contains: "30" } } ].to_json).first.expected_patterns
   end
+
+  # --- forbidden tools and tool arguments ---------------------------------------
+
+  TOOL_SUITE = <<~YAML
+    suite: support
+    groups:
+      - key: orders
+        name: Order support
+        scenarios:
+          - key: order_lookup
+            prompt: Where is order ABC-123?
+            expect:
+              tools: [lookup_order]
+              not_tools: [cancel_order, refund_order]
+              tool_arguments:
+                lookup_order:
+                  number: ABC-123
+                  include: { includes: tracking }
+          - key: greeting
+            prompt: Hello!
+            expect:
+              not_tools: lookup_order
+  YAML
+
+  def test_a_suite_document_keeps_forbidden_tools_and_tool_arguments
+    lookup, greeting = ActiveAgent::Evals::ScenarioParser.scenarios(TOOL_SUITE)
+
+    assert_equal %w[lookup_order], lookup.expected_tools
+    assert_equal %w[cancel_order refund_order], lookup.forbidden_tools
+    assert_equal({ "lookup_order" => { "number" => "ABC-123", "include" => { "includes" => "tracking" } } }, lookup.expected_tool_arguments)
+    assert_equal %w[lookup_order], greeting.forbidden_tools
+    assert_equal({ "not_tools" => [ "lookup_order" ] }, greeting.expectations)
+  end
+
+  def test_a_json_suite_reads_the_same_as_the_yaml
+    from_yaml = ActiveAgent::Evals::ScenarioParser.parse(TOOL_SUITE)
+    from_json = ActiveAgent::Evals::ScenarioParser.parse(YAML.safe_load(TOOL_SUITE).to_json)
+
+    assert_equal from_yaml, from_json
+  end
+
+  def test_a_line_takes_a_not_tools_option
+    scenario = ActiveAgent::Evals::ScenarioParser.scenarios("Hello! | not_tools: lookup_order, cancel_order | tools: greet").first
+
+    assert_equal "Hello!", scenario.prompt
+    assert_equal %w[lookup_order cancel_order], scenario.forbidden_tools
+    assert_equal %w[greet], scenario.expected_tools
+  end
+
+  def test_json_objects_take_not_tools_at_the_top_level_and_tool_arguments_under_expect
+    parsed = parse([
+      { prompt: "Hello!", not_tools: "lookup_order" },
+      { prompt: "Where is order ABC-123?", expect: { not_tools: [ "cancel_order" ], tool_arguments: { lookup_order: { number: "ABC-123" } } } }
+    ].to_json)
+
+    assert_equal({ "not_tools" => [ "lookup_order" ] }, parsed.first["expectations"])
+    assert_equal({ "not_tools" => [ "cancel_order" ], "tool_arguments" => { "lookup_order" => { "number" => "ABC-123" } } }, parsed.last["expectations"])
+  end
+
+  def test_tool_arguments_that_are_not_an_object_per_tool_are_a_parse_error
+    [ "[lookup_order]", "lookup_order", "{ lookup_order: ABC-123 }", "{ lookup_order: [ABC-123] }" ].each do |value|
+      suite = "suite: s\ngroups:\n  - key: g\n    scenarios:\n      - prompt: Hello?\n        expect:\n          tool_arguments: #{value}\n"
+      error = assert_raises(ActiveAgent::Evals::ScenarioParser::ParseError, value) { ActiveAgent::Evals::ScenarioParser.parse(suite) }
+      assert_match(/tool_arguments must map each tool name to a hash/, error.message)
+
+      object = { prompt: "Hello?", expect: { tool_arguments: YAML.safe_load(value) } }.to_json
+      assert_raises(ActiveAgent::Evals::ScenarioParser::ParseError, value) { ActiveAgent::Evals::ScenarioParser.parse(object) }
+    end
+  end
+
+  def test_a_document_without_the_new_keys_parses_to_the_hashes_it_always_did
+    parsed = ActiveAgent::Evals::ScenarioParser.parse(File.read(SUPPORT_SUITE))
+
+    assert_equal [ %w[tools contains not_contains], %w[tools], [] ], parsed.map { |entry| entry["expectations"].keys }
+    assert_equal %w[prompt group group_name key notes expectations production_only position], parsed.first.keys
+  end
 end

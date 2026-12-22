@@ -68,4 +68,21 @@ class EvalsJudgeTest < ActiveSupport::TestCase
       assert_equal "failed", JSON.parse(report.to_json)["results"].first["status"]
     end
   end
+
+  def test_the_recommendation_prompt_names_forbidden_tools_and_expected_arguments
+    seen = []
+    judge = fake_judge { |_instructions, prompt| seen << prompt; '{"recommendation": "ok"}' }
+    diagnosis = ActiveAgent::Evals::Diagnosis::Result.new(fault: "low_quality", summary: "s", recommendation: "r", evidence: {})
+    plain = scenario("order_1", "Where is order ABC-123?", tools: [ "lookup_order" ])
+    strict = scenario("order_1", "Where is order ABC-123?", tools: [ "lookup_order" ], not_tools: [ "cancel_order" ],
+                      tool_arguments: { "lookup_order" => { "number" => "ABC-123" } })
+
+    judge.recommend(scenario: plain, replay: replay, diagnosis: diagnosis)
+    judge.recommend(scenario: strict, replay: replay, diagnosis: diagnosis)
+
+    assert_includes seen.first, "Where is order ABC-123?\nExpected tools: lookup_order\n\n"
+    assert_not_includes seen.first, "must not be called"
+    assert_includes seen.last, "Expected tools: lookup_order\nTools that must not be called: cancel_order\n" \
+                               "Expected tool arguments: {\"lookup_order\":{\"number\":\"ABC-123\"}}\n"
+  end
 end

@@ -11,10 +11,11 @@ module ActiveAgent
     #   - a message in backticks at the start of the line, followed by notes,
     #     as in a list copied from an issue:
     #     `` 3. `Show me all tickets with no assignee` — 12 in the sample data ``
-    #   - trailing ` | tools: a, b | contains: x | not_contains: y | key: k`
+    #   - trailing ` | tools: a, b | not_tools: c | contains: x | not_contains: y | key: k`
     #     options on a line
     #   - a JSON array of strings, or of objects with `prompt` (or `message`),
-    #     `group`, `key`, `notes`, `tools`, `contains`, `not_contains`
+    #     `group`, `key`, `notes`, `tools`, `not_tools`, `contains`,
+    #     `not_contains`, and an `expect` object for `tool_arguments`
     #   - a grouped Suite document in YAML or JSON, retaining its expectations,
     #     group names, stable keys, notes and production-only flags
     #
@@ -42,7 +43,9 @@ module ActiveAgent
       # Only a backticked span that opens the line is the prompt; a message
       # that merely mentions `some_tool` is kept whole.
       BACKTICK_PROMPT = /\A`([^`]+)`/
-      OPTION_KEYS = %w[tools contains not_contains key group notes].freeze
+      OPTION_KEYS = %w[tools not_tools contains not_contains key group notes].freeze
+      # The expectations that are lists of names or patterns.
+      LIST_EXPECTATIONS = %w[tools not_tools contains not_contains].freeze
       MAX_KEY_PREFIX = 40
 
       def self.parse(text, include_production_only: true, reserved_keys: [], key_prefix: nil)
@@ -135,6 +138,7 @@ module ActiveAgent
             if expectations && !expectations.is_a?(Hash)
               raise ParseError, "scenario expectations must be an object"
             end
+            validate_tool_arguments(expectations["tool_arguments"]) if expectations
           end
         end
 
@@ -142,6 +146,12 @@ module ActiveAgent
           scenario(prompt: item.prompt, group: item.group, group_name: item.group_name, key: item.key,
                    notes: item.notes, expectations: item.expectations, production_only: item.production_only?)
         end
+      end
+
+      def validate_tool_arguments(value)
+        Scenario.tool_arguments(value)
+      rescue ArgumentError => e
+        raise ParseError, "scenario #{e.message}"
       end
 
       # The document as a Suite; a `criteria` block the Suite refuses is a
@@ -158,13 +168,14 @@ module ActiveAgent
         return nil if prompt.blank?
 
         expectations = (entry["expectations"] || entry["expect"] || {}).to_h.stringify_keys
-        %w[tools contains not_contains].each do |field|
+        LIST_EXPECTATIONS.each do |field|
           expectations[field] = Array(entry[field]) if entry.key?(field)
           # A nested expectation written as one value ({ contains: "30" })
           # is a list of one: the persisted scenario and the dashboard's
           # matrix read each field as an array.
           expectations[field] = Array(expectations[field]) if expectations.key?(field)
         end
+        validate_tool_arguments(expectations["tool_arguments"])
 
         scenario(
           prompt: prompt,
@@ -228,7 +239,7 @@ module ActiveAgent
           group: options["group"].presence || group,
           key: options["key"],
           notes: [ notes, options["notes"] ].compact.join(" ").presence,
-          expectations: options.slice("tools", "contains", "not_contains").transform_values { |value| split_list(value) }
+          expectations: options.slice(*LIST_EXPECTATIONS).transform_values { |value| split_list(value) }
         )
       end
 
