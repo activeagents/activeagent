@@ -18,6 +18,7 @@ require "active_agent/concerns/rescue"
 require "active_agent/concerns/streaming"
 require "active_agent/concerns/tooling"
 require "active_agent/concerns/view"
+require "active_agent/concerns/voice"
 
 require "active_agent/providers/log_subscriber"
 
@@ -57,6 +58,7 @@ module ActiveAgent
     include Streaming
     include Tooling
     include View
+    include Voice
 
     # Last of the behaviour concerns: its rescue_from must sit on top of the
     # handlers an agent registers for its own authorization gem, so a host
