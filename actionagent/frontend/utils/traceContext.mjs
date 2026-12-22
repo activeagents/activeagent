@@ -22,6 +22,48 @@ export const estimateTokens = (value) => {
   return Math.round(text.length / 4);
 };
 
+// The largest generation is one request, never a sum across separate calls.
+function peakUsage(entries) {
+  let peak = null;
+  for (const { tokens, model } of entries) {
+    const input = tokens?.input || 0;
+    const output = tokens?.output || 0;
+    const total = input + output;
+    if (total > (peak?.total || 0)) peak = { input, output, cached: tokens?.cached || 0, thinking: tokens?.thinking || 0, model, total };
+  }
+  return peak;
+}
+
+// Context pressure for one interaction: the biggest generation's real token
+// counts against its model's window, with segment sizes estimated from the
+// recorded conversation (~4 chars/token).
+export const interactionContext = (detail) => {
+  const peak = peakUsage(detail?.generations || []);
+  if (!peak) return null;
+
+  const instructions = estimateTokens(detail?.instructions);
+  let toolResults = 0;
+  (detail?.messages || []).forEach((message) => {
+    if (message.role !== 'tool') return;
+    toolResults += estimateTokens(message.content) + estimateTokens(message.tool_arguments);
+  });
+  toolResults = Math.min(toolResults, peak.input);
+  const conversation = Math.max(peak.input - instructions - toolResults, 0);
+
+  return {
+    used: peak.total,
+    limit: contextWindowFor(peak.model),
+    cached: peak.cached,
+    thinking: peak.thinking,
+    segments: [
+      { key: 'messages', label: 'Messages', tokens: conversation },
+      { key: 'tool_results', label: 'Tool results', tokens: toolResults },
+      { key: 'instructions', label: 'Instructions', tokens: instructions },
+      { key: 'output', label: 'Generated output', tokens: peak.output },
+    ],
+  };
+};
+
 // Context pressure: what the biggest generation in this trace held against the
 // model's window. The input and output totals are the provider's own counts;
 // how the input divides across the segments is apportioned, from a recorded
@@ -29,20 +71,7 @@ export const estimateTokens = (value) => {
 // the stored preview otherwise.
 export const traceContext = (trace) => {
   const spans = trace?.spans || [];
-  let peak = null;
-  for (const span of spans) {
-    const tokens = span.tokens || {};
-    const total = (tokens.input || 0) + (tokens.output || 0);
-    if (total > 0 && (!peak || total > peak.total)) {
-      peak = {
-        input: tokens.input || 0,
-        output: tokens.output || 0,
-        thinking: tokens.thinking || 0,
-        cached: tokens.cached || 0,
-        total,
-      };
-    }
-  }
+  const peak = peakUsage(spans);
   if (!peak) return null;
 
   const attr = (key) => {

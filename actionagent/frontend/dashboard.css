@@ -4,6 +4,7 @@
 @import "tailwindcss";
 @import "./tokens.css";
 @import "./explorer.css";
+@import "./session.css";
 
 @source "./components";
 @source "./contexts";

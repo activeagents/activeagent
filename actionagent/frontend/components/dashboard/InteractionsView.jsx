@@ -6,7 +6,8 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useTimeWindow } from '../../contexts/TimeWindowContext';
 import TimeWindowSelector from './TimeWindowSelector';
 import InteractionStream, { roleBubble } from './InteractionStream';
-import ContextMeter, { contextWindowFor, estimateTokens } from './ContextMeter';
+import ContextMeter from './ContextMeter';
+import { contextWindowFor, interactionContext } from '../../utils/traceContext.mjs';
 import TraceSpanBar from './TraceSpanBar';
 import TraceDetail from './TraceDetail';
 import NeedsInputLane from './NeedsInputLane';
@@ -26,6 +27,7 @@ import {
 } from '../../utils/codeConversations.mjs';
 import ReplayLink from './replay/ReplayLink';
 import {
+  buildAgentColors,
   Chevron,
   META_COLUMN,
   MetaCells,
@@ -36,56 +38,6 @@ import {
   useDisclosureSet,
   PHONE_STAT_LABEL,
 } from './TelemetryObject';
-
-// Context pressure for one interaction: the biggest generation's real token
-// counts against its model's window, with segment sizes estimated from the
-// recorded conversation (~4 chars/token).
-const interactionContext = (detail) => {
-  let peak = null;
-  (detail?.generations || []).forEach((generation) => {
-    const tokens = generation.tokens || {};
-    const total = (tokens.input || 0) + (tokens.output || 0);
-    if (total > 0 && (!peak || total > peak.total)) {
-      peak = {
-        input: tokens.input || 0,
-        output: tokens.output || 0,
-        cached: tokens.cached || 0,
-        thinking: tokens.thinking || 0,
-        model: generation.model,
-        total,
-      };
-    }
-  });
-  if (!peak) return null;
-
-  const instructions = estimateTokens(detail?.instructions);
-  let toolResults = 0;
-  (detail?.messages || []).forEach((message) => {
-    if (message.role !== 'tool') return;
-    toolResults += estimateTokens(message.content) + estimateTokens(message.tool_arguments);
-  });
-  toolResults = Math.min(toolResults, peak.input);
-  const conversation = Math.max(peak.input - instructions - toolResults, 0);
-
-  return {
-    used: peak.total,
-    limit: contextWindowFor(peak.model),
-    cached: peak.cached,
-    thinking: peak.thinking,
-    segments: [
-      { key: 'messages', label: 'Messages', tokens: conversation },
-      { key: 'tool_results', label: 'Tool results', tokens: toolResults },
-      { key: 'instructions', label: 'Instructions', tokens: instructions },
-      { key: 'output', label: 'Generated output', tokens: peak.output },
-    ],
-  };
-};
-
-// Same categorical order as Traces, so an agent keeps its colour across views.
-// Validated (light surface): worst adjacent pair ΔE 27.1 deutan / 31.8 normal.
-// Hues sit below 3:1 against the surface, so every series is also directly
-// labelled — colour never carries identity alone.
-const AGENT_PALETTE = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#3b82f6', '#8b5cf6', '#14b8a6', '#f97316'];
 
 const SORT_OPTIONS = [
   { id: 'recent', label: 'Recent' },
@@ -318,7 +270,7 @@ export default function InteractionsView({ agentId = null, embedded = false }) {
   // rank, so filtering or a quiet period can't repaint the survivors.
   const agentColors = useMemo(() => {
     const names = [...new Set(sessions.map((s) => s.display_name).filter(Boolean))].sort();
-    return Object.fromEntries(names.map((name, i) => [name, AGENT_PALETTE[i % AGENT_PALETTE.length]]));
+    return buildAgentColors(names);
   }, [sessions]);
 
   // Headline numbers for the window. These answer "how much, how expensive"

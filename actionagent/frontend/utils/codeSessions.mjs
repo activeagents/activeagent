@@ -502,12 +502,29 @@ export const eventRows = (event, context = { toolNames: {} }) => {
 
 // The rows of a whole transcript, each keyed by its event's index so rows
 // stay stable as polls append to it.
-export const transcriptRows = (events) => {
+export const transcriptRows = (events, { compact = false } = {}) => {
   const context = { toolNames: {} };
-  return (events || []).flatMap((event, index) => eventRows(event, context).map((row, position) => ({
-    ...row,
-    key: `${index}:${position}`,
-  })));
+  return (events || []).flatMap((event, index) => {
+    const rows = eventRows(event, context);
+    if (compact) {
+      if (event?.type === 'result' && !resultEventFailed(event) && !event.permission_denials?.length) return [];
+      if (event?.type === 'thread.started' || (event?.type === 'system' && event.subtype === 'init')) return [];
+    }
+    return rows.map((row, position) => ({ ...row, key: `${index}:${position}` }));
+  });
+};
+
+// The chat view groups adjacent tool calls. Keep setup and success metadata
+// in the full Settings transcript, and always show failures and denials.
+export const conversationActivity = events => {
+  const activity = [];
+  for (const row of transcriptRows(events, { compact: true })) {
+    if (row.kind === 'tool_use' || row.kind === 'tool_result') {
+      if (!Array.isArray(activity.at(-1))) activity.push([]);
+      activity.at(-1).push(row);
+    } else activity.push(row);
+  }
+  return activity;
 };
 
 // --- diff -------------------------------------------------------------------

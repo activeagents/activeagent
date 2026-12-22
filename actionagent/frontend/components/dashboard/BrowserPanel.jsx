@@ -1,8 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { useTheme } from '../../contexts/ThemeContext';
+import { useSandboxStyles, StatusBadge } from './SandboxUI';
 import { apiErrorMessage } from '../../utils/codeSessions.mjs';
 import { browserStartBody, browserStatus, isBrowserActive } from '../../utils/liveView.mjs';
-import { StatusBadge } from './CodeSessionPanel';
 import LiveView from './LiveView';
 
 // A ready checkout sandbox's browser: start and stop it, its status, and,
@@ -11,7 +10,7 @@ import LiveView from './LiveView';
 // `watchOnOpen` starts watching as soon as its live view is shown, and
 // `onChange` is told the browser after a start or stop.
 export default function BrowserPanel({ sandbox, modes, watchOnOpen = false, handBackLabel, onChange }) {
-  const { darkMode } = useTheme();
+  const { darkMode, muted, strong, border, secondaryButton } = useSandboxStyles();
   const [browser, setBrowser] = useState(sandbox.browser || null);
   const [inWindow, setInWindow] = useState(false);
   const [busy, setBusy] = useState(null); // 'start' | 'stop'
@@ -46,10 +45,6 @@ export default function BrowserPanel({ sandbox, modes, watchOnOpen = false, hand
   }, 'Could not start the browser');
   const stop = () => request('stop', { method: 'DELETE' }, 'Could not stop the browser');
 
-  const muted = darkMode ? 'text-gray-400' : 'text-gray-500';
-  const strong = darkMode ? 'text-white' : 'text-gray-900';
-  const border = darkMode ? 'border-gray-700' : 'border-gray-200';
-  const secondaryButton = `px-3 py-1 text-sm rounded disabled:opacity-50 ${darkMode ? 'bg-gray-700 text-gray-300 hover:bg-gray-600' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`;
   const status = browserStatus(browser);
   const active = isBrowserActive(browser);
   const running = browser?.status === 'running';
