@@ -84,7 +84,7 @@ module ActiveAgent
                 prompt_options[:instructions].is_a?(String) ? prompt_options[:instructions] : nil
               end
               if rendered_instructions.present? && telemetry_capture_bodies?
-                prompt_span.set_attribute("prompt.input.instructions", telemetry_truncate(Array(rendered_instructions).join("\n\n")))
+                prompt_span.set_attribute("prompt.input.instructions", telemetry_truncate(ActiveAgent::PromptCaching.text(rendered_instructions)))
               end
 
               if (tools = prompt_options[:tools]).present?

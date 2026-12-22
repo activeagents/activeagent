@@ -53,9 +53,11 @@ module ActiveAgent
         sections.compact.join("\n")
       end
 
-      # @param instructions [String]
+      # @param instructions [String, Array<String, Hash>] text blocks render as their text
       # @return [String]
       def render_instructions_section(instructions)
+        instructions = ActiveAgent::PromptCaching.text(instructions) unless instructions.is_a?(String)
+
         "## Instructions\n#{instructions}"
       end
 

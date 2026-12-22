@@ -3,6 +3,7 @@
 require "test_helper"
 require "ruby_llm"
 require "active_agent/providers/ruby_llm_provider"
+require_relative "ruby_llm_helper"
 
 # What RubyLLMProvider's requests look like once ruby_llm renders them for
 # the provider's API. Everything below the HTTP call is real -- model
@@ -10,9 +11,13 @@ require "active_agent/providers/ruby_llm_provider"
 # test asserts on the request bodies the provider API receives.
 class RubyLLMWireFormatTest < ActiveSupport::TestCase
   include WebMock::API
+  include RubyLLMHelper
 
   OPENAI_ENDPOINT = "https://api.openai.com/v1/chat/completions"
   ANTHROPIC_ENDPOINT = "https://api.anthropic.com/v1/messages"
+  OPENROUTER_ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+
+  CACHE_BREAKPOINT = { "type" => "ephemeral" }.freeze
 
   WEATHER_TOOL = {
     type: "function",
@@ -29,6 +34,7 @@ class RubyLLMWireFormatTest < ActiveSupport::TestCase
 
   setup do
     @original_keys = RubyLLM.config.openai_api_key, RubyLLM.config.anthropic_api_key
+    @original_openrouter_key = RubyLLM.config.openrouter_api_key
     if RubyLLM.config.respond_to?(:openai_protocol)
       @original_openai_protocol = RubyLLM.config.openai_protocol
       RubyLLM.config.openai_protocol = :chat_completions
@@ -36,11 +42,13 @@ class RubyLLMWireFormatTest < ActiveSupport::TestCase
     RubyLLM.configure do |config|
       config.openai_api_key = "test-openai-key"
       config.anthropic_api_key = "test-anthropic-key"
+      config.openrouter_api_key = "test-openrouter-key"
     end
   end
 
   teardown do
     RubyLLM.config.openai_api_key, RubyLLM.config.anthropic_api_key = @original_keys
+    RubyLLM.config.openrouter_api_key = @original_openrouter_key
     RubyLLM.config.openai_protocol = @original_openai_protocol if RubyLLM.config.respond_to?(:openai_protocol)
   end
 
@@ -62,6 +70,185 @@ class RubyLLMWireFormatTest < ActiveSupport::TestCase
     weather_provider(model: "claude-haiku-4-5", instructions: [ "Be brief.", "Answer in French." ]).prompt
 
     assert_equal [ "Be brief.", "Answer in French." ], bodies.first["system"].map { |block| block["text"] }
+  end
+
+  # --- Instructions marked for the prompt cache ---
+
+  test "sends Anthropic the cache breakpoint an instruction block carries" do
+    bodies = stub_responses(ANTHROPIC_ENDPOINT,
+      anthropic_response(content: [ { type: "text", text: "Hi" } ]))
+
+    weather_provider(model: "claude-haiku-4-5", instructions: [
+      { type: "text", text: "Be brief.", cache_control: { type: "ephemeral" } }
+    ]).prompt
+
+    assert_equal [ { "type" => "text", "text" => "Be brief.", "cache_control" => CACHE_BREAKPOINT } ], bodies.first["system"]
+  end
+
+  test "sends Anthropic a breakpoint for each block that carries one, beside plain instructions" do
+    bodies = stub_responses(ANTHROPIC_ENDPOINT,
+      anthropic_response(content: [ { type: "text", text: "Hi" } ]))
+
+    weather_provider(model: "claude-haiku-4-5", instructions: [
+      "Be brief.",
+      { type: "text", text: "Refund policy.", cache_control: { type: "ephemeral" } },
+      { "type" => "text", "text" => "Open tickets." },
+      { "type" => "text", "text" => "Today's queue.", "cache_control" => { "type" => "ephemeral" } }
+    ]).prompt
+
+    assert_equal [ "Be brief.", "Refund policy.", "Open tickets.", "Today's queue." ], bodies.first["system"].map { |block| block["text"] }
+    assert_equal [ nil, CACHE_BREAKPOINT, nil, CACHE_BREAKPOINT ], bodies.first["system"].map { |block| block["cache_control"] }
+  end
+
+  test "sends Anthropic a single instruction block given on its own" do
+    bodies = stub_responses(ANTHROPIC_ENDPOINT,
+      anthropic_response(content: [ { type: "text", text: "Hi" } ]))
+
+    weather_provider(model: "claude-haiku-4-5",
+                     instructions: { type: "text", text: "Be brief.", cache_control: { type: "ephemeral" } }).prompt
+
+    assert_equal [ { "type" => "text", "text" => "Be brief.", "cache_control" => CACHE_BREAKPOINT } ], bodies.first["system"]
+  end
+
+  test "sends Anthropic the blocks PromptCaching builds, on every turn of a tool loop" do
+    bodies = stub_responses(ANTHROPIC_ENDPOINT,
+      anthropic_response(content: [ { type: "tool_use", id: "toolu_1", name: "get_weather", input: { city: "Boston" } } ],
+                         stop_reason: "tool_use"),
+      anthropic_response(content: [ { type: "text", text: "It's 72F in Boston." } ]))
+
+    weather_provider(
+      model: "claude-haiku-4-5",
+      instructions: ActiveAgent::PromptCaching.blocks([ "Refund policy.", "Open tickets." ], provider: :anthropic, model: "claude-haiku-4-5")
+    ).prompt
+
+    expected = [
+      { "type" => "text", "text" => "Refund policy.", "cache_control" => CACHE_BREAKPOINT },
+      { "type" => "text", "text" => "\n\nOpen tickets.", "cache_control" => CACHE_BREAKPOINT }
+    ]
+    assert_equal [ expected, expected ], bodies.map { |body| body["system"] }
+  end
+
+  test "sends a String instruction to Anthropic as it did before blocks were accepted" do
+    bodies = stub_responses(ANTHROPIC_ENDPOINT,
+      anthropic_response(content: [ { type: "text", text: "Hi" } ]))
+
+    weather_provider(model: "claude-haiku-4-5", instructions: "Be brief.").prompt
+
+    assert_equal [ { "type" => "text", "text" => "Be brief." } ], bodies.first["system"]
+    assert_not_includes bodies.first.to_json, "cache_control"
+  end
+
+  test "sends OpenRouter an Anthropic model's instruction block as a content part with its breakpoint" do
+    bodies = stub_responses(OPENROUTER_ENDPOINT, openai_response(content: "Hi"))
+
+    weather_provider(model: "anthropic/claude-haiku-4.5", platform: "openrouter", instructions: [
+      { type: "text", text: "Be brief.", cache_control: { type: "ephemeral" } }
+    ]).prompt
+
+    instructions = bodies.first["messages"].reject { |message| message["role"] == "user" }
+    assert_equal [ [ { "type" => "text", "text" => "Be brief.", "cache_control" => CACHE_BREAKPOINT } ] ],
+                 instructions.map { |message| message["content"] }
+    assert_not bodies.first.key?("cache_control"), "the request carries no breakpoint of its own"
+  end
+
+  test "sends OpenAI a String instruction unchanged, and what PromptCaching builds for it as the same String" do
+    bodies = stub_responses(OPENAI_ENDPOINT, openai_response(content: "Hi"), openai_response(content: "Hi"))
+
+    weather_provider(model: "gpt-4o-mini", instructions: "Refund policy.\n\nOpen tickets.").prompt
+    weather_provider(
+      model: "gpt-4o-mini",
+      instructions: ActiveAgent::PromptCaching.blocks([ "Refund policy.", "Open tickets." ], provider: :openai, model: "gpt-4o-mini")
+    ).prompt
+
+    assert_equal bodies.first, bodies.last
+    system = bodies.first["messages"].reject { |message| message["role"] == "user" }
+    assert_equal [ "Refund policy.\n\nOpen tickets." ], system.map { |message| message["content"] }
+    assert_not_includes bodies.first.to_json, "cache_control"
+  end
+
+  test "sends a block without a breakpoint as its text" do
+    bodies = stub_responses(OPENAI_ENDPOINT, openai_response(content: "Hi"))
+
+    weather_provider(model: "gpt-4o-mini", instructions: [ { type: "text", text: "Be brief." } ]).prompt
+
+    system = bodies.first["messages"].reject { |message| message["role"] == "user" }
+    assert_equal [ "Be brief." ], system.map { |message| message["content"] }
+  end
+
+  test "ruby_llm 1.x sends a model without breakpoints the text of a block that carries one" do
+    skip "ruby_llm #{::RubyLLM::VERSION} renders cache boundaries for each backend itself" if ruby_llm_2?
+    bodies = stub_responses(OPENAI_ENDPOINT, openai_response(content: "Hi"))
+
+    weather_provider(model: "gpt-4o-mini", instructions: [
+      { type: "text", text: "Be brief.", cache_control: { type: "ephemeral" } }
+    ]).prompt
+
+    system = bodies.first["messages"].reject { |message| message["role"] == "user" }
+    assert_equal [ "Be brief." ], system.map { |message| message["content"] }
+    assert_not_includes bodies.first.to_json, "cache_control"
+  end
+
+  test "ruby_llm 2 sends Anthropic the lifetime a block's breakpoint names" do
+    skip_unless_ruby_llm_2!("A cache lifetime per boundary")
+    bodies = stub_responses(ANTHROPIC_ENDPOINT,
+      anthropic_response(content: [ { type: "text", text: "Hi" } ]))
+
+    weather_provider(model: "claude-haiku-4-5", instructions: [
+      { type: "text", text: "Be brief.", cache_control: { type: "ephemeral", ttl: "1h" } }
+    ]).prompt
+
+    assert_equal({ "type" => "ephemeral", "ttl" => "1h" }, bodies.first.dig("system", 0, "cache_control"))
+  end
+
+  test "sends the cached instructions an agent's prompt declares, and previews them as text" do
+    bodies = stub_responses(ANTHROPIC_ENDPOINT,
+      anthropic_response(content: [ { type: "text", text: "Hi" } ]))
+    agent_class = Class.new(ApplicationAgent) do
+      def self.name = "WireFormatCachedInstructionsAgent"
+      generate_with :ruby_llm, model: "claude-haiku-4-5"
+
+      def greet
+        prompt(message: "Say hello",
+               instructions: ActiveAgent::PromptCaching.blocks([ "Refund policy.", "Open tickets." ],
+                                                               provider: :anthropic, model: "claude-haiku-4-5"))
+      end
+    end
+
+    assert_includes agent_class.greet.prompt_preview, "## Instructions\nRefund policy.\n\nOpen tickets."
+
+    agent_class.greet.generate_now
+
+    assert_equal [
+      { "type" => "text", "text" => "Refund policy.", "cache_control" => CACHE_BREAKPOINT },
+      { "type" => "text", "text" => "\n\nOpen tickets.", "cache_control" => CACHE_BREAKPOINT }
+    ], bodies.last["system"]
+  end
+
+  test "an agent still refuses instructions that are neither text nor text blocks" do
+    agent_class = Class.new(ApplicationAgent) do
+      def self.name = "WireFormatBadInstructionsAgent"
+      generate_with :ruby_llm, model: "claude-haiku-4-5"
+
+      def greet
+        prompt(message: "Say hello", instructions: [ "Be brief.", { template: "rules" }, 3 ])
+      end
+    end
+
+    error = assert_raises(ArgumentError) { agent_class.greet.generate_now }
+
+    assert_includes error.message, "strings or text blocks"
+    assert_not_requested :post, ANTHROPIC_ENDPOINT
+  end
+
+  test "refuses an instruction block that is not text before any provider call" do
+    error = assert_raises(ActiveAgent::Providers::Errors::InvalidRequest) do
+      weather_provider(model: "claude-haiku-4-5", instructions: [
+        { type: "image", source: { type: "url", url: "https://example.com/rules.png" } }
+      ]).prompt
+    end
+
+    assert_includes error.message, "text blocks"
+    assert_not_requested :post, ANTHROPIC_ENDPOINT
   end
 
   # --- Tool calls ---
