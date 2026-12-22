@@ -55,11 +55,36 @@ class McpExplorationsTest < ActionDispatch::IntegrationTest
     assert_nil body.dig("result", "isError"), body.inspect
     exploration = ActionAgent::Exploration.find(result.dig("exploration", "id"))
     assert_equal [ "external", "review", @project.id ], [ exploration.source, exploration.status, exploration.project_id ]
-    assert_equal [ { "id" => 1, "prompt" => "Where is order A-17?", "verdict" => "answerable", "missing_tools" => [], "state" => "proposed" },
-                   { "id" => 2, "prompt" => "Refund A-17 with [REDACTED]", "verdict" => "needs_tool",
+    assert_equal [ { "id" => 1, "kind" => "question", "prompt" => "Where is order A-17?", "verdict" => "answerable", "missing_tools" => [],
+                     "state" => "proposed" },
+                   { "id" => 2, "kind" => "question", "prompt" => "Refund A-17 with [REDACTED]", "verdict" => "needs_tool",
                      "missing_tools" => [ "refund_order" ], "state" => "proposed" } ], result["candidates"]
     assert_equal "http://www.example.com/activeagents/explorations/#{exploration.id}", result["review_url"]
     assert_equal [ "Opened Orders" ], exploration.candidates.second.dig("provenance", "steps")
+  end
+
+  test "a candidate's kind and ui are in the tool's schema, and are stored with it" do
+    post "/activeagents/mcp", params: { jsonrpc: "2.0", id: 1, method: "tools/list" }.to_json,
+      headers: { "Content-Type" => "application/json", "Authorization" => "Bearer #{@key.token}" }
+    tool = JSON.parse(response.body).dig("result", "tools").find { |listed| listed["name"] == "explorations_submit" }
+    properties = tool.dig("inputSchema", "properties", "candidates", "items", "properties")
+    assert_equal ActionAgent::Exploration::KINDS, properties.dig("kind", "enum")
+    assert_equal "object", properties.dig("ui", "type")
+    assert_equal ActionAgent::Exploration::UI_SCHEMA.deep_stringify_keys, properties["ui"]
+
+    body = submit({ project_id: @project.id, candidates: [ form_fill_candidate, render_view_candidate, candidate("Hello", kind: "tour") ] })
+    assert_equal true, body.dig("result", "isError"), "one invalid kind refuses the call"
+    assert_match(/Candidate 3: kind must be/, body.dig("result", "content").to_json)
+
+    body = submit({ project_id: @project.id, candidates: [ form_fill_candidate, render_view_candidate ] })
+    result = body.dig("result", "structuredContent")
+    assert_nil body.dig("result", "isError"), body.inspect
+    assert_equal [ [ "needs_tool", [ "render_ui" ] ] ] * 2, result["candidates"].map { |row| row.values_at("verdict", "missing_tools") }
+    assert_equal %w[form_fill render_view], result["candidates"].map { |row| row["kind"] }
+    stored = ActionAgent::Exploration.find(result.dig("exploration", "id")).candidates
+    assert_equal %w[form_fill render_view], stored.map { |row| row["kind"] }
+    assert_equal BOOKING_FIELDS, stored.first.dig("ui", "form", "fields")
+    assert_equal %w[Order Status Total], stored.second.dig("ui", "view", "columns")
   end
 
   test "evaluation_id names the project's evaluation: the candidates are filed under the project and scrubbed" do

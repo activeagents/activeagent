@@ -52,6 +52,29 @@ class ExplorationsApiTest < ActionDispatch::IntegrationTest
     assert_equal [ body.dig("exploration", "id") ], JSON.parse(response.body)["explorations"].map { |row| row["id"] }
   end
 
+  test "a submitted kind and ui come back with the candidate, and an edit cannot change them" do
+    body = submit([ form_fill_candidate, render_view_candidate, candidate("Where is order A-17?") ])
+
+    assert_response :created, body.inspect
+    assert_equal %w[form_fill render_view question], body["candidates"].map { |row| row["kind"] }
+    assert_equal BOOKING_FIELDS, body["candidates"].first.dig("ui", "form", "fields")
+    assert_equal [ 1, 1 ], body.dig("exploration", "counts").values_at("form_fill", "render_view")
+    id = body.dig("exploration", "id")
+
+    patch "#{BASE}/#{id}/candidates/1",
+      params: { prompt: "Book me a visit", kind: "question", ui: { view: { component: "table" } } }, as: :json
+    assert_response :success, response.body
+    edited = JSON.parse(response.body)["candidate"]
+    assert_equal [ "Book me a visit", "form_fill", BOOKING_FIELDS ], [ edited["prompt"], edited["kind"], edited.dig("ui", "form", "fields") ]
+
+    get "#{BASE}/#{id}"
+    assert_equal %w[form_fill render_view question], JSON.parse(response.body)["candidates"].map { |row| row["kind"] }
+
+    body = submit([ candidate("Hello", kind: "tour") ])
+    assert_response :unprocessable_entity
+    assert_match(/kind must be/, body["error"])
+  end
+
   test "submitting for an evaluation, and a submission naming neither or an invalid candidate" do
     evaluation = @project.evaluation
     body = submit([ candidate("Pay for A-17 with #{SECRET}") ], { evaluation_id: evaluation.id })

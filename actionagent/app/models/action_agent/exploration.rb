@@ -15,7 +15,21 @@ module ActionAgent
   # Each candidate is a JSON object:
   #
   #   id             unique within the exploration, counting from 1
-  #   prompt         the question a user would ask the target agent
+  #   kind           one of KINDS: question, a question a user would ask the
+  #                  target agent; form_fill, a request a good answer meets
+  #                  by rendering one of the app's forms, filled in from
+  #                  what the user said; or render_view, a request for data
+  #                  a good answer renders as a table, card, stats, list or
+  #                  chart. A form_fill or render_view candidate always
+  #                  expects the UI_TOOL tool.
+  #   ui             nil for a question. Otherwise what the answer renders:
+  #                  { form: { title, submit, fields: [ { name, label, type,
+  #                  options, required } ] } }, a field as the render_ui
+  #                  tool's form block takes one, or
+  #                  { view: { component, title, columns } }. It holds names,
+  #                  labels and options, never a value someone typed. Shown
+  #                  to the reviewer, and never to the judge.
+  #   prompt         what a user would ask the target agent
   #   group          the scenario group it joins, DEFAULT_GROUP when none
   #   notes          the rubric: what a good answer does. The judge grades
   #                  the answer against it.
@@ -70,6 +84,60 @@ module ActionAgent
     BUDGET_KEYS = %w[minutes steps cost].freeze
     # The tag a scenario accepted into a catalog set (#accept_into_set!) carries.
     EXPLORED_TAG = "explored"
+    KINDS = %w[question form_fill render_view].freeze
+    # The kinds whose good answer is rendered UI.
+    UI_KINDS = %w[form_fill render_view].freeze
+    # The tool a UI_KINDS candidate expects: the Generative UI toolbox's.
+    UI_TOOL = "render_ui"
+    # The tag a UI_KINDS candidate's scenario also carries in a catalog set.
+    GENERATIVE_UI_TAG = "generative_ui"
+    # The field types of the render_ui tool's form block.
+    FORM_FIELD_TYPES = %w[text textarea number select checkbox].freeze
+    # The render_ui blocks a render_view candidate may name.
+    VIEW_COMPONENTS = %w[table card stats list chart].freeze
+    # UI_SCHEMA_DESCRIPTION describes a candidate's ui to an agent proposing
+    # one, in the explorer's propose_candidate tool and in the MCP facade's
+    # explorations_submit.
+    UI_SCHEMA_DESCRIPTION =
+      "For form_fill: { form: { title, submit, fields: [{ name, label, type (#{FORM_FIELD_TYPES.join('|')}), options, " \
+      "required }] } }. For render_view: { view: { component (#{VIEW_COMPONENTS.join('|')}), title, columns } }. Names " \
+      "and labels only, never values."
+    # UI_SCHEMA is the JSON Schema of a candidate's ui, as both of those
+    # tools declare it.
+    UI_SCHEMA = {
+      type: "object",
+      description: UI_SCHEMA_DESCRIPTION,
+      properties: {
+        form: {
+          type: "object",
+          properties: {
+            title: { type: "string" },
+            submit: { type: "string" },
+            fields: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  name: { type: "string" },
+                  label: { type: "string" },
+                  type: { type: "string", enum: FORM_FIELD_TYPES },
+                  options: { type: "array", items: { type: "string" } },
+                  required: { type: "boolean" }
+                }
+              }
+            }
+          }
+        },
+        view: {
+          type: "object",
+          properties: {
+            component: { type: "string", enum: VIEW_COMPONENTS },
+            title: { type: "string" },
+            columns: { type: "array", items: { type: "string" } }
+          }
+        }
+      }
+    }.freeze
     MAX_CANDIDATES = 200
     # A candidate's prompt and rubric hold at most MAX_STRING characters,
     # and each expectation list at most MAX_ITEMS entries of at most
@@ -77,11 +145,14 @@ module ActionAgent
     # candidate writes them into a scenario as they are. The group is a
     # label, cut to MAX_LABEL. Provenance is only shown to the reviewer, so
     # PayloadBounds cuts its strings to MAX_PROVENANCE_STRING characters
-    # and its lists to MAX_ITEMS entries.
+    # and its lists to MAX_ITEMS entries. The ui description is shown the
+    # same way, and is cut to MAX_LABEL characters a string and
+    # MAX_UI_FIELDS fields, options or columns.
     MAX_STRING = 4_000
     MAX_ITEMS = 50
     MAX_LABEL = 200
     MAX_PROVENANCE_STRING = 2_048
+    MAX_UI_FIELDS = 30
     # The candidates one call submits, and all an exploration stores, are
     # at most this much JSON.
     MAX_BYTES = EvaluationReportImport::MAX_BYTES
@@ -240,7 +311,8 @@ module ActionAgent
 
     # Stores +list+ as proposed candidates and returns them as stored. Each
     # entry is a candidate's prompt, group, notes (or rubric), expectations
-    # (or top-level tools, contains and not_contains) and provenance. Each
+    # (or top-level tools, contains and not_contains), provenance, and for a
+    # form_fill or render_view candidate its kind and ui. Each
     # is scrubbed of the values #scrub_secrets lists, checked against the
     # size limits (see MAX_STRING) and given a verdict against +roster+.
     #
@@ -294,6 +366,7 @@ module ActionAgent
     #       The state becomes "edited", and changed tools are checked
     #       against the roster again. An accepted candidate keeps its
     #       scenario key, and accepting it again updates that scenario.
+    #       The kind and ui are not editable.
     #   state
     #       "rejected", or "proposed" to reconsider a rejected candidate.
     #       An accepted candidate cannot be rejected: its scenario is in the
@@ -422,8 +495,9 @@ module ActionAgent
     # Accepts candidates +ids+ into +set+, a scenario set of the owner's
     # scenario catalogs, rather than into an evaluation: each becomes the
     # set's scenario x<exploration id>_<candidate id>, with the rubric as its
-    # notes, and accepting it again updates that scenario. The catalog's
-    # document is rewritten from its records. Returns
+    # notes, and accepting it again updates that scenario. A form_fill or
+    # render_view candidate's scenario is also tagged GENERATIVE_UI_TAG. The
+    # catalog's document is rewritten from its records. Returns
     # { added:, updated:, unchanged:, set: }.
     #
     # +edits+ is applied first, as #accept! applies it. Nothing is written
@@ -485,7 +559,7 @@ module ActionAgent
 
             expectations = candidate["expectations"].to_h.slice(*EXPECTATION_KEYS).reject { |_, value| value.blank? }
             record.assign_attributes(prompt: candidate["prompt"], notes: candidate["notes"].presence,
-              expectations: expectations, tags: (record.tags | [ EXPLORED_TAG ]))
+              expectations: expectations, tags: (record.tags | scenario_tags(candidate)))
             record.position ||= (next_position += 1) - 1
             bucket = record.new_record? ? :added : (record.changed? ? :updated : :unchanged)
             record.save!
@@ -600,7 +674,9 @@ module ActionAgent
         rejected: list.count { |candidate| candidate["state"] == "rejected" },
         answerable: list.count { |candidate| candidate["verdict"] == "answerable" },
         needs_tool: list.count { |candidate| candidate["verdict"] == "needs_tool" },
-        unverified: list.count { |candidate| candidate["verdict"] == "unverified" }
+        unverified: list.count { |candidate| candidate["verdict"] == "unverified" },
+        form_fill: list.count { |candidate| candidate["kind"] == "form_fill" },
+        render_view: list.count { |candidate| candidate["kind"] == "render_view" }
       }
     end
 
@@ -675,15 +751,15 @@ module ActionAgent
     end
 
     # Applies +edit+ to +candidate+ in place, as a reviewer's edit. The
-    # provenance is not editable and is kept as stored.
+    # kind, ui and provenance are not editable and are kept as stored.
     def apply_edit!(candidate, edit, roster:, secrets:)
       before = candidate.dig("expectations", "tools")
       edit = edit.merge("notes" => edit["rubric"]) if edit.key?("rubric") && !edit.key?("notes")
-      merged = candidate.slice("prompt", "group", "notes", "expectations").merge(edit.except("expectations", "rubric"))
+      merged = candidate.slice("prompt", "group", "notes", "expectations", "kind", "ui").merge(edit.except("expectations", "rubric"))
       if edit["expectations"].is_a?(Hash)
         merged["expectations"] = candidate["expectations"].to_h.merge(edit["expectations"].stringify_keys)
       end
-      prepared = prepare_candidate(merged, label: "Candidate #{candidate['id']}", secrets: secrets).except("provenance")
+      prepared = prepare_candidate(merged, label: "Candidate #{candidate['id']}", secrets: secrets).except("provenance", "ui")
 
       candidate.merge!(prepared)
       candidate.merge!(self.class.verdict(prepared.dig("expectations", "tools"), roster)) if prepared.dig("expectations", "tools") != before
@@ -692,27 +768,99 @@ module ActionAgent
     end
 
     # A candidate from +raw+, scrubbed of +secrets+ and checked against the
-    # size limits (see MAX_STRING). The group and provenance are cut after
-    # scrubbing, so a cut never leaves part of a secret behind.
+    # size limits (see MAX_STRING). The group, ui and provenance are cut
+    # after scrubbing, so a cut never leaves part of a secret behind.
+    #
+    # A missing or blank kind is a question, and any ui given with one is
+    # dropped. A form_fill or render_view candidate expects UI_TOOL whether
+    # or not its tools name it, and UI_TOOL does not count toward MAX_ITEMS.
+    #
+    # @raise [InvalidCandidate] also for a kind that is not a string or is
+    #   outside KINDS, and for a form_fill candidate that names no field or
+    #   a render_view candidate that names no title and no column
     def prepare_candidate(raw, label:, secrets:)
       raw = plain_hash(raw) if raw.respond_to?(:to_unsafe_h) || raw.is_a?(Hash)
       raise InvalidCandidate, "#{label} must be an object" unless raw.is_a?(Hash)
 
+      kind = raw["kind"].nil? ? "question" : candidate_kind(raw["kind"])
+      raise InvalidCandidate, "#{label}: kind must be question, form_fill or render_view" unless KINDS.include?(kind)
+
       expectations = raw["expectations"].is_a?(Hash) ? raw["expectations"].stringify_keys : {}
+      lists = EXPECTATION_KEYS.index_with { |field| string_list(raw.key?(field) ? raw[field] : expectations[field]) }
+      lists["tools"] |= [ UI_TOOL ] if UI_KINDS.include?(kind)
       candidate = SecretScrubber.scrub({
+        "kind" => kind,
+        "ui" => ui_description(kind, raw["ui"], label),
         "prompt" => text(raw["prompt"]).strip,
         "group" => text(raw["group"]).strip,
         "notes" => text(raw.key?("notes") ? raw["notes"] : raw["rubric"]).strip.presence,
-        "expectations" => EXPECTATION_KEYS.index_with { |field| string_list(raw.key?(field) ? raw[field] : expectations[field]) },
+        "expectations" => lists,
         "provenance" => provenance(raw["provenance"])
       }, secrets)
       raise InvalidCandidate, "#{label} has no prompt" if candidate["prompt"].empty?
 
       refuse_oversized_fields!(candidate, label)
       candidate.merge(
+        "ui" => candidate["ui"] && PayloadBounds.bound(candidate["ui"], max_string: MAX_LABEL, max_items: MAX_UI_FIELDS),
         "group" => candidate["group"].first(MAX_LABEL).presence || DEFAULT_GROUP,
         "provenance" => PayloadBounds.bound(candidate["provenance"], max_string: MAX_PROVENANCE_STRING, max_items: MAX_ITEMS)
       )
+    end
+
+    # The kind +raw+ names, "question" for a blank string, and nil for
+    # anything that is not a string.
+    def candidate_kind(raw)
+      raw.strip.presence || "question" if raw.is_a?(String)
+    end
+
+    # The ui a candidate of +kind+ stores from +raw+: nil for a question,
+    # { "form" => ... } for form_fill and { "view" => ... } for render_view,
+    # with only the keys the candidate comment lists. A field needs a name
+    # or a label, and one without is dropped. A field type outside
+    # FORM_FIELD_TYPES is stored as text, and a view component outside
+    # VIEW_COMPONENTS as table.
+    def ui_description(kind, raw, label)
+      return nil unless UI_KINDS.include?(kind)
+
+      raw = plain_hash(raw)
+      if kind == "form_fill"
+        form = plain_hash(raw["form"])
+        fields = Array(form["fields"]).filter_map { |field| form_field(field) }
+        raise InvalidCandidate, "#{label}: a form_fill candidate lists the form's fields in ui.form.fields" if fields.empty?
+
+        { "form" => { "title" => text(form["title"]).strip.presence, "submit" => text(form["submit"]).strip.presence,
+                      "fields" => fields }.compact }
+      else
+        view = plain_hash(raw["view"])
+        component = text(view["component"]).strip
+        described = { "title" => text(view["title"]).strip.presence, "columns" => string_list(view["columns"]).presence }.compact
+        if described.empty?
+          raise InvalidCandidate, "#{label}: a render_view candidate has nothing to render without a title or columns in ui.view"
+        end
+
+        { "view" => { "component" => VIEW_COMPONENTS.include?(component) ? component : "table", **described } }
+      end
+    end
+
+    def form_field(raw)
+      raw = plain_hash(raw)
+      name = text(raw["name"]).strip
+      field_label = text(raw["label"]).strip
+      return nil if name.empty? && field_label.empty?
+
+      type = text(raw["type"]).strip
+      {
+        "name" => name.presence || field_label,
+        "label" => field_label.presence || name,
+        "type" => FORM_FIELD_TYPES.include?(type) ? type : "text",
+        "options" => string_list(raw["options"]).presence,
+        "required" => (true if [ true, "true" ].include?(raw["required"]))
+      }.compact
+    end
+
+    # The tags a candidate's scenario carries in a catalog set.
+    def scenario_tags(candidate)
+      UI_KINDS.include?(candidate["kind"]) ? [ EXPLORED_TAG, GENERATIVE_UI_TAG ] : [ EXPLORED_TAG ]
     end
 
     def refuse_oversized_fields!(candidate, label)
@@ -723,6 +871,7 @@ module ActionAgent
       end
       candidate["expectations"].each do |field, values|
         name = field.tr("_", " ")
+        values -= [ UI_TOOL ] if field == "tools" && UI_KINDS.include?(candidate["kind"])
         raise InvalidCandidate, "#{label} has more than #{MAX_ITEMS} #{name} entries" if values.size > MAX_ITEMS
         if (long = values.find { |value| value.length > MAX_LABEL })
           raise InvalidCandidate, "#{label}: #{name} “#{long.truncate(60)}” is longer than #{MAX_LABEL} characters"
