@@ -2,7 +2,7 @@
 
 ## Issue
 
-Chat and a live sandbox compete for space. Reviewing request size previously meant leaving the conversation. On smaller screens the browser could fall below a long transcript. Exploration fixes also need a consistent way to inspect saved changes and the subset selected for a PR. This is a local design task with no linked issue.
+Chat and a live sandbox compete for space. Reviewing request size previously meant leaving the conversation. On smaller screens the browser could fall below a long transcript. Exploration fixes also need a consistent way to inspect saved changes and the subset selected for a PR. No separate issue is linked.
 
 ## Milestone
 
@@ -14,7 +14,7 @@ Review covers Claude Code and Codex conversations, suggested evaluation fixes, c
 
 ## Pull request
 
-Local review only. No PR opened.
+[Draft PR #812](https://github.com/activeagents/activeagent/pull/812) targets `main`. The description includes seven screenshots of a synthetic library checkout. The screenshots live on `pr-assets/session-workspace` and stay outside the code diff.
 
 ## Review guide
 
