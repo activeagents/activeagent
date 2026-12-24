@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- **OpenAI tools work with ruby_llm 2.3** (`activeagent`). RubyLLM 2.3.0
+  (2026-12-23) asks each tool sent to OpenAI's Responses API, its default
+  for OpenAI, whether it runs in the background. ActiveAgent's tool proxy
+  did not answer, so a RubyLLM agent with tools raised `NoMethodError`
+  before the request was sent. The proxy now answers no.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a
