@@ -48,6 +48,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   report keeps its own finish time as `created_at`, so importing an older
   run after a newer one made the agent card show the older run's pass rate.
   The scorecard now ranks runs as `headline_run` does.
+- **A scoped `after_prompt` callback runs after a tool call** (`activeagent`).
+  Dispatching a tool call goes through `process`, which set `action_name`
+  to the tool's name and left it there, so after a generation that called
+  a tool, callbacks scoped with `only:` or `except:` saw the tool instead
+  of the action and an `after_prompt only: :ask` callback was skipped. The
+  action is now restored once the tool returns or raises.
 
 ## [1.10.0] - 2026-12-07
 
