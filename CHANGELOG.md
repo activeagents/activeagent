@@ -9,6 +9,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Subclass `generate_with` and `embed_with` provider switches isolate options and credentials** (`activeagent`). When a subclass switches to a different provider class, parent `prompt_options` or `embed_options` are no longer carried over. When a subclass selects a same-class configured connection that defines its own endpoint or credential options, inherited connection options are dropped so parent inline credentials are not sent to the selected endpoint.
+- **Dashboard queries run on MySQL through Trilogy** (`actionagent`).
+  `AdapterAware` recognized MySQL only by an adapter name containing
+  `mysql`, so on an app using Rails' Trilogy adapter the dashboard's hourly
+  metrics, the MCP servers listing, `AgentGeneration.with_tool_calls` and
+  tool discovery sent SQLite's `strftime` and `json_array_length` to MySQL,
+  which has neither, and raised. Both helpers now match Trilogy too.
+- **OpenAI tools work with ruby_llm 2.3** (`activeagent`). RubyLLM 2.3.0
+  (2026-12-23) asks each tool sent to OpenAI's Responses API, its default
+  for OpenAI, whether it runs in the background. ActiveAgent's tool proxy
+  did not answer, so a RubyLLM agent with tools raised `NoMethodError`
+  before the request was sent. The proxy now answers no.
+- `SchemaTools` now declares the `id` parameter of `get_<record>` as a
+  string for string and UUID keys. Integer keys still take an integer.
+- **Later OTLP batches fill in an observed agent** (`actionagent`). An agent
+  registered from the first batch of a streamed OTLP trace kept the model
+  `unknown` and that batch's tools, because registration stopped as soon as
+  the trace had an agent. Each later batch now fills the agent's gaps as the
+  first one does: the model while it is unknown, missing instructions, and
+  newly seen tool names. The provider is filled with the model, so an
+  agent first seen without a model span no longer keeps the `openai`
+  fallback beside another provider's model. Values an operator set are
+  kept, and a run the dashboard recorded for its own agent still leaves
+  that agent alone.
+- **A failed MCP tool listing is reported as a failure** (`actionagent`).
+  A server that answered `tools/list` with a JSON-RPC error (HTTP 200, an
+  `error` member) was read as serving no tools, so the run went on without
+  them and `MCPToolDispatcher#all_servers_failed?` stayed false. The client
+  now raises `MCPClient::Error` with the server's code and message, as it
+  does for `tools/call`, and a reply without a `tools` list is an error
+  too. An empty list is still accepted, as are a `"error": null` member
+  beside a valid result and a `-32601` (method not found) reply from a
+  server that serves no tools.
+- **The agent scorecard uses the evaluation's headline run** (`actionagent`).
+  The scorecard picked each evaluation's run with the highest id, while
+  `Evaluation#headline_run` picks the latest by `created_at`. An imported
+  report keeps its own finish time as `created_at`, so importing an older
+  run after a newer one made the agent card show the older run's pass rate.
+  The scorecard now ranks runs as `headline_run` does.
 - **A scoped `after_prompt` callback runs after a tool call** (`activeagent`).
   Dispatching a tool call goes through `process`, which set `action_name`
   to the tool's name and left it there, so after a generation that called

@@ -276,7 +276,13 @@ module ActiveAgent
       #
       # @return [Array<Hash>] tool definitions with :name, :description, :parameters
       def tool_definitions
-        (@tool_definitions || {}).values.map(&:deep_dup)
+        definitions = (@tool_definitions || {}).deep_dup
+
+        if %i[string text uuid].include?(identifier_type)
+          definitions.fetch("get_#{resource_name}").dig(:parameters, :properties, :id)[:type] = "string"
+        end
+
+        definitions.values
       end
 
       # @return [Array<String>] the names of every generated tool
@@ -711,6 +717,13 @@ module ActiveAgent
 
           { count: relation.count }
         end
+      end
+
+      # Tool declarations can be loaded before the database or table exists.
+      def identifier_type
+        @model.type_for_attribute(:id).type if @model&.table_exists?
+      rescue ActiveRecord::ConnectionNotEstablished, ActiveRecord::NoDatabaseError
+        nil
       end
 
       def define_get_tool

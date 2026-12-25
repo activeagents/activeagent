@@ -3,6 +3,7 @@
    uses and never collides with the host app's own CSS. */
 @import "tailwindcss";
 @import "./tokens.css";
+@import "./explorer.css";
 
 @source "./components";
 @source "./contexts";
