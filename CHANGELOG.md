@@ -16,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   metrics, the MCP servers listing, `AgentGeneration.with_tool_calls` and
   tool discovery sent SQLite's `strftime` and `json_array_length` to MySQL,
   which has neither, and raised. Both helpers now match Trilogy too.
+- **OpenAI tools work with ruby_llm 2.3** (`activeagent`). RubyLLM 2.3.0
+  (2026-12-23) asks each tool sent to OpenAI's Responses API, its default
+  for OpenAI, whether it runs in the background. ActiveAgent's tool proxy
+  did not answer, so a RubyLLM agent with tools raised `NoMethodError`
+  before the request was sent. The proxy now answers no.
 
 ## [1.10.0] - 2026-12-07
 
