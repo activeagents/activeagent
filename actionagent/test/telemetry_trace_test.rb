@@ -297,6 +297,15 @@ class TelemetryTraceTest < ActiveSupport::TestCase
     assert_equal 0, ActionAgent::Agent.observed_agents.count,
       "naming the agent should keep the registrar from registering a twin of it"
   end
+
+  test "a run recorded by the dashboard leaves the agent it names untouched" do
+    ActionAgent::Agent.delete_all
+    authored = authored_agent
+
+    ActionAgent::TelemetryTrace.create_from_payload(payload(spans: [ root_span ]), {}, agent: authored)
+
+    assert_nil authored.reload.last_observed_at
+  end
 end
 
 TelemetryTraceTest.ensure_table!
