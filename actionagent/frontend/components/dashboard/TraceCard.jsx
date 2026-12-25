@@ -1,5 +1,7 @@
 import React from 'react';
 import { TYPOGRAPHY } from '../../utils/designTokens';
+import { Button } from './primitives';
+import { traceEvaluationPrompt } from '../../utils/traceEvaluation.mjs';
 import ContextMeter from './ContextMeter';
 import TraceDetail, { traceContext } from './TraceDetail';
 import { formatDuration, traceContentPreview } from './SpanWaterfall';
@@ -25,7 +27,7 @@ const formatTokens = (tokens) => {
 // elsewhere round to dollars.
 const formatCost = (cost) => (cost == null ? null : `$${cost.toFixed(4)}`);
 
-export default function TraceCard({ trace, darkMode, expanded, onToggle }) {
+export default function TraceCard({ trace, darkMode, expanded, onToggle, onDraftEvaluation }) {
   const colors = telemetryColors(darkMode);
   const preview = traceContentPreview(trace);
   const context = traceContext(trace);
@@ -148,6 +150,10 @@ export default function TraceCard({ trace, darkMode, expanded, onToggle }) {
 
       {expanded && (
         <div className="border-t p-4" style={{ borderColor: colors.cardBorder, background: colors.innerBg }}>
+          {onDraftEvaluation && (
+            <Button size="sm" style={{ marginBottom: 12 }} onClick={() => onDraftEvaluation(traceEvaluationPrompt(trace))}
+              title="Review agent, action, status and tool names in Ask before sending">Draft evaluation in Ask →</Button>
+          )}
           <TraceDetail trace={trace} darkMode={darkMode} />
         </div>
       )}

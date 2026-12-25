@@ -55,7 +55,7 @@ const buildSpanStats = (traces) => {
 
 // agentId scopes the view to one agent's traces (per-agent embed: same
 // component, different UX context); embedded hides the page title.
-export default function TracesView({ agentId = null, embedded = false }) {
+export default function TracesView({ agentId = null, embedded = false, onDraftEvaluation }) {
   const { darkMode } = useTheme();
   const [traces, setTraces] = useState([]);
   const [windowReport, setWindowReport] = useState(null);
@@ -67,6 +67,17 @@ export default function TracesView({ agentId = null, embedded = false }) {
   // One trace opens at a time; its spans and their contents expand
   // independently inside it (TraceCard → TraceDetail → SpanWaterfall).
   const [selectedTrace, setSelectedTrace] = useState(null);
+  const renderTrace = trace => (
+    <TraceCard
+      key={trace.id}
+      trace={trace}
+      darkMode={darkMode}
+      expanded={selectedTrace === trace.id}
+      onToggle={() => setSelectedTrace(selectedTrace === trace.id ? null : trace.id)}
+      onDraftEvaluation={onDraftEvaluation}
+    />
+  );
+
   // Deep link: /dashboard/traces?trace=<id> (record id, trace_id, or its
   // 8-char short form) selects and scrolls to that trace, fetching it
   // directly when it falls outside the loaded window.
@@ -953,15 +964,7 @@ export default function TracesView({ agentId = null, embedded = false }) {
               <div style={{ textAlign: 'center', padding: '32px', color: 'rgba(255,255,255,0.5)', fontSize: '14px' }}>
                 No traces match filters
               </div>
-            ) : filteredTraces.map((trace) => (
-              <TraceCard
-                key={trace.id}
-                trace={trace}
-                darkMode
-                expanded={selectedTrace === trace.id}
-                onToggle={() => setSelectedTrace(selectedTrace === trace.id ? null : trace.id)}
-              />
-            ))}
+            ) : filteredTraces.map(renderTrace)}
           </div>
         )}
 
@@ -1263,15 +1266,7 @@ export default function TracesView({ agentId = null, embedded = false }) {
         <div className="space-y-4">
           {filteredTraces.length === 0 ? (
             <div className="text-center py-8 text-gray-500">No traces match filters</div>
-          ) : filteredTraces.map((trace) => (
-            <TraceCard
-              key={trace.id}
-              trace={trace}
-              darkMode={false}
-              expanded={selectedTrace === trace.id}
-              onToggle={() => setSelectedTrace(selectedTrace === trace.id ? null : trace.id)}
-            />
-          ))}
+          ) : filteredTraces.map(renderTrace)}
         </div>
       )}
 

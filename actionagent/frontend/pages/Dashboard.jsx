@@ -183,6 +183,15 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
       if (response.ok) {
         const data = await response.json();
         setAgents([data.agent, ...agents]);
+        if (builderDraft && assistantSession.messages.some(item => item.evaluation?.agent_draft_id === builderDraft.id)) {
+          setAssistantSession(prev => ({ ...prev, messages: prev.messages.map(item =>
+            item.evaluation?.agent_draft_id === builderDraft.id && !item.evaluation.saved
+              ? { ...item, evaluation: { ...item.evaluation, agent_id: data.agent.id, agent_draft_id: null } } : item) }));
+          setBuilderDraft(null);
+          navigateTo('assistant');
+          showNotification('Agent saved. Review the evaluation next.', 'success');
+          return null;
+        }
         setSelectedAgent(data.agent);
         setCurrentView('editor');
         showNotification('Agent created successfully!', 'success');
@@ -325,6 +334,7 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
     ),
     assistant: () => (
       <DashboardAssistant
+        agents={agents}
         session={assistantSession}
         initialPrompt={composer?.view === 'assistant' ? composer.prompt : ''}
         onSessionChange={setAssistantSession}
@@ -401,7 +411,8 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
         }}
       />
     ),
-    traces: () => <TracesView />,
+    traces: () => <TracesView onDraftEvaluation={features.assistantEnabled
+      ? prompt => navigateTo('assistant', null, prompt) : undefined} />,
     metrics: () => <MetricsView />,
     interactions: () => <InteractionsView />,
     tools: () => (

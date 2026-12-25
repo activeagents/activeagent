@@ -188,8 +188,41 @@ class DashboardAssistantServiceTest < ActiveSupport::TestCase
     assert service.execute_tool("prepare_agent_draft", **draft_attributes.merge(tools: [ "teleport" ]))[:error]
     result = service.execute_tool("prepare_agent_draft", **draft_attributes.merge(tools: [ "code", "terminal", "database" ]))
     assert_equal %w[code terminal database], result.dig(:draft, :tools)
-    enum = ActionAgent::DashboardAssistantService::TOOL_DEFINITIONS.last.dig(:parameters, :properties, :tools, :items, :enum)
+    enum = ActionAgent::DashboardAssistantService::TOOL_DEFINITIONS.find { |tool| tool[:name] == "prepare_agent_draft" }.dig(:parameters, :properties, :tools, :items, :enum)
     assert_equal ActionAgent::Agent::AVAILABLE_TOOLS.sort, enum.sort
+  end
+
+  test "evaluation proposals require workspace discovery and validated, editable cases" do
+    other = ActionAgent::Agent.create!(name: "Catalog foreign", user_id: @owner.id + 1, provider: "openai", model: "fixture-model")
+    @agent.update!(instructions: "Private implementation")
+    service = assistant
+    cases = [ { prompt: "Check stock", tools: [ "lookup" ], not_contains: [ "out of stock" ] } ]
+    draft = { name: "Stock checks", scenarios: cases, agent_id: @agent.id }
+    assert service.execute_tool("prepare_evaluation_draft", **draft)[:error]
+    assert_empty service.execute_tool("find_agents", query: "%")[:agents]
+    matches = service.execute_tool("find_agents", query: "catalog")
+    assert_equal [ @agent.id ], matches[:agents].pluck(:id)
+    refute_includes matches.to_json, "Private implementation"
+    assert service.execute_tool("prepare_evaluation_draft", **draft.merge(agent_id: other.id))[:error]
+    [ [], [ { prompt: "No check" } ], [ cases.first.merge(run: true) ], cases * 13 ].each do |bad|
+      invalid = assistant
+      invalid.execute_tool("find_agents")
+      assert invalid.execute_tool("prepare_evaluation_draft", **draft.merge(scenarios: bad))[:error]
+    end
+    assert_no_difference [ "ActionAgent::Evaluation.count", "ActionAgent::EvaluationRun.count" ] do
+      assert_equal({ proposed: 1, saved: false, executed: false }, service.execute_tool("prepare_evaluation_draft", **draft))
+    end
+  end
+
+  test "setup requests are allowlisted and accept no model-provided credentials or destinations" do
+    service = assistant
+    %w[github mcp provider_keys codex claude_code].each do |panel|
+      assert_equal panel, service.execute_tool("show_setup", panel: panel)[:panel]
+    end
+    service = assistant
+    assert service.execute_tool("show_setup", panel: "arbitrary")[:error]
+    assert service.execute_tool("show_setup", panel: "github", url: "bad")[:error]
+    assert service.execute_tool("show_setup", panel: "provider_keys", credential: "bad")[:error]
   end
 
   test "repeated provider tool requests stop at the configured turn budget" do
