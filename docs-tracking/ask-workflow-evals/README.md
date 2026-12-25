@@ -26,13 +26,13 @@ BUNDLE_GEMFILE=gemfiles/rails8.gemfile bin/test actionagent/test/dashboard_assis
 (cd actionagent/frontend && npm ci && npm run build && npm test)
 ```
 
-The nine scenarios in [ask_workflows.yml](../../actionagent/test/evals/ask_workflows.yml) exercise the real assistant through scripted provider responses by default. The negative controls reject unsupported citations, instruction injection and invented side effects. The scripted run verifies plumbing and scoring. Measure model performance separately with an installed local model.
+The nine scenarios in [ask_workflows.yml](../../actionagent/test/evals/ask_workflows.yml) exercise the real assistant through scripted provider responses by default. The negative controls reject unsupported citations, instruction injection and invented side effects. The scripted run verifies plumbing and scoring. Measure model performance separately with a hosted frontier model on OpenRouter (`OPENROUTER_API_KEY`) or Ollama Cloud (`ASK_EVAL_PROVIDER=ollama`, `OLLAMA_API_KEY`). The nine synthetic prompts are sent to that provider.
 
 ```sh
-ASK_EVAL_MODEL=llama3.2:latest ASK_EVAL_PORT=11434 BUNDLE_GEMFILE=gemfiles/rails8.gemfile bin/test actionagent/test/evals/ask_workflows_test.rb
+ASK_EVAL_MODEL=anthropic/claude-sonnet-4.5 BUNDLE_GEMFILE=gemfiles/rails8.gemfile bin/test actionagent/test/evals/ask_workflows_test.rb
 ```
 
-Local results were 51 Ruby tests and 836 frontend tests passing. Chromium exercised desktop and mobile layouts with synthetic responses. The optional Llama 3.2 run passed **2 of 9** cases, recorded failure and ActiveAgent review. It missed agent reuse, a linked suite, setup panels, trace handling, Rails draft requirements and sandbox handoff. This model did not meet the suite gates. An earlier seven-case Qwen 3 4B trial timed out and a larger model trial was interrupted during loading. No hosted provider was evaluated.
+Local results were 51 Ruby tests and 836 frontend tests passing. Chromium exercised desktop and mobile layouts with synthetic responses. The optional Llama 3.2 run passed **2 of 9** cases, recorded failure and ActiveAgent review. It missed agent reuse, a linked suite, setup panels, trace handling, Rails draft requirements and sandbox handoff. This model did not meet the suite gates. An earlier seven-case Qwen 3 4B trial timed out and a larger model trial was interrupted during loading. No hosted provider was evaluated. The live trial now targets hosted models only, and these local results are kept as history: they say little about the models Ask is run with.
 
 
 ## Compatibility with the design review

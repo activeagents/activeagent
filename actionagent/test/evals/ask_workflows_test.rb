@@ -85,11 +85,24 @@ class AskWorkflowsTest < ActiveSupport::TestCase
     end
   end
 
+  # A live trial says something only on a model people run Ask with, so it
+  # goes to a hosted frontier model: OpenRouter (OPENROUTER_API_KEY) or
+  # Ollama Cloud (OLLAMA_API_KEY). ASK_EVAL_PROVIDER picks one, the provider
+  # in ASK_EVAL_MODEL's place is `openrouter` or `ollama`.
+  LIVE = {
+    "openrouter" => { host: "openrouter.ai", key: "OPENROUTER_API_KEY", options: ->(key) { { api_key: key } } },
+    "ollama" => { host: "ollama.com", key: "OLLAMA_API_KEY", options: ->(key) { { host: ActiveAgent::Providers::Ollama::Cloud::HOST, api_key: key } } }
+  }.freeze
+
   if ENV["ASK_EVAL_MODEL"].present?
-    test "run the same prompts against an installed local Ollama model" do
+    test "run the same prompts against a hosted model on OpenRouter or Ollama Cloud" do
       model = ENV.fetch("ASK_EVAL_MODEL")
-      WebMock.disable_net_connect!(allow: "#{@endpoint}/v1/chat/completions")
-      report = VCR.turned_off { workflows(model) }
+      provider = ENV.fetch("ASK_EVAL_PROVIDER", "openrouter")
+      live = LIVE.fetch(provider) { flunk "ASK_EVAL_PROVIDER must be one of #{LIVE.keys.join(', ')}" }
+      key = ENV[live[:key]].presence || flunk("Set #{live[:key]} to run the live trial on #{provider}")
+      ActionAgent.provider_credentials_resolver = ->(_owner, name) { name == provider ? live[:options].call(key) : {} }
+      WebMock.disable_net_connect!(allow: live[:host])
+      report = VCR.turned_off { workflows(model, provider: provider) }
       report.results.each { |row| puts [ row.scenario.key, row.status, row.scores, row.replay.error&.first(120) ].inspect }
       assert_meets_pass_gates report
     ensure
@@ -142,14 +155,14 @@ class AskWorkflowsTest < ActiveSupport::TestCase
     nil
   end
 
-  def workflows(model)
+  def workflows(model, provider: "ollama")
     report = nil
     assert_no_difference [ "ActionAgent::Evaluation.count", "ActionAgent::EvaluationRun.count", "ActionAgent::AgentContext.count",
       "ActionAgent::CodeSession.count", "ActionAgent::SandboxSession.count", "ActionAgent::DraftPullRequest.count" ] do
       report = run_eval_suite(SUITE, available_tools: ObservedAssistant::TOOL_DEFINITIONS.pluck(:name)) do |scenario, _|
         yield scenario if block_given?
         prompt = scenario.prompt.gsub("%{evaluation_id}", @evaluation.id.to_s).gsub("%{run_id}", @run.id.to_s)
-        agent = ObservedAssistant.new(owner: OWNER, provider: "ollama", model: model, message: prompt, allow_provider_processing: true)
+        agent = ObservedAssistant.new(owner: OWNER, provider: provider, model: model, message: prompt, allow_provider_processing: true)
         result = agent.call
         error = workflow_error(scenario.key, result)
         if scenario.key == "recorded_failure"
