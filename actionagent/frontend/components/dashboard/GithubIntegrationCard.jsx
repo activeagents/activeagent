@@ -1,9 +1,9 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { useTheme } from '../../contexts/ThemeContext';
+import { useSandboxStyles, StatusBadge } from './SandboxUI';
 import { dashboardPath, navigateTo } from '../../utils/dashboardPath';
 import { sandboxProjectPath } from '../../utils/projects.mjs';
 import BrowserPanel from './BrowserPanel';
-import CodeSessionPanel, { StatusBadge } from './CodeSessionPanel';
+import CodeSessionPanel from './CodeSessionPanel';
 import DraftPullRequestPanel from './DraftPullRequestPanel';
 import GithubAppSection from './GithubAppSection';
 import RepoPicker from './RepoPicker';
@@ -54,7 +54,7 @@ const CALLBACK_MESSAGES = {
 // refreshKey changes when another Integrations card changed something the
 // sandbox listing reports (the Claude Code connection).
 export default function GithubIntegrationCard({ callbackStatus, appCallbackStatus, refreshKey }) {
-  const { darkMode } = useTheme();
+  const { darkMode, muted, strong, secondaryButton } = useSandboxStyles();
   const [status, setStatus] = useState(null);
   const [available, setAvailable] = useState(null); // repositories the token reaches
   const [selection, setSelection] = useState(new Set());
@@ -285,10 +285,7 @@ export default function GithubIntegrationCard({ callbackStatus, appCallbackStatu
     }
   };
 
-  const muted = darkMode ? 'text-gray-400' : 'text-gray-500';
-  const strong = darkMode ? 'text-white' : 'text-gray-900';
   const rowStyle = { backgroundColor: darkMode ? '#252525' : '#f9fafb' };
-  const secondaryButton = `px-3 py-1 text-sm rounded ${darkMode ? 'bg-gray-700 text-gray-300 hover:bg-gray-600' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`;
   const connection = status?.connection;
   const oauthSelected = connection?.repositories || [];
   const installations = status?.app?.configured ? status.app.installations || [] : [];

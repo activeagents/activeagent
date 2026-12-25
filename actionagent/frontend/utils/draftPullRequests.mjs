@@ -113,7 +113,7 @@ export function selectionSummary(files, selection) {
 
 // One letter per status, as git prints them.
 export function fileStatusLetter(file) {
-  return { added: 'A', modified: 'M', deleted: 'D' }[file.status] || '?';
+  return { added: 'A', modified: 'M', deleted: 'D', renamed: 'R' }[file.status] || '?';
 }
 
 const BRANCH_FORBIDDEN = /[\x00-\x20\x7f~^:?*[\\]|\.\.|@\{|\/\/|^[/-]|\/$|\.$|^@$/;

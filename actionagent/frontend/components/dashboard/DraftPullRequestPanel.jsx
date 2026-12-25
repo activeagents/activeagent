@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useTheme } from '../../contexts/ThemeContext';
 import { dashboardPath } from '../../utils/dashboardPath';
-import { apiErrorMessage, diffLines } from '../../utils/codeSessions.mjs';
+import { apiErrorMessage } from '../../utils/codeSessions.mjs';
 import {
   DEFAULT_UPDATE_MESSAGE,
   PULL_REQUEST_POLL_INTERVAL_MS,
@@ -28,35 +27,12 @@ import {
   toggleSelection,
 } from '../../utils/draftPullRequests.mjs';
 import FixVerification, { startFullSuite } from './evaluations/FixVerification';
-import { StatusBadge } from './CodeSessionPanel';
-
-const DIFF_LINE_CLASSES = {
-  add: { dark: 'text-green-400', light: 'text-green-700' },
-  del: { dark: 'text-red-400', light: 'text-red-700' },
-  hunk: { dark: 'text-blue-300', light: 'text-blue-700' },
-  meta: { dark: 'text-gray-400 font-semibold', light: 'text-gray-500 font-semibold' },
-  context: { dark: 'text-gray-300', light: 'text-gray-700' },
-};
+import ChangesView from './ChangesView';
+import { StatusBadge, useSandboxStyles } from './SandboxUI';
 
 // The server's messages end without a full stop.
 function sentence(text) {
   return /[.!?]$/.test(text) ? text : `${text}.`;
-}
-
-function useClasses() {
-  const { darkMode } = useTheme();
-  return {
-    darkMode,
-    muted: darkMode ? 'text-gray-400' : 'text-gray-500',
-    strong: darkMode ? 'text-white' : 'text-gray-900',
-    border: darkMode ? 'border-gray-700' : 'border-gray-200',
-    link: `underline ${darkMode ? 'text-gray-300 hover:text-white' : 'text-gray-700 hover:text-gray-900'}`,
-    secondaryButton: `px-3 py-1 text-sm rounded ${darkMode ? 'bg-gray-700 text-gray-300 hover:bg-gray-600' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`,
-    primaryButton: 'px-3 py-1 text-sm bg-red-500 text-white rounded hover:bg-red-600 disabled:opacity-50',
-    input: `w-full px-3 py-2 border rounded-lg text-sm ${darkMode ? 'bg-gray-800 border-gray-700 text-white placeholder-gray-500' : 'bg-white border-gray-300 text-gray-900'}`,
-    errorBox: `p-2 rounded text-xs border ${darkMode ? 'bg-red-900/20 border-red-800 text-red-300' : 'bg-red-50 border-red-200 text-red-700'}`,
-    surface: { backgroundColor: darkMode ? '#1a1a1a' : '#ffffff' },
-  };
 }
 
 // Settings -> Integrations: publishing a ready checkout sandbox's changes as
@@ -152,7 +128,7 @@ export default function DraftPullRequestPanel({ sandbox, evaluationId, codeSessi
 
 // The pull request this sandbox opened, if any, and what can be done next.
 export function PullRequestCard({ pullRequest, publishing, error, opening, onOpenDialog, onOpenBranch, single = false }) {
-  const classes = useClasses();
+  const classes = useSandboxStyles();
   const { muted, strong, border, link, secondaryButton, primaryButton, errorBox } = classes;
   const { label, tone } = pullRequestStatus(pullRequest);
   const inProgress = isPublishInProgress(pullRequest);
@@ -209,6 +185,11 @@ export function PullRequestCard({ pullRequest, publishing, error, opening, onOpe
             {pullRequest.branch}{pullRequest.base_branch ? ` → ${pullRequest.base_branch}` : ''}
             {pullRequest.files?.length ? ` · ${pullRequest.files.length} file${pullRequest.files.length === 1 ? '' : 's'}` : ''}
           </p>
+          {pullRequest.url && pullRequest.number && (
+            <a href={`${pullRequest.url}/files`} target="_blank" rel="noopener noreferrer" className={`text-xs ${link}`}>
+              View PR changes on GitHub
+            </a>
+          )}
           {pullRequest.status === 'draft_refused' && <p className={`text-xs ${muted}`}>{pullRequest.error_message}</p>}
           {pullRequest.status === 'failed' && pullRequest.error_message && (
             <p className={errorBox}>{pullRequest.error_message}</p>
@@ -332,7 +313,7 @@ function DraftPullRequestDialog({ sandbox, pullRequest, publishing, mode, onClos
 
 // A fresh preview unmounts this view, discarding any result from the old one.
 function SandboxDraftReview({ sandbox, preview, fields, chosen, codeSession, evaluationId, allowlistApplied }) {
-  const { muted, strong, link, secondaryButton, primaryButton, errorBox } = useClasses();
+  const { muted, strong, link, secondaryButton, primaryButton, errorBox } = useSandboxStyles();
   const [validation, setValidation] = useState(null);
   const sandboxId = sandbox.session_id;
   const sessionId = codeSession?.id;
@@ -456,7 +437,7 @@ export function DraftPullRequestDialogView({
   sandbox, preview, loading, error, publishing, pullRequest, selection, onToggle, fields, onField, allowlistApplied, onApplyAllowlist,
   mode, submitting, onSubmit, onCancel, patchHref, codeSession, evaluationId,
 }) {
-  const classes = useClasses();
+  const classes = useSandboxStyles();
   const { muted, strong, border, link, secondaryButton, primaryButton, input, errorBox, darkMode } = classes;
   const files = preview?.files || [];
   const chosen = useMemo(() => selectedFiles(files, selection), [files, selection]);
@@ -482,8 +463,8 @@ export function DraftPullRequestDialogView({
   }
 
   return (
-    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4" role="dialog" aria-modal="true" aria-label={verb}>
-      <div className={`w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-lg border p-5 space-y-4 ${border} ${darkMode ? 'bg-gray-900' : 'bg-white'}`}>
+    <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-2 sm:p-4" role="dialog" aria-modal="true" aria-label={verb}>
+      <div className={`w-full max-w-4xl max-h-[94dvh] overflow-y-auto rounded-xl border p-3 sm:p-5 space-y-4 ${border} ${darkMode ? 'bg-gray-900' : 'bg-white'}`}>
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className={`text-lg font-medium ${strong}`}>{verb}</p>
@@ -506,7 +487,7 @@ export function DraftPullRequestDialogView({
             )}
             {onApplyAllowlist && (hasUnreadFiles(files) || allowlistApplied) && (
               <div className="flex flex-wrap items-end gap-2">
-                <label className={`flex-1 min-w-[16rem] text-xs space-y-1 ${muted}`}>
+                <label className={`flex-1 min-w-[min(16rem,100%)] text-xs space-y-1 ${muted}`}>
                   <span>Only read paths matching</span>
                   <input
                     type="text"
@@ -537,9 +518,9 @@ export function DraftPullRequestDialogView({
                       onChange={() => onToggle(file.path)}
                     />
                     <span className={`w-4 text-xs font-mono ${muted}`}>{fileStatusLetter(file)}</span>
-                    <span className={`font-mono truncate ${file.refusal ? muted : strong}`}>{file.path}</span>
+                    <span className={`font-mono break-all ${file.refusal ? muted : strong}`}>{file.path}</span>
                     {file.size != null && file.status !== 'deleted' && <span className={`shrink-0 text-xs ${muted}`}>{formatBytes(file.size)}</span>}
-                    {file.refusal && <span className={`shrink-0 text-xs ${darkMode ? 'text-amber-300' : 'text-amber-700'}`}>{file.refusal_message}</span>}
+                    {file.refusal && <span className={`text-xs ${darkMode ? 'text-amber-300' : 'text-amber-700'}`}>{file.refusal_message}</span>}
                   </li>
                 ))}
               </ul>
@@ -554,7 +535,7 @@ export function DraftPullRequestDialogView({
             {chosen.length > 0 && (
               <div className="space-y-2">
                 <p className={`text-xs font-medium uppercase tracking-wide ${muted}`}>{local ? 'Selected changes' : 'What will be published'}</p>
-                {chosen.map((file) => <FileDiff key={file.path} file={file} classes={classes} />)}
+                <ChangesView files={chosen} stacked />
               </div>
             )}
 
@@ -613,7 +594,7 @@ export function DraftPullRequestDialogView({
                 {!local && !available && sentence(publishing?.refusal || 'Publishing is not available for this sandbox')}
                 {!local && available && blocker}
               </p>
-              <div className="flex items-center gap-3">
+              <div className="flex flex-wrap items-center gap-3">
                 {chosen.length > 0 && (
                   <a
                     href={dashboardPath((patchHref || ((paths, title) => patchPath(sandbox.session_id, paths, title)))(
@@ -635,28 +616,6 @@ export function DraftPullRequestDialogView({
           </>
         )}
       </div>
-    </div>
-  );
-}
-
-function FileDiff({ file, classes }) {
-  const { muted, border, darkMode, surface } = classes;
-  const lines = useMemo(() => diffLines(file.diff), [file.diff]);
-
-  return (
-    <div className={`rounded border ${border}`}>
-      <p className={`px-2 py-1 text-xs font-mono border-b ${border} ${muted}`}>{file.path}</p>
-      {file.binary ? (
-        <p className={`px-2 py-1 text-xs ${muted}`}>Binary file, {formatBytes(file.size)}: published as it is in the sandbox.</p>
-      ) : (
-        <pre className="max-h-72 overflow-auto p-2 text-xs font-mono" style={surface}>
-          {lines.map((line, index) => {
-            const tone = DIFF_LINE_CLASSES[line.kind] || DIFF_LINE_CLASSES.context;
-            // A diff's lines have no identity but their position.
-            return <div key={index} className={darkMode ? tone.dark : tone.light}>{line.text || ' '}</div>;
-          })}
-        </pre>
-      )}
     </div>
   );
 }
