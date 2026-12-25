@@ -5,6 +5,48 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- A scenario that gives an expectation both beside its `prompt` and under
+  `expect` (`tools`, `contains`, `not_contains`, `not_tools` or
+  `tool_arguments`) with different values is refused, in a suite, a catalog
+  and a pasted list alike. Before, `expect` won in a suite or catalog and the
+  top-level key won in a pasted JSON list, and the other was dropped without a
+  word. The same value in both places is still accepted.
+- A catalog scenario whose expectations are refused raises
+  `Catalog::InvalidDocument` naming the scenario, set and product, where it
+  raised a bare `ArgumentError`.
+- A `tool_arguments_mismatch` whose only difference is one of type (a number
+  or boolean sent as a string, or the reverse) says so in its recommendation
+  and carries `type_only` in its evidence. Matching itself stays exact.
+
+### Added
+
+- A scenario can forbid tools and expect a tool's arguments. Under `expect`,
+  `not_tools` lists tools a passing answer never calls, and `tool_arguments`
+  maps a tool name to what the arguments of a call to it must be: exact
+  values, nested hashes, and the operators `matches` (a substring or a
+  bounded regex), `present`, `min_size`, `max_size`, `includes` and `equals`
+  (`ActiveAgent::Evals::ArgumentMatcher`). They are scored as
+  `forbidden_tools` and `expected_tool_arguments`, and a replay that misses
+  one fails with the new fault `forbidden_tool_called` or
+  `tool_arguments_mismatch`. A tool called more than once meets its
+  expectation when any one call does. The Markdown and HTML reports, the
+  run overview and the judge's recommendation prompt show both. The keys
+  directly under a tool's name are argument names, and the `matches`
+  patterns checked against one replay share one second. Both keys are read
+  under `expect` and beside a scenario's `prompt`, as `tools` is, so a suite
+  or catalog scenario with a top-level `not_tools` or `tool_arguments` gains
+  that expectation instead of keeping an extension field of that name. A
+  pasted line takes `| not_tools: a, b` and `| tool_arguments: {…}` (a JSON
+  object). Scenarios without either key are parsed, scored and serialised
+  as before. In the dashboard the suite editor writes both keys on its
+  lines, the scenario form edits `not_tools` and keeps a scenario's
+  `tool_arguments`, the catalog entry API takes both under `expect`, and
+  the suite an install pull request writes carries them.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a

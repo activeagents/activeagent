@@ -609,8 +609,10 @@ Who changed the shipping policy last week? | contains: policy
 | Option | Meaning |
 |---|---|
 | `tools: a, b` | A passing answer calls at least one of these tools |
+| `not_tools: a, b` | A passing answer calls none of these tools |
 | `contains: x, y` | The answer must contain each pattern (substring or regex) |
 | `not_contains: x` | The answer must not contain the pattern |
+| `tool_arguments: {"a":{"id":5}}` | A call to each named tool carries these arguments: a JSON object on the line, a `\|` inside it written `\u007c` (see [Tool expectations](/framework/evaluations#tool-expectations)) |
 | `key: k` | A stable key, so results line up across re-imports |
 | `group: g` | Overrides the heading for this line |
 
@@ -803,8 +805,10 @@ one fault, assigned from the evidence in this order:
 |---|---|---|
 | `run_error` | The replay raised, or the model returned nothing | Credentials, model name, throttling |
 | `tool_error` | A tool the agent called returned an error | Fix the tool, or its parameter descriptions |
+| `forbidden_tool_called` | The agent called a tool the scenario forbids | Say in the instructions when not to use it, or narrow its description |
 | `missing_capability` | The agent said no tool covers the task | Add the tool the recommendation names |
 | `expected_tool_not_called` | The scenario expects a tool the agent did not call | Enable the tool, or sharpen its description / the instructions |
+| `tool_arguments_mismatch` | No call to a tool carried the arguments the scenario expects | Tighten the tool's parameter descriptions, or loosen the expectation |
 | `ungrounded_answer` | The agent had tools, called none, and still stated specifics — a count, an id, a date — nothing supplied | Instruct it to answer only from tool results; add the tool that returns this data |
 | `forbidden_content` / `missing_content` | A content expectation failed | Instructions, or the tool's output |
 | `low_quality` | The answer scored below the run's threshold | Read the answer against the weakest criterion |
@@ -1204,7 +1208,7 @@ would ask, create the evaluation with `evaluations_create`, and add more later
 with `scenarios_merge`. Both take scenarios in the forms the New Evaluation
 form takes: `scenarios_text` (the [pasted line format](#scenario-evaluations),
 a JSON array, or a YAML or JSON suite document) or `scenarios`, an array of
-`{ prompt, key, group, notes, tools, contains, not_contains }` objects. A suite
+`{ prompt, key, group, notes, tools, not_tools, tool_arguments, contains, not_contains }` objects. A suite
 document's `production_only` scenarios are left out unless
 `include_production_only` is true. Put the expected-answer rubric in `notes`:
 it is what the judge grades the answer against.

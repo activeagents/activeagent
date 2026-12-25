@@ -493,6 +493,7 @@ function ScenarioForm({ scenario = null, onSave, onCancel }) {
       <Field label="Notes: the rubric, what a good answer does" value={form.notes} onChange={set('notes')} multiline rows={2} />
       <div style={{ display: 'grid', gap: 8, gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))' }}>
         <Field label="Expected tools" value={form.tools} onChange={set('tools')} placeholder="lookup_order, refund_order" mono />
+        <Field label="Never calls tools" value={form.notTools} onChange={set('notTools')} placeholder="cancel_order" mono />
         <Field label="Answer contains" value={form.contains} onChange={set('contains')} placeholder="comma-separated" />
         <Field label="Answer never contains" value={form.notContains} onChange={set('notContains')} placeholder="comma-separated" />
         <Field label="Tags" value={form.tags} onChange={set('tags')} placeholder="billing, regression" />

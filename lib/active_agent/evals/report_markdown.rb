@@ -21,6 +21,8 @@ module ActiveAgent
       # How much of an answer the whole report quotes; a scenario copied on
       # its own quotes the whole answer.
       MARKDOWN_ANSWER_LIMIT = 1_500
+      # How much of a tool's expected arguments an expectation line shows.
+      ARGUMENTS_LIMIT = 300
 
       def to_markdown
         lines = [ "# #{markdown_title}", "" ]
@@ -231,6 +233,10 @@ module ActiveAgent
       def expectation_lines(scenario)
         lines = []
         lines << "Expects tools: #{scenario.expected_tools.map { |name| "`#{name}`" }.join(' or ')}" if scenario.expected_tools.any?
+        scenario.expected_tool_arguments.each do |tool, expected|
+          lines << "Expects `#{tool}` to be called with: `#{expected.to_json.truncate(ARGUMENTS_LIMIT)}`"
+        end
+        lines << "Expects no call to: #{scenario.forbidden_tools.map { |name| "`#{name}`" }.join(' or ')}" if scenario.forbidden_tools.any?
         lines << "Expects the answer to contain: #{scenario.expected_patterns.map { |text| "`#{text}`" }.join(', ')}" if scenario.expected_patterns.any?
         lines << "Expects the answer not to contain: #{scenario.forbidden_patterns.map { |text| "`#{text}`" }.join(', ')}" if scenario.forbidden_patterns.any?
         lines.map { |line| "- #{line}" }

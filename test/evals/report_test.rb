@@ -1268,4 +1268,92 @@ class EvalsReportTest < ActiveSupport::TestCase
     assert_includes partly_priced.to_html, %(<div class="cost-line">~$0.0010</div>),
                     "a replay with no price makes the sum a lower bound, with no token working to show"
   end
+
+  # --- forbidden tools and tool arguments ---------------------------------------
+
+  def tool_expectation_report
+    strict = scenario("s_strict", "Which tickets are open?", group: "desk", tools: [ "find_tickets" ], not_tools: [ "index_status" ],
+                      tool_arguments: { "find_tickets" => { "status" => "open" }, "inbox_status" => {} })
+    results = [
+      result(strict, gpt, replay(answer: "Ticket 12 is open.", tool_calls: [
+        { "name" => "find_tickets", "arguments" => { "status" => "open" } }, { "name" => "inbox_status" }
+      ])),
+      result(strict, llama, replay(answer: "The index is fine.", tool_calls: [
+        { "name" => "find_tickets", "arguments" => { "status" => "open" } }, { "name" => "inbox_status" }, { "name" => "index_status" }
+      ]), score: 0.6)
+    ]
+    Report.new(results: results, models: models)
+  end
+
+  def test_markdown_lists_forbidden_tools_and_expected_arguments
+    markdown = tool_expectation_report.to_markdown
+
+    assert_includes markdown, "- Expects tools: `find_tickets`\n" \
+                              "- Expects `find_tickets` to be called with: `{\"status\":\"open\"}`\n" \
+                              "- Expects `inbox_status` to be called with: `{}`\n" \
+                              "- Expects no call to: `index_status`"
+    assert_includes markdown, "forbidden tool called"
+    assert_includes markdown, "The agent called index_status, which the scenario forbids."
+  end
+
+  def test_html_marks_forbidden_tools_and_the_calls_made_to_them
+    html = tool_expectation_report.to_html
+
+    assert_includes html, %(<span class="expect" title="called with {&quot;status&quot;:&quot;open&quot;}">find_tickets(…)</span>) +
+                          %(<span class="expect" title="called with any arguments">inbox_status(…)</span>) +
+                          %(<span class="expect forbid" title="must not be called">index_status</span>)
+    assert_includes html, %(<span class="call-hit">find_tickets</span><span class="call-hit">inbox_status</span><span class="call-err">index_status</span>)
+    assert_includes html, "forbidden tool called"
+    assert_includes html, %(and no call to <code>index_status</code>)
+  end
+
+  def test_markdown_shortens_long_expected_arguments_and_joins_forbidden_tools_with_or
+    task = scenario("s_long", "Which tickets are open?", not_tools: %w[index_status inbox_status],
+                    tool_arguments: { "find_tickets" => { "query" => "q" * 1_000 } })
+    markdown = Report.new(results: [ result(task, gpt, replay(answer: "None.")) ], models: models).to_markdown
+    line = markdown.lines.find { |text| text.start_with?("- Expects `find_tickets` to be called with: ") }.chomp
+
+    assert_equal 300, ActiveAgent::Evals::ReportMarkdown::ARGUMENTS_LIMIT
+    assert_equal "- Expects `find_tickets` to be called with: ``".length + 300, line.length
+    assert_includes markdown, "- Expects no call to: `index_status` or `inbox_status`\n"
+  end
+
+  def test_html_shows_the_arguments_expected_of_a_tool_that_is_also_expected_by_name
+    task = scenario("s_args", "Which tickets are open?", tools: %w[find_tickets inbox_status],
+                    tool_arguments: { "find_tickets" => { "status" => "open" }, "index_status" => {} })
+    html = Report.new(results: [ result(task, gpt, replay(answer: "None.", tool_calls: [])) ], models: models).to_html
+
+    assert_includes html, %(<span class="expect" title="called with {&quot;status&quot;:&quot;open&quot;}">find_tickets(…)</span>) +
+                          %(<span class="expect">inbox_status</span>) +
+                          %(<span class="expect" title="called with any arguments">index_status(…)</span>)
+  end
+
+  def test_html_marks_a_call_as_a_hit_only_when_its_arguments_were_the_expected_ones
+    task = scenario("s_args", "Which tickets are open?", tools: [ "find_tickets" ], tool_arguments: { "find_tickets" => { "status" => "open" } })
+    wrong = result(task, gpt, replay(answer: "None.", tool_calls: [ { "name" => "find_tickets", "arguments" => { "status" => "closed" } } ]))
+    right = result(task, llama, replay(answer: "None.", tool_calls: [
+      { "name" => "find_tickets", "arguments" => { "status" => "closed" } }, { "name" => "find_tickets", "arguments" => { "status" => "open" } }
+    ]))
+    report = Report.new(results: [ wrong, right ], models: models)
+
+    assert_equal "tool_arguments_mismatch", wrong.fault
+    assert_equal [ [ "find_tickets", nil ] ], report.send(:tool_call_labels, wrong)
+    assert_equal [ [ "find_tickets ×2", "call-hit" ] ], report.send(:tool_call_labels, right)
+    assert_includes report.to_html, %(<div class="calls"><span>find_tickets</span></div>)
+  end
+
+  def test_the_overview_says_what_a_pass_needs_of_the_tools
+    needs = ActiveAgent::Evals::Overview.pass_needs_text(tool_expectation_report.results.first.scenario.expectations)
+
+    assert_equal "A call to find_tickets, the expected arguments to find_tickets and inbox_status, and no call to index_status", needs
+  end
+
+  def test_a_report_of_scenarios_in_the_old_format_shows_no_new_expectation
+    [ report.to_markdown, report.to_html ].each do |text|
+      assert_not_includes text, "Expects no call to"
+      assert_not_includes text, "to be called with"
+      assert_not_includes text, %(class="expect forbid")
+    end
+    assert report.to_h["results"].none? { |entry| entry["scores"].key?("forbidden_tools") || entry["scores"].key?("expected_tool_arguments") }
+  end
 end

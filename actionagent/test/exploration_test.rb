@@ -296,6 +296,31 @@ class ExplorationTest < ActiveSupport::TestCase
     end
   end
 
+  test "every line the suite editor's Save writes reads back as the scenario it was written from" do
+    SUITE_EDITOR_LINES.each do |example|
+      entry = example["entry"]
+      parsed = ActiveAgent::Evals::ScenarioParser.parse("# #{entry['group']}\n#{example['line']}").sole
+
+      assert_equal entry.values_at("key", "prompt", "group", "notes", "expectations"),
+        parsed.values_at("key", "prompt", "group", "notes", "expectations"), entry["key"]
+    end
+  end
+
+  test "a Save in the suite editor keeps a scenario's forbidden tools and tool arguments" do
+    agent = ActionAgent::Agent.create!(name: "Order desk", provider: "mock", model: "mock", instructions: "Answer about orders.")
+    evaluation = ActionAgent::Evaluation.create!(agent: agent, name: "Suite", criteria: [ { "key" => "response_present", "type" => "response_present" } ])
+    expectations = { "tools" => [ "lookup_order" ], "not_tools" => [ "cancel_order" ],
+                     "tool_arguments" => { "lookup_order" => { "number" => "A-17" } } }
+    evaluation.scenarios.create!(key: "orders_1", group: "Orders", prompt: "Where is order A-17?", expectations: expectations, position: 0)
+    text = evaluation.scenarios.map do |scenario|
+      "# #{scenario.group}\n#{ActionAgent::Exploration.suite_editor_line(scenario.as_json_summary.stringify_keys)}"
+    end.join("\n")
+
+    evaluation.replace_scenarios!(ActiveAgent::Evals::ScenarioParser.parse(text))
+
+    assert_equal expectations, evaluation.scenarios.sole.expectations
+  end
+
   test "the project's first accept creates its evaluation when it has none, on the target agent" do
     @project.evaluation.destroy!
     exploration = explore(candidate("Where is order A-17?"))

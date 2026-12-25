@@ -53,6 +53,7 @@ export function scenarioForm(scenario = {}) {
     tools: (expectations.tools || []).join(', '),
     contains: (expectations.contains || []).join(', '),
     notContains: (expectations.not_contains || []).join(', '),
+    notTools: (expectations.not_tools || []).join(', '),
     tags: (scenario.tags || []).join(', '),
     productionOnly: Boolean(scenario.production_only),
     enabled: scenario.enabled !== false,
@@ -60,14 +61,21 @@ export function scenarioForm(scenario = {}) {
 }
 
 // The request body for a scenario from its form. `expect` always carries
-// all three lists, so clearing one in the form clears it on the scenario.
+// the form's four lists, so clearing one in the form clears it on the
+// scenario. The form has no field for `tool_arguments`, and the server keeps
+// an expectation `expect` does not name.
 export function scenarioPayload(form) {
   return {
     scenario: {
       key: form.key.trim(),
       prompt: form.prompt.trim(),
       notes: form.notes.trim(),
-      expect: { tools: splitList(form.tools), contains: splitList(form.contains), not_contains: splitList(form.notContains) },
+      expect: {
+        tools: splitList(form.tools),
+        contains: splitList(form.contains),
+        not_contains: splitList(form.notContains),
+        not_tools: splitList(form.notTools ?? ''),
+      },
       tags: splitList(form.tags),
       production_only: form.productionOnly,
       enabled: form.enabled,
@@ -87,7 +95,10 @@ export function scenarioFormProblem(form) {
 // contains refund".
 export function expectationText(expectations = {}) {
   const parts = [];
+  const argumentTools = Object.keys(expectations.tool_arguments || {});
   if (expectations.tools?.length) parts.push(`tools ${expectations.tools.join(', ')}`);
+  if (expectations.not_tools?.length) parts.push(`never calls ${expectations.not_tools.join(', ')}`);
+  if (argumentTools.length) parts.push(`arguments of ${argumentTools.join(', ')}`);
   if (expectations.contains?.length) parts.push(`contains ${expectations.contains.join(', ')}`);
   if (expectations.not_contains?.length) parts.push(`never ${expectations.not_contains.join(', ')}`);
   return parts.join(' · ');

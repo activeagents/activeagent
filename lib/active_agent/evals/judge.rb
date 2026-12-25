@@ -48,6 +48,8 @@ module ActiveAgent
       # are its grading rubric, a "Must not…" clause tends to come last, and a
       # judge that never saw it recommends against it.
       NOTES_LIMIT = 1_500
+      # How much of a scenario's expected tool arguments the judge is shown.
+      TOOL_ARGUMENTS_LIMIT = 600
 
       # A caller that explicitly selected a judge may require transport errors
       # to abort that run. By default an unavailable judge leaves a score empty.
@@ -126,7 +128,7 @@ module ActiveAgent
 
           Scenario (the user's message):
           #{scenario.prompt}
-          #{"Expected tools: #{scenario.expected_tools.join(', ')}" if scenario.expected_tools.any?}
+          #{tool_expectation_lines(scenario)}
           #{"Notes: #{scenario.notes.truncate(NOTES_LIMIT)}" if scenario.notes.present?}
 
           Tools the agent called:
@@ -238,6 +240,18 @@ module ActiveAgent
       end
 
       private
+
+      # What the scenario expects of the agent's tool calls, one line per
+      # kind of expectation it declares.
+      def tool_expectation_lines(scenario)
+        lines = []
+        lines << "Expected tools: #{scenario.expected_tools.join(', ')}" if scenario.expected_tools.any?
+        lines << "Tools that must not be called: #{scenario.forbidden_tools.join(', ')}" if scenario.forbidden_tools.any?
+        if scenario.expected_tool_arguments.any?
+          lines << "Expected tool arguments: #{scenario.expected_tool_arguments.to_json.truncate(TOOL_ARGUMENTS_LIMIT)}"
+        end
+        lines.join("\n")
+      end
 
       # The judge is asked for `{ "name", "description" }`; a bare string is
       # taken as the name, and anything else is dropped rather than rendered

@@ -47,7 +47,9 @@ class ProjectInstallPullRequestTest < ActionDispatch::IntegrationTest
     @project.evaluation.scenarios.create!(key: "posts_1", group: "Posts", prompt: "How many posts are published?",
       expectations: { "tools" => [ "count_posts" ] }, notes: "The seed data has two.", position: 0)
     @project.evaluation.scenarios.create!(key: "posts_2", group: "Posts", prompt: "Disabled", enabled: false, position: 1)
-    @project.evaluation.scenarios.create!(key: "hello", prompt: "Say hello", expectations: { "contains" => [ "hello" ] }, position: 2)
+    @project.evaluation.scenarios.create!(key: "hello", prompt: "Say hello", position: 2, expectations: {
+      "contains" => [ "hello" ], "not_tools" => [ "count_posts" ], "tool_arguments" => { "greet" => { "name" => { "present" => true } } }
+    })
     @sandbox = live_sandbox!
     @base = bootstrapped_checkout!
   end
@@ -106,6 +108,9 @@ class ProjectInstallPullRequestTest < ActionDispatch::IntegrationTest
     assert_equal [ "Posts", "How many posts are published?", [ "count_posts" ], "The seed data has two." ],
       [ posts.group, posts.prompt, posts.expected_tools, posts.notes ]
     assert_equal [ "hello" ], loaded.find("hello").expected_patterns
+    assert_equal [ "count_posts" ], loaded.find("hello").forbidden_tools
+    assert_equal({ "greet" => { "name" => { "present" => true } } }, loaded.find("hello").expected_tool_arguments)
+    assert_equal({ "tools" => [ "count_posts" ] }, posts.expectations)
   end
 
   test "publishing opens a draft with the chosen files, and later boots check its branch out without installing again" do
