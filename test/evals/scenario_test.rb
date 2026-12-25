@@ -53,12 +53,36 @@ class EvalsScenarioTest < ActiveSupport::TestCase
     assert_equal({ "lookup_order" => { "number" => "ABC-123" } }, scenario.expected_tool_arguments)
   end
 
-  def test_an_expectation_under_expect_wins_over_the_top_level
-    scenario = Scenario.from_hash({ "prompt" => "Hello?", "not_tools" => [ "cancel_order" ], "tool_arguments" => { "a" => { "q" => 1 } },
-                                    "expect" => { "not_tools" => [ "refund_order" ], "tool_arguments" => { "b" => { "q" => 2 } } } })
+  def test_an_expectation_given_twice_with_different_values_is_refused
+    %w[tools contains not_contains not_tools].each do |name|
+      error = assert_raises(ArgumentError) do
+        Scenario.from_hash({ "prompt" => "Hello?", name => [ "one" ], "expect" => { name => [ "other" ] } })
+      end
+      assert_equal "#{name} is given both beside the prompt and under expect, with different values; keep one", error.message
+    end
+    assert_raises(ArgumentError) do
+      Scenario.from_hash({ "prompt" => "Hello?", "tool_arguments" => { "a" => { "q" => 1 } }, "expect" => { "tool_arguments" => { "b" => { "q" => 2 } } } })
+    end
+  end
 
-    assert_equal %w[refund_order], scenario.forbidden_tools
-    assert_equal({ "b" => { "q" => 2 } }, scenario.expected_tool_arguments)
+  def test_an_expectation_given_twice_with_the_same_value_is_kept
+    scenario = Scenario.from_hash({ "prompt" => "Hello?", "tools" => "lookup_order", "not_tools" => [ "cancel_order" ],
+                                    "tool_arguments" => { lookup_order: { number: 1 } },
+                                    "expect" => { "tools" => [ "lookup_order" ], "not_tools" => [ "cancel_order" ],
+                                                  "tool_arguments" => { "lookup_order" => { "number" => 1 } } } })
+
+    assert_equal %w[lookup_order], scenario.expected_tools
+    assert_equal %w[cancel_order], scenario.forbidden_tools
+    assert_equal({ "lookup_order" => { "number" => 1 } }, scenario.expected_tool_arguments)
+  end
+
+  def test_tool_arguments_that_are_empty_but_not_a_hash_raise
+    [ [], false, 0 ].each do |value|
+      assert_raises(ArgumentError, value.inspect) { Scenario.from_hash({ "prompt" => "Hello?", "expect" => { "tool_arguments" => value } }) }
+    end
+    [ nil, {}, "", " " ].each do |value|
+      assert_equal({}, Scenario.from_hash({ "prompt" => "Hello?", "expect" => { "tool_arguments" => value } }).expected_tool_arguments)
+    end
   end
 
   def test_top_level_tool_arguments_that_are_not_a_hash_per_tool_raise

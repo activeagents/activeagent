@@ -1059,7 +1059,7 @@ Each argument is written as the value it must have, or as operators:
 
 | Written as | The argument must |
 |---|---|
-| a string, number, boolean or `null` | equal it. Strings are compared exactly, numbers by value (`3` equals `3.0`), and `null` also matches an argument that was not sent |
+| a string, number, boolean or `null` | equal it. Strings are compared exactly, numbers by value (`3` equals `3.0`), and `null` also matches an argument that was not sent. A number never equals the string that spells it: `5` does not match `"5"`. When that is the only difference, the `tool_arguments_mismatch` recommendation says so; declare the parameter's type in the tool's schema, or expect the value with `matches` |
 | a list | be that list, element for element, in order |
 | a hash of argument names | be a hash whose named keys meet their own expectations, so a nested argument is written as it is nested |
 | `{ matches: "text" }` | be a string, number or boolean that contains the text in any case, or matches it as a regex (`Scorer.matches_pattern?`, the same bounded match `contains` uses) |
@@ -1082,12 +1082,14 @@ share a single second, the time one `contains` pattern may take on an
 answer. Nothing in an expectation is evaluated as code.
 
 Both keys are read under `expect` (or `expectations`) and, as `tools`,
-`contains` and `not_contains` are, beside the scenario's `prompt`; `expect`
-wins where both name one. A suite or catalog scenario with a `not_tools` or
+`contains` and `not_contains` are, beside the scenario's `prompt`. An
+expectation written in both places must say the same thing in each: one that
+differs is refused, in every document shape, rather than one of the two being
+dropped. A suite or catalog scenario with a `not_tools` or
 `tool_arguments` key of its own therefore gains that expectation, and the
 key is no longer kept as an extension field. `tool_arguments` in any other
-shape than tool name => hash is refused (`ArgumentError`, or `ParseError`
-from the parser). A pasted line takes `| not_tools: a, b` and
+shape than tool name => hash is refused (`ArgumentError`, `ParseError` from
+the parser, or `Catalog::InvalidDocument` naming the scenario from a catalog). A pasted line takes `| not_tools: a, b` and
 `| tool_arguments: {"lookup_order":{"number":"ABC-123"}}`, a JSON object on
 the line in which a `|` inside a string is written `\u007c`. Scenarios that
 use neither key are scored exactly as before, with the same score keys.

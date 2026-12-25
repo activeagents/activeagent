@@ -454,4 +454,21 @@ class ActiveAgentEvalsCatalogTest < ActiveSupport::TestCase
     assert_equal scenario.expectations, canonical["expect"]
     assert_not canonical.key?("not_tools")
   end
+
+  test "refuses a scenario's malformed or doubled expectations as an invalid document, naming the scenario" do
+    document = lambda do |scenario|
+      { "catalog" => "c", "products" => [ { "key" => "support", "sets" => [ { "key" => "orders", "scenarios" => [ scenario ] } ] } ] }.to_yaml
+    end
+
+    error = assert_raises(ActiveAgent::Evals::Catalog::InvalidDocument) do
+      ActiveAgent::Evals::Catalog.parse(document.call("key" => "orders_1", "prompt" => "Where is it?", "expect" => { "tool_arguments" => { "lookup_order" => "ABC" } }))
+    end
+    assert_equal 'scenario "orders_1" of set "orders" of product "support": tool_arguments must map each tool name to a hash of argument expectations',
+                 error.message
+
+    error = assert_raises(ActiveAgent::Evals::Catalog::InvalidDocument) do
+      ActiveAgent::Evals::Catalog.parse(document.call("key" => "orders_2", "prompt" => "Where is it?", "not_tools" => [ "a" ], "expect" => { "not_tools" => [ "b" ] }))
+    end
+    assert_match(/\Ascenario "orders_2" of set "orders" of product "support": not_tools is given both/, error.message)
+  end
 end

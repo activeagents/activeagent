@@ -851,7 +851,7 @@ export default function ScenarioSuitePanel({
           />
           <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 12, color: 'var(--color-text-muted)', flexWrap: 'wrap' }}>
             <span style={{ flex: 1, minWidth: 240 }}>
-              One message per line. <code style={{ fontFamily: MONO }}># Heading</code> starts a group; <code style={{ fontFamily: MONO }}>| tools: a, b</code>, <code style={{ fontFamily: MONO }}>| not_tools: c</code>, <code style={{ fontFamily: MONO }}>| contains: x</code>, <code style={{ fontFamily: MONO }}>| not_contains: y</code> set expectations. Keep a scenario's <code style={{ fontFamily: MONO }}>key</code> to keep its history.
+              One message per line. <code style={{ fontFamily: MONO }}># Heading</code> starts a group; <code style={{ fontFamily: MONO }}>| tools: a, b</code>, <code style={{ fontFamily: MONO }}>| not_tools: c</code>, <code style={{ fontFamily: MONO }}>| contains: x</code>, <code style={{ fontFamily: MONO }}>| not_contains: y</code>, <code style={{ fontFamily: MONO }}>{'| tool_arguments: {"a":{"id":5}}'}</code> set expectations. Keep a scenario's <code style={{ fontFamily: MONO }}>key</code> to keep its history.
             </span>
             <Button variant="primary" size="sm" onClick={saveScenarios}>Save scenarios</Button>
           </div>

@@ -250,8 +250,15 @@ module ActiveAgent
               "task needs, loosen it in the scenario." ]
           end
 
+        type_only = sent.any? { |arguments| ArgumentMatcher.match_ignoring_types?(expected, arguments) }
+        if type_only
+          recommendation += " A call differed only in type: a number or boolean was sent as a string, or the other way " \
+                            "round. Declare the parameter's type in the tool's schema, or expect the value with `matches`."
+        end
+
         result("tool_arguments_mismatch", summary, recommendation,
                "tools" => unmet.keys, "expected" => unmet, "sent" => sent.first(ARGUMENTS_EVIDENCE_LIMIT),
+               "type_only" => type_only || nil,
                "not_called" => (unmet.keys - called_tools).presence)
       end
 

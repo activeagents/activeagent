@@ -373,4 +373,27 @@ class EvalsScenarioParserTest < ActiveSupport::TestCase
     assert_equal [ %w[tools contains not_contains], %w[tools], [] ], parsed.map { |entry| entry["expectations"].keys }
     assert_equal %w[prompt group group_name key notes expectations production_only position], parsed.first.keys
   end
+
+  test "an expectation given twice is refused when it differs, in a list of objects and in a suite alike" do
+    doubled = { "key" => "k1", "prompt" => "Hello?", "not_tools" => [ "cancel_order" ], "expect" => { "not_tools" => [ "refund_order" ] } }
+
+    error = assert_raises(ActiveAgent::Evals::ScenarioParser::ParseError) { ActiveAgent::Evals::ScenarioParser.parse([ doubled ].to_json) }
+    assert_equal "scenario k1: not_tools is given both beside the prompt and under expect, with different values; keep one", error.message
+    assert_raises(ActiveAgent::Evals::ScenarioParser::ParseError) do
+      ActiveAgent::Evals::ScenarioParser.parse({ "groups" => [ { "key" => "g", "scenarios" => [ doubled ] } ] }.to_yaml)
+    end
+    assert_raises(ActiveAgent::Evals::ScenarioParser::ParseError) do
+      ActiveAgent::Evals::ScenarioParser.parse([ doubled.merge("tools" => "a", "expect" => { "tools" => [ "b" ] }) ].to_json)
+    end
+
+    same = doubled.merge("expect" => { "not_tools" => "cancel_order" })
+    assert_equal({ "not_tools" => [ "cancel_order" ] }, ActiveAgent::Evals::ScenarioParser.parse([ same ].to_json).first["expectations"])
+  end
+
+  test "a line whose tool_arguments were cut at a | says how to write one" do
+    error = assert_raises(ActiveAgent::Evals::ScenarioParser::ParseError) do
+      ActiveAgent::Evals::ScenarioParser.parse('Where is it? | tool_arguments: {"a":{"q":"x | y"}} | key: k2')
+    end
+    assert_includes error.message, 'with any | inside it written \\u007c'
+  end
 end

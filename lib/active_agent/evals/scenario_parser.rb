@@ -142,6 +142,7 @@ module ActiveAgent
             end
             validate_tool_arguments(expectations["tool_arguments"]) if expectations
             validate_tool_arguments(entry["tool_arguments"])
+            (LIST_EXPECTATIONS + %w[tool_arguments]).each { |field| declared(expectations.stringify_keys, entry, field) } if expectations
           end
         end
 
@@ -149,6 +150,14 @@ module ActiveAgent
           scenario(prompt: item.prompt, group: item.group, group_name: item.group_name, key: item.key,
                    notes: item.notes, expectations: item.expectations, production_only: item.production_only?)
         end
+      end
+
+      # Refuses an expectation declared beside the prompt and under `expect`
+      # with different values, as Scenario.from_hash does.
+      def declared(expectations, entry, field)
+        Scenario.declared(expectations, entry, field)
+      rescue ArgumentError => e
+        raise ParseError, "scenario #{entry['key'].presence || entry['prompt'].to_s.truncate(40).inspect}: #{e.message}"
       end
 
       # Returns the tool arguments as a Scenario keeps them.
@@ -172,8 +181,9 @@ module ActiveAgent
         return nil if prompt.blank?
 
         expectations = (entry["expectations"] || entry["expect"] || {}).to_h.stringify_keys
+        (LIST_EXPECTATIONS + %w[tool_arguments]).each { |field| declared(expectations, entry, field) }
         LIST_EXPECTATIONS.each do |field|
-          expectations[field] = Array(entry[field]) if entry.key?(field)
+          expectations[field] = Array(entry[field]) if entry.key?(field) && !expectations.key?(field)
           # A nested expectation written as one value ({ contains: "30" })
           # is a list of one: the persisted scenario and the dashboard's
           # matrix read each field as an array.
@@ -255,7 +265,8 @@ module ActiveAgent
 
         validate_tool_arguments(JSON.parse(value))
       rescue JSON::ParserError
-        raise ParseError, "a line's tool_arguments must be a JSON object: #{value.truncate(80).inspect}"
+        raise ParseError, "a line's tool_arguments must be a JSON object, with any | inside it written \\u007c: " \
+                          "#{value.truncate(80).inspect}"
       end
 
       # `prompt | tools: a, b | contains: x` → [prompt, { "tools" => "a, b", ... }]

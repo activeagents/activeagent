@@ -74,6 +74,28 @@ module ActiveAgent
         named?(expected.transform_keys(&:to_s), arguments, 0, budget)
       end
 
+      # Whether `arguments` would meet `expected` if a number or boolean and
+      # the string that spells it were the same value ("5" for 5). Nothing is
+      # scored this way: Diagnosis uses it to say that a miss is one of type
+      # only.
+      def match_ignoring_types?(expected, arguments, budget: PatternBudget.new)
+        match?(untyped(expected), untyped(arguments_hash(arguments)), budget: budget)
+      end
+
+      # `value` with every number and boolean written as its string; a float
+      # with no fraction is written as the integer, so 3.0 still equals 3.
+      def untyped(value)
+        case value
+        when Hash then value.to_h { |key, item| [ key.to_s, OPERATORS.include?(key.to_s) && !%w[equals includes].include?(key.to_s) ? item : untyped(item) ] }
+        when Array then value.map { |item| untyped(item) }
+        when Float then value.finite? && value == value.to_i ? value.to_i.to_s : value.to_s
+        when Integer, true, false then value.to_s
+        when Symbol then value.to_s
+        else value
+        end
+      end
+      private_class_method :untyped
+
       def arguments_hash(arguments)
         arguments = JSON.parse(arguments) if arguments.is_a?(String)
         arguments.is_a?(Hash) ? arguments : {}

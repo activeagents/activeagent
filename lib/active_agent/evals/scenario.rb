@@ -39,7 +39,9 @@ module ActiveAgent
       # a persisted record's attributes. Expectations are read from an
       # `expectations`/`expect` sub-hash (`tools`, `contains`, `not_contains`,
       # `not_tools`, `tool_arguments`) or from those keys at the top level.
-      # The sub-hash wins where both name an expectation.
+      # An expectation written in both places must say the same thing in each:
+      # one that differs raises, because whichever were kept, the scenario
+      # would not be checking what one of the two says.
       # Pass +metadata+ when extension fields have been separated from a
       # document; its literal `metadata` key may itself be an extension.
       def self.from_hash(attributes, group: nil, group_name: nil, metadata: nil)
@@ -52,25 +54,45 @@ module ActiveAgent
           group: attrs["group"].presence || group,
           group_name: attrs["group_name"].presence || group_name,
           prompt: attrs.fetch("prompt").to_s.strip,
-          expected_tools: list(expect["tools"] || attrs["tools"]),
-          expected_patterns: list(expect["contains"] || attrs["contains"]),
-          forbidden_patterns: list(expect["not_contains"] || attrs["not_contains"]),
+          expected_tools: list(declared(expect, attrs, "tools")),
+          expected_patterns: list(declared(expect, attrs, "contains")),
+          forbidden_patterns: list(declared(expect, attrs, "not_contains")),
           notes: attrs["notes"].presence,
           production_only: attrs["production_only"] == true,
           position: attrs["position"],
           tags: list(attrs["tags"]),
           params: (attrs["params"] || {}).to_h.deep_stringify_keys,
           metadata: (metadata || {}).to_h.deep_stringify_keys,
-          forbidden_tools: list(expect["not_tools"] || attrs["not_tools"]),
-          expected_tool_arguments: tool_arguments(expect["tool_arguments"] || attrs["tool_arguments"])
+          forbidden_tools: list(declared(expect, attrs, "not_tools")),
+          expected_tool_arguments: tool_arguments(declared(expect, attrs, "tool_arguments"))
         )
       end
 
+      # The expectation `name` as the document declares it: under `expect`,
+      # or beside the prompt. Declared in both with different values, it
+      # raises.
+      def self.declared(expect, attrs, name)
+        nested = expect[name]
+        beside = attrs[name]
+        if expect.key?(name) && attrs.key?(name) && !same_declaration?(name, nested, beside)
+          raise ArgumentError, "#{name} is given both beside the prompt and under expect, with different values; keep one"
+        end
+
+        expect.key?(name) ? nested : beside
+      end
+
+      def self.same_declaration?(name, nested, beside)
+        return list(nested) == list(beside) unless name == "tool_arguments"
+
+        [ nested, beside ].map { |value| value.is_a?(Hash) ? value.deep_stringify_keys : value }.uniq.one?
+      end
+
       # `{ tool name => { argument name => expectation } }` with string keys.
+      # Nothing, an empty hash and an empty string are no expectation.
       # Anything else raises: an expectation dropped without a word would
       # let a scenario pass that its author meant to fail.
       def self.tool_arguments(value)
-        return {} if value.blank?
+        return {} if value.nil? || value == {} || (value.is_a?(String) && value.blank?)
 
         valid = value.is_a?(Hash) && value.all? { |tool, expected| tool.to_s.present? && expected.is_a?(Hash) }
         raise ArgumentError, "tool_arguments must map each tool name to a hash of argument expectations" unless valid

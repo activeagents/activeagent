@@ -192,4 +192,14 @@ class EvalsArgumentMatcherTest < ActiveSupport::TestCase
     assert Matcher.match?({ "q" => { "matches" => "REFUND" } }, { "q" => "a refund" }, budget: budget)
     assert_not Matcher.match?({ "q" => { "matches" => "^a" } }, { "q" => "a refund" }, budget: budget), "no regex is tried"
   end
+
+  test "ignoring types, a number or boolean equals the string that spells it, and nothing else changes" do
+    assert_not Matcher.match?({ "id" => 5 }, { "id" => "5" })
+    assert Matcher.match_ignoring_types?({ "id" => 5 }, { "id" => "5" })
+    assert Matcher.match_ignoring_types?({ "id" => "5", "flags" => [ true, 2.0 ] }, { "id" => 5, "flags" => [ "true", "2" ] })
+    assert Matcher.match_ignoring_types?({ "filter" => { "ids" => { "includes" => 7 } } }, { "filter" => { "ids" => [ "7" ] } })
+    assert_not Matcher.match_ignoring_types?({ "id" => 5 }, { "id" => "6" })
+    assert_not Matcher.match_ignoring_types?({ "tags" => { "min_size" => 2 } }, { "tags" => [ "a" ] })
+    assert Matcher.match_ignoring_types?({ "tags" => { "min_size" => 1, "present" => true } }, { "tags" => [ "a" ] })
+  end
 end

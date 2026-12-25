@@ -118,7 +118,8 @@ module ActionAgent
         scenarios_text: {
           type: "string",
           description: "Scenarios as text: one message per line, `# Heading` lines starting a group, and " \
-                       "`| tools: a, b | not_tools: c | contains: x | not_contains: y | notes: n | key: k` options after a line; or a " \
+                       "`| tools: a, b | not_tools: c | contains: x | not_contains: y | tool_arguments: {\"a\":{\"id\":5}} | notes: n | key: k` " \
+                       "options after a line; or a " \
                        "JSON array, or a YAML or JSON suite document with groups"
         },
         include_production_only: {

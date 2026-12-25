@@ -304,4 +304,20 @@ class EvalsDiagnosisTest < ActiveSupport::TestCase
     assert_includes ActiveAgent::Evals::Diagnosis::FAULTS, "forbidden_tool_called"
     assert_includes ActiveAgent::Evals::Diagnosis::FAULTS, "tool_arguments_mismatch"
   end
+
+  def test_a_mismatch_of_type_only_says_so
+    expects = scenario("k_order", "Where is order 5?", tools: [ "lookup_order" ], tool_arguments: { "lookup_order" => { "id" => 5, "express" => true } })
+    typed = diagnose(scenario: expects,
+                     replay: replay(answer: "On its way.", tool_calls: [ { "name" => "lookup_order", "arguments" => { "id" => "5", "express" => "true" } } ]))
+
+    assert_equal "tool_arguments_mismatch", typed.fault
+    assert_includes typed.recommendation, "A call differed only in type"
+    assert_equal true, typed.evidence["type_only"]
+
+    other = diagnose(scenario: expects,
+                     replay: replay(answer: "On its way.", tool_calls: [ { "name" => "lookup_order", "arguments" => { "id" => "6", "express" => true } } ]))
+    assert_equal "tool_arguments_mismatch", other.fault
+    assert_not_includes other.recommendation, "differed only in type"
+    assert_not other.evidence.key?("type_only")
+  end
 end

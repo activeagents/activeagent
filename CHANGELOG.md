@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- A scenario that gives an expectation both beside its `prompt` and under
+  `expect` (`tools`, `contains`, `not_contains`, `not_tools` or
+  `tool_arguments`) with different values is refused, in a suite, a catalog
+  and a pasted list alike. Before, `expect` won in a suite or catalog and the
+  top-level key won in a pasted JSON list, and the other was dropped without a
+  word. The same value in both places is still accepted.
+- A catalog scenario whose expectations are refused raises
+  `Catalog::InvalidDocument` naming the scenario, set and product, where it
+  raised a bare `ArgumentError`.
+- A `tool_arguments_mismatch` whose only difference is one of type (a number
+  or boolean sent as a string, or the reverse) says so in its recommendation
+  and carries `type_only` in its evidence. Matching itself stays exact.
+
 ### Added
 
 - A scenario can forbid tools and expect a tool's arguments. Under `expect`,
