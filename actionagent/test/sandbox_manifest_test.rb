@@ -185,18 +185,33 @@ class SandboxManifestTest < ActionDispatch::IntegrationTest
     assert_includes tools, "run_persistence-support-agent"
   end
 
+  class UnconfiguredAgent < ActiveAgent::Base
+    self.prompt_options = {}
+  end
+
   test "generate syncs the classes under app/agents by default, ApplicationAgent aside" do
     ActionAgent::Agent.delete_all
 
     classes = ActionAgent::SandboxManifest.checkout_agent_classes
-    _out, err = capture_io { ActionAgent::SandboxManifest.generate }
+    ActionAgent::SandboxManifest.generate
 
     assert_includes classes, Overview::SupportAgent
     assert_includes classes, Providers::MockAgent
     assert_not_includes classes, ApplicationAgent
     assert classes.all? { |klass| Object.const_source_location(klass.name).first.start_with?(Rails.root.join("app/agents").to_s) }
     assert ActionAgent::Agent.exists?(slug: "overview-support-agent")
-    assert_includes err, "skipped Providers::OpenAIAgent has no provider/model configured",
+    assert ActionAgent::Agent.exists?(slug: "providers-open-ai-agent")
+  end
+
+  test "generate reports a class that cannot be synced and still syncs the rest" do
+    ActionAgent::Agent.delete_all
+
+    _out, err = capture_io do
+      ActionAgent::SandboxManifest.generate(agent_classes: [ UnconfiguredAgent, Overview::SupportAgent ])
+    end
+
+    assert ActionAgent::Agent.exists?(slug: "overview-support-agent")
+    assert_includes err, "skipped #{UnconfiguredAgent.name} has no provider/model configured",
       "a class that cannot be synced is reported, and the rest are synced"
   end
 
