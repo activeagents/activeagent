@@ -5,7 +5,7 @@
 | Issue | Local task to design evals for existing and proposed AI features, review trace evidence, configure integrations and hand off coding work |
 | Milestone | Dashboard assistant workflow validation, no release assigned |
 | Branch | `codex/ask-workflow-evals`, based on `3d7a2039a` |
-| PR | Local follow-up to [draft #812](https://github.com/activeagents/activeagent/pull/812). Separate from the code-session workspace. Regenerate the shared bundle after integrating both branches. |
+| PR | Follow-up to [draft #812](https://github.com/activeagents/activeagent/pull/812). Separate from the code-session workspace. Regenerate the shared bundle after integrating both branches. |
 
 ## Review paths
 
@@ -33,3 +33,8 @@ ASK_EVAL_MODEL=llama3.2:latest ASK_EVAL_PORT=11434 BUNDLE_GEMFILE=gemfiles/rails
 ```
 
 Local results were 51 Ruby tests and 836 frontend tests passing. Chromium exercised desktop and mobile layouts with synthetic responses. The optional Llama 3.2 run passed **2 of 9** cases, recorded failure and ActiveAgent review. It missed agent reuse, a linked suite, setup panels, trace handling, Rails draft requirements and sandbox handoff. This model did not meet the suite gates. An earlier seven-case Qwen 3 4B trial timed out and a larger model trial was interrupted during loading. No hosted provider was evaluated.
+
+
+## Compatibility with the design review
+
+A temporary integration checkout combined this change with the workspace at `fc9b280ab`. The only conflict was the generated JavaScript. Rebuilding the assets and running the frontend suite passed 859 tests. Chromium exercised the draft, provider form and evaluation editor at desktop and phone widths with synthetic data. Whichever PR merges second should rebuild from the merged sources.
