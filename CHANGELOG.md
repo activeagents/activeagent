@@ -78,6 +78,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `input_tokens_details.cache_write_tokens` is now mapped to
   `usage.cache_creation_tokens`, as OpenAI Chat and Anthropic already map
   their own fields.
+- **Sampling parameters are stripped for GPT-6 models** (`activeagent`).
+  OpenAI's GPT-6 models reject `temperature` and `top_p` unless reasoning
+  effort is `none`, but `ActiveAgent::ModelCapabilities` had no rule for
+  them. It now removes the sampling parameters for `gpt-6*` ids and keeps
+  them when the request sets `reasoning: { effort: "none" }` or
+  `reasoning_effort: "none"`.
 
 ## [1.10.0] - 2026-12-07
 
