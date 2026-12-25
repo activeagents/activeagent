@@ -2,6 +2,17 @@ import React, { useState } from 'react';
 import { Badge, Button } from '../primitives';
 import { dashboardPath } from '../../../utils/dashboardPath';
 
+// Omit scenario keys so the suite also exercises cases outside this finding.
+export async function startFullSuite(evaluationId, sandboxId, models) {
+  const response = await fetch(`/api/evaluations/${evaluationId}/run`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ sandbox_id: sandboxId, models }),
+  });
+  const data = await response.json();
+  if (!response.ok || !data.run?.id) throw new Error(data.error || 'Could not run the full suite.');
+  return data.run;
+}
+
 export default function FixVerification({ session, evaluationId, sandboxId, onRetry }) {
   const [message, setMessage] = useState(null);
   const [running, setRunning] = useState(false);
@@ -12,10 +23,8 @@ export default function FixVerification({ session, evaluationId, sandboxId, onRe
   const fullSuite = async () => {
     setRunning(true); setMessage(null);
     try {
-      const response = await fetch(`/api/evaluations/${evaluationId}/run`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sandbox_id: sandboxId, models: session.fix_item?.models }) });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.error || 'Could not run the full suite.');
-      setMessage({ run: data.run.id });
+      const run = await startFullSuite(evaluationId, sandboxId, session.fix_item?.models);
+      setMessage({ run: run.id });
     } catch (error) { setMessage({ error: error.message }); }
     finally { setRunning(false); }
   };

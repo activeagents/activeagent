@@ -67,6 +67,7 @@ function replayPage(path) {
 //            { agent } returning it ('' when it has no agent to name)
 //   enabled: (features) => whether this dashboard has the view
 export const DASHBOARD_ROUTES = [
+  { view: 'explore', match: exact('/'), path: '', enabled: (features) => features.explorerLayout },
   { view: 'assistant', match: exact('/assistant'), path: '/assistant', enabled: assistantEnabled },
   { view: 'traces', match: prefix('/traces'), path: '/traces' },
   { view: 'metrics', match: prefix('/metrics'), path: '/metrics' },
@@ -203,6 +204,9 @@ export function matchDashboardRoute(path, features = {}) {
 // Returns null when this dashboard does not have the view.
 export function dashboardViewPath(view, { agent = null, features = {} } = {}) {
   if (!isDashboardViewEnabled(view, features)) return null;
+  // In Explorer the mount root is home. Give the agent list a stable URL
+  // of its own so reload and Back never turn Agents into Explore.
+  if (view === 'list' && features.explorerLayout) return '/agents';
   const route = DASHBOARD_ROUTES.find((candidate) => candidate.view === view && candidate.path !== undefined);
   if (!route) return '';
   return (typeof route.path === 'function' ? route.path({ agent }) : route.path) || '';
