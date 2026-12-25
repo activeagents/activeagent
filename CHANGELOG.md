@@ -68,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Errors::ServiceUnavailable` and `Errors::RateLimited` catch it. The SDK
   error is preserved as `cause`.
 - Escape SQL `LIKE` wildcards in `ActionAgent::Api::AgentsController#index` name search (`params[:q]`).
+- The dashboard accepts an Ollama host pasted without a scheme
+  (`localhost:11434`, `mini.local`) instead of rejecting it, reading it as
+  the Ollama provider does.
 
 ## [1.10.0] - 2026-12-07
 
