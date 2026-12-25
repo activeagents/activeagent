@@ -26,6 +26,8 @@ class DeepSeekAgent < ApplicationAgent
 end
 ```
 
+<<< @/../test/dummy/app/agents/providers/sidehop_agent.rb#agent{ruby} [Sidehop]
+
 <<< @/../test/dummy/app/agents/providers/mock_agent.rb#agent{ruby} [Mock]
 
 ```ruby [RubyLLM]
@@ -87,6 +89,11 @@ Access 15+ LLM providers (OpenAI, Anthropic, Gemini, Bedrock, Azure, Ollama, and
 DeepSeek's OpenAI-compatible API provides native JSON output and tool calling. Thinking is on and billed by default.
 
 **Choose when:** You want OpenAI-compatible behavior at DeepSeek pricing. `mcps:` runs client-side because DeepSeek ignores server-side MCP.
+
+### [Sidehop](/providers/sidehop)
+**Best for:** OpenAI-compatible access to open and uncensored models
+
+Use Sidehop model identifiers with Active Agent's chat, streaming, structured output, and tool-calling interfaces. The provider reads `SIDEHOP_API_KEY` and uses the Sidehop endpoint automatically.
 
 ### [Mock](/providers/mock)
 **Best for:** Testing, development, offline work

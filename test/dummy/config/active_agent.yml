@@ -24,6 +24,11 @@ atlas_cloud: &atlas_cloud
   service: "AtlasCloud"
   api_key: <%= ENV["ATLASCLOUD_API_KEY"] %>
 # endregion atlas_cloud_anchor
+# region sidehop_anchor
+sidehop: &sidehop
+  service: "Sidehop"
+  api_key: <%= ENV["SIDEHOP_API_KEY"] %>
+# endregion sidehop_anchor
 # region ollama_anchor
 ollama: &ollama
   service: "Ollama"
@@ -75,6 +80,11 @@ development:
     <<: *atlas_cloud
     model: "qwen/qwen3.8-max"
   # endregion atlas_cloud_dev_config
+  # region sidehop_dev_config
+  sidehop:
+    <<: *sidehop
+    model: "glm-5.3"
+  # endregion sidehop_dev_config
   # region ollama_dev_config
   ollama:
     <<: *ollama
@@ -114,6 +124,9 @@ test:
   atlas_cloud:
     <<: *atlas_cloud
     model: "qwen/qwen3.8-max"
+  sidehop:
+    <<: *sidehop
+    model: "glm-5.3"
   ollama:
     <<: *ollama
   ollama_cloud:

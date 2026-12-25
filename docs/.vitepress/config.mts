@@ -149,6 +149,7 @@ export default defineConfig({
           { text: 'OpenAI', link: '/providers/open_ai' },
           { text: 'OpenRouter', link: '/providers/open_router' },
           { text: 'DeepSeek', link: '/providers/deepseek' },
+          { text: 'Sidehop', link: '/providers/sidehop' },
           { text: 'Mock', link: '/providers/mock' },
         ]
       },
