@@ -78,6 +78,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `input_tokens_details.cache_write_tokens` is now mapped to
   `usage.cache_creation_tokens`, as OpenAI Chat and Anthropic already map
   their own fields.
+- ActionAgent's MCP client follows `nextCursor` when listing tools, so tools
+  beyond the first `tools/list` page are no longer dropped. Every page is
+  validated, and a JSON-RPC error or a missing tools array on a later page is
+  a failed discovery too.
 
 ## [1.10.0] - 2026-12-07
 
