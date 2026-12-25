@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `ActionAgent::SandboxRunJob#execute_with_ollama` now reads `OLLAMA_HOST` as a fallback to `OLLAMA_URL` and normalizes scheme-less hosts, trailing slashes, and `/v1` suffixes via `ActiveAgent::Providers::Ollama::Cloud`.
 - **Subclass `generate_with` and `embed_with` provider switches isolate options and credentials** (`activeagent`). When a subclass switches to a different provider class, parent `prompt_options` or `embed_options` are no longer carried over. When a subclass selects a same-class configured connection that defines its own endpoint or credential options, inherited connection options are dropped so parent inline credentials are not sent to the selected endpoint.
 - **Dashboard queries run on MySQL through Trilogy** (`actionagent`).
   `AdapterAware` recognized MySQL only by an adapter name containing
