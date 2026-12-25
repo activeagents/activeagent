@@ -81,19 +81,26 @@ class MCPClientPaginationTest < ActiveSupport::TestCase
     ActionAgent.mcp_catalog = catalog if defined?(catalog) && catalog
   end
 
-  test "list_tools accepts a page that carries a null error beside its result" do
+  # On the first page "method not found" means the server has no tools. After
+  # a page of tools it is a failure like any other.
+  test "list_tools raises when a later page answers method not found" do
     stub_request(:post, URL).to_return do |request|
       rpc = JSON.parse(request.body)
       case rpc.fetch("method")
       when "initialize" then { body: { id: rpc["id"], result: {} }.to_json }
       when "notifications/initialized" then { status: 202, body: "" }
       else
-        { body: { id: rpc["id"], result: { tools: [ { name: "only" } ] }, error: nil }.to_json }
+        if rpc.dig("params", "cursor").nil?
+          { body: { id: rpc["id"], result: { tools: [ { name: "first" } ], nextCursor: "p2" } }.to_json }
+        else
+          { body: { id: rpc["id"], error: { code: -32601, message: "Method not found" } }.to_json }
+        end
       end
     end
 
     client = ActionAgent::MCPClient.new(url: URL)
-    assert_equal %w[only], client.list_tools.pluck(:name)
+    error = assert_raises(ActionAgent::MCPClient::Error) { client.list_tools }
+    assert_match(/-32601/, error.message)
   end
 
   test "list_tools raises when a later page omits the tools array" do

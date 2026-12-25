@@ -917,7 +917,10 @@ class LocalSandboxBackendTest < ActiveSupport::TestCase
 
     pids = wait_until { [ step, leftover ].map { |file| Integer(file.read.strip, exception: false) if file.exist? }.then { |all| all.all? && all } }
     @pids_to_reap.concat(pids)
-    assert_equal pids.first, read_json(workspace(sandbox).join("state.json"))["step_pid"], "the running step is recorded"
+    # The step's shell writes its pid as soon as it starts. The backend
+    # records the step a moment later, once the spawn has returned.
+    recorded = wait_until { read_json(workspace(sandbox).join("state.json"))["step_pid"] }
+    assert_equal pids.first, recorded, "the running step is recorded"
 
     thread.raise(shutdown)
 

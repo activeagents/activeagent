@@ -18,6 +18,9 @@ module ActionAgent
     # The most tools/list pages read from one server.
     MAX_TOOL_PAGES = 100
 
+    # JSON-RPC's code for a method the server does not implement.
+    METHOD_NOT_FOUND = -32601
+
     class Error < StandardError; end
 
     # Failures to reach the server at all, raised as Error so a caller
@@ -95,7 +98,7 @@ module ActionAgent
 
       MAX_TOOL_PAGES.times do
         response = post({ jsonrpc: "2.0", id: next_id, method: "tools/list", params: params }, session: @session_id)
-        page_tools, cursor = tools_page_from(response)
+        page_tools, cursor = tools_page_from(response, first_page: params.empty?)
         tools.concat(page_tools)
         break unless cursor && followed.add?(cursor)
 
@@ -105,22 +108,33 @@ module ActionAgent
       tools.uniq { |tool| tool["name"] }
     end
 
-    # A JSON-RPC error arrives with HTTP 200. Validate every page so an error
-    # or malformed reply on any page fails discovery rather than returning
-    # partial tools from earlier pages.
-    def tools_page_from(response)
-      if response.is_a?(Hash) && response["error"]
-        error = response["error"].is_a?(Hash) ? response["error"] : {}
+    # One page's tools and its nextCursor. Every page is checked, so an error
+    # or malformed reply on a later page fails discovery rather than returning
+    # the tools of the pages before it.
+    #
+    # A JSON-RPC error arrives with HTTP 200. Read as "no tools", it hid a
+    # failed server from MCPToolDispatcher#all_servers_failed?. The
+    # message is kept, as call_tool keeps it; the error's data is not.
+    # Some servers send "error": null beside a valid result, which is no
+    # error. A server without the tools capability answers the first request
+    # "method not found": it serves no tools, as an empty list would say, and
+    # has not failed.
+    def tools_page_from(response, first_page:)
+      error = response["error"] if response.is_a?(Hash)
+      if error
+        error = {} unless error.is_a?(Hash)
+        return [ [], nil ] if first_page && error["code"] == METHOD_NOT_FOUND
+
         code = " (#{error['code']})" if error["code"].is_a?(Integer)
         message = error["message"].presence || "JSON-RPC error"
         raise Error, "MCP server #{@label} tools/list failed#{code}: #{message.to_s[0, 200]}"
       end
 
       result = response["result"] if response.is_a?(Hash)
-      page_tools = result["tools"] if result.is_a?(Hash)
-      raise Error, "MCP tools/list expected a list of tools" unless page_tools.is_a?(Array)
+      tools = result["tools"] if result.is_a?(Hash)
+      raise Error, "MCP tools/list expected a list of tools" unless tools.is_a?(Array)
 
-      [ page_tools, result["nextCursor"].presence ]
+      [ tools, result["nextCursor"].presence ]
     end
 
     # Opens the session once. A server that keeps per-session state answers
