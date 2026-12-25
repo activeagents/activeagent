@@ -5,7 +5,7 @@
 | Issue | Local task to design evals for existing and proposed AI features, review trace evidence, configure integrations and hand off coding work |
 | Milestone | Dashboard assistant workflow validation, no release assigned |
 | Branch | `codex/ask-workflow-evals`, based on `3d7a2039a` |
-| PR | Follow-up to [draft #812](https://github.com/activeagents/activeagent/pull/812). Separate from the code-session workspace. Regenerate the shared bundle after integrating both branches. |
+| PR | [Draft #818](https://github.com/activeagents/activeagent/pull/818), follow-up to [draft #812](https://github.com/activeagents/activeagent/pull/812). Separate from the code-session workspace. Regenerate the shared bundle after integrating both branches. |
 
 ## Review paths
 
