@@ -173,3 +173,44 @@ export function formatBytes(bytes) {
 export function defaultTitle(sandbox) {
   return sandbox?.repository ? `Changes from a sandbox of ${sandbox.repository}` : 'Changes from a sandbox';
 }
+
+// Render server-provided labels and file names as plain text in Markdown.
+const plainText = (value) => String(value).replace(/[\r\n]/g, ' ').replace(/([\\`*_{}[\]()<>!|])/g, '\\$1');
+
+export function sandboxDraftMarkdown({ sandbox, preview, fields, chosen, codeSession, validation }) {
+  const verification = codeSession?.verification;
+  const lines = [
+    `# ${plainText(fields.title.trim())}`, '',
+    `Local sandbox draft · ${plainText(sandbox.repository)}@${plainText(sandbox.repository_ref)} · base ${preview.base_commit}`,
+    '', fields.body.trim(), '',
+  ];
+  if (codeSession?.evaluation_run_id) {
+    const label = verification?.run_id ? `verification #${verification.run_id}` : `verification ${verification?.error ? 'failed' : verification?.status || 'pending'}`;
+    lines.push(`## Evaluation #${codeSession.evaluation_run_id} → ${label}`, '',
+      'Saved verification reflects the checkout at verification time. File selection only affects the export.', '');
+    for (const row of verification?.rows || []) {
+      const before = [row.before, row.before_score?.toFixed(2)].filter(Boolean).join(' ');
+      const after = [row.after || 'pending', row.after_score?.toFixed(2)].filter(Boolean).join(' ');
+      lines.push(`- ${plainText(row.scenario_key)} · ${plainText(row.model)} · ${before} → ${after}`);
+    }
+  }
+  if (validation?.status === 'complete') {
+    lines.push('', `Full checkout run #${validation.id} · ${validation.samples_passed}/${validation.samples_evaluated} passed`);
+  }
+  lines.push('', '## Selected files', '', ...chosen.map((file) => `- ${plainText(file.path)} (${file.status})`));
+  return lines.join('\n') + '\n';
+}
+
+export function completeDraftSnapshot(preview) {
+  return Boolean(preview?.base_commit && preview.files?.length &&
+    preview.files.every((file) => file.path && file.digest && !file.refusal));
+}
+
+// The server digest includes file status and mode. Compare every change,
+// even files the reviewer left out of the exported notes.
+export function sameDraftSnapshot(a, b) {
+  if (!completeDraftSnapshot(a) || !completeDraftSnapshot(b)) return false;
+  if (a.base_commit !== b.base_commit || a.files.length !== b.files.length) return false;
+  const digests = new Map(b.files.map((file) => [file.path, file.digest]));
+  return a.files.every((file) => digests.get(file.path) === file.digest);
+}

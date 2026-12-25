@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Subclass `generate_with` and `embed_with` provider switches isolate options and credentials** (`activeagent`). When a subclass switches to a different provider class, parent `prompt_options` or `embed_options` are no longer carried over. When a subclass selects a same-class configured connection that defines its own endpoint or credential options, inherited connection options are dropped so parent inline credentials are not sent to the selected endpoint.
+- **Dashboard queries run on MySQL through Trilogy** (`actionagent`).
+  `AdapterAware` recognized MySQL only by an adapter name containing
+  `mysql`, so on an app using Rails' Trilogy adapter the dashboard's hourly
+  metrics, the MCP servers listing, `AgentGeneration.with_tool_calls` and
+  tool discovery sent SQLite's `strftime` and `json_array_length` to MySQL,
+  which has neither, and raised. Both helpers now match Trilogy too.
 - An error sent inside an open stream by Anthropic or OpenAI Chat
   Completions now raises an `ActiveAgent::Providers::Errors` class instead of
   the vendor SDK's `APIStatusError`, so `rescue_from` handlers such as
