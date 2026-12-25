@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- The RubyLLM provider works with `ruby_llm` 2.3, which asks every tool it
+  renders for the Responses API whether it runs in the background. A prompt
+  with tools raised `NoMethodError: undefined method 'background?'` for
+  `ActiveAgent::Providers::RubyLLM::ToolProxy`. The proxy now answers
+  `background?` and `exclusive?`, both false: ActiveAgent runs its own tool
+  loop, so its tools are not RubyLLM background or exclusive tools.
+
 ## [1.10.0] - 2026-12-07
 
 The dashboard's evaluation pages are rebuilt around one report: a

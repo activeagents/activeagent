@@ -47,6 +47,21 @@ module ActiveAgent
           false
         end
 
+        # RubyLLM 2.3 asks each tool whether the model keeps working while a
+        # call to it runs (RubyLLM::Tool.background). That is RubyLLM::Chat's
+        # machinery: it holds the call as a Task and resumes it on a later
+        # round. ActiveAgent runs its own tool loop and hands the model each
+        # result before the next request, so none of its tools is one.
+        def background?
+          false
+        end
+
+        # Whether a call to the tool runs by itself in a round RubyLLM::Chat
+        # runs concurrently. The same holds: ActiveAgent runs the calls.
+        def exclusive?
+          false
+        end
+
         private
 
         def deep_stringify(obj)

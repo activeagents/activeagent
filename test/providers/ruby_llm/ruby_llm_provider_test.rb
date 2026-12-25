@@ -1171,6 +1171,19 @@ class RubyLLMProviderTest < ActiveSupport::TestCase
     assert_nil proxy.params_schema
   end
 
+  test "ToolProxy answers what RubyLLM asks of a tool it renders" do
+    proxy = ActiveAgent::Providers::RubyLLM::ToolProxy.new(name: "test", description: "No params", parameters: {})
+
+    assert_equal false, proxy.background?
+    assert_equal false, proxy.deferred?
+    assert_nil proxy.namespace
+
+    # A RubyLLM release that asks a tool a new question fails here, by name,
+    # rather than in whichever request first renders one.
+    asked = ::RubyLLM::Tool.public_instance_methods(false).select { |name| name.end_with?("?") && ::RubyLLM::Tool.instance_method(name).arity.zero? }
+    assert_empty asked.reject { |name| proxy.respond_to?(name) }
+  end
+
   # --- convert_tool_calls_for_ruby_llm ---
 
   test "convert_tool_calls_for_ruby_llm converts function format" do
