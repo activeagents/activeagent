@@ -42,6 +42,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   too. An empty list is still accepted, as are a `"error": null` member
   beside a valid result and a `-32601` (method not found) reply from a
   server that serves no tools.
+- **The agent scorecard uses the evaluation's headline run** (`actionagent`).
+  The scorecard picked each evaluation's run with the highest id, while
+  `Evaluation#headline_run` picks the latest by `created_at`. An imported
+  report keeps its own finish time as `created_at`, so importing an older
+  run after a newer one made the agent card show the older run's pass rate.
+  The scorecard now ranks runs as `headline_run` does.
 
 ## [1.10.0] - 2026-12-07
 
