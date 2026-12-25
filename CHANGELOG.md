@@ -66,6 +66,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the vendor SDK's `APIStatusError`, so `rescue_from` handlers such as
   `Errors::ServiceUnavailable` and `Errors::RateLimited` catch it. The SDK
   error is preserved as `cause`.
+- Escape SQL `LIKE` wildcards in `ActionAgent::Api::AgentsController#index` name search (`params[:q]`).
 
 ## [1.10.0] - 2026-12-07
 
