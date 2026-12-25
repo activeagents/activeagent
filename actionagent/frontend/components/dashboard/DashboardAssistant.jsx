@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Badge, Button, Card, MicroLabel, MONO } from './primitives';
+import { EvaluationProposal, SetupPanels } from './AssistantPanels';
 import { dashboardPath } from '../../utils/dashboardPath';
 
 const STARTERS = [
+  { label: 'Design an evaluation', message: 'Find a matching workspace agent and draft evaluation cases for this feature: ' },
   { label: 'Find demo questions', message: 'What demo questions worked in our latest evaluations? Show the evidence and tell me whether they are verified on current main.' },
   { label: 'Explain a failed eval', message: 'Show my latest evaluation reports and explain which failures need attention.' },
   { label: 'Draft an agent', message: 'Prepare a read-only support agent that cites available evidence and explains missing information instead of inventing answers.' },
@@ -73,7 +75,8 @@ function AgentDraft({ draft, onReview }) {
   );
 }
 
-export default function DashboardAssistant({ session, onSessionChange, onReviewDraft, onOpenSettings, initialPrompt = '', executionEnabled = true }) {
+export default function DashboardAssistant({ agents = [], session, onSessionChange, onReviewDraft, onOpenSettings, initialPrompt = '', executionEnabled = true }) {
+  const [revision, refresh] = React.useReducer(n => n + 1, 0);
   const [configuration, setConfiguration] = useState(null);
   const [input, setInput] = useState(initialPrompt);
   const [busy, setBusy] = useState(false);
@@ -94,8 +97,10 @@ export default function DashboardAssistant({ session, onSessionChange, onReviewD
         if (!sessionRef.current.provider) onSessionChange({ ...sessionRef.current, ...data.defaults });
       })
       .catch(e => { if (e.name !== 'AbortError') setError({ message: e.message }); });
-    return () => { controller.abort(); abortRef.current?.abort(); };
-  }, []);
+    return () => controller.abort();
+  }, [revision]);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   const messages = session.messages || [];
   const provider = session.provider || configuration?.defaults?.provider || '';
@@ -126,17 +131,17 @@ export default function DashboardAssistant({ session, onSessionChange, onReviewD
         setError({ message: typeof data.error === 'string' ? data.error : 'The assistant could not complete this request.', setup: data.setup_required, retry: message });
         // A rejected request is not a conversational answer and must not be
         // replayed as successful history on a later turn.
-        onSessionChange({ ...session, messages });
+        onSessionChange({ ...sessionRef.current, messages: sessionRef.current.messages.slice(0, messages.length) });
         setInput(message);
         return;
       }
-      onSessionChange({ ...session, messages: [...updated, {
-        role: 'assistant', content: data.answer, cards: data.cards || [], references: data.references || [], drafts: data.drafts || [], limitations: data.limitations || [],
+      onSessionChange({ ...sessionRef.current, messages: [...sessionRef.current.messages, {
+        role: 'assistant', content: data.answer, evaluation: data.evaluation_draft, panels: data.setup_panels, cards: data.cards || [], references: data.references || [], drafts: data.drafts || [], limitations: data.limitations || [],
       }] });
     } catch (e) {
       if (e.name !== 'AbortError') {
         setError({ message: 'Connection interrupted. No answer was received; the server may still be finishing the request.' });
-        onSessionChange({ ...session, messages });
+        onSessionChange({ ...sessionRef.current, messages: sessionRef.current.messages.slice(0, messages.length) });
         setInput(message);
       }
     } finally { setBusy(false); }
@@ -144,11 +149,11 @@ export default function DashboardAssistant({ session, onSessionChange, onReviewD
 
   return (
     <div style={{ maxWidth: 980, margin: '0 auto', color: 'var(--color-text-primary)', display: 'grid', gap: 22 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 16, alignItems: 'start' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', alignItems: 'start' }}>
         <div>
           <MicroLabel>Workspace assistant</MicroLabel>
           <h1 style={{ margin: '8px 0', fontSize: 30, fontWeight: 600, letterSpacing: '-0.035em' }}>Ask ActiveAgents</h1>
-          <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: 14 }}>Find evaluation evidence. Understand failures. Build the next agent.</p>
+          <p style={{ margin: 0, color: 'var(--color-text-secondary)', fontSize: 14 }}>Explore a feature, review evidence or draft an evaluation.</p>
         </div>
         {messages.length > 0 && <Button disabled={busy} onClick={() => { onSessionChange({ ...session, messages: [] }); setError(null); setInput(''); setAllowProviderProcessing(false); }}>New conversation</Button>}
       </div>
@@ -179,6 +184,13 @@ export default function DashboardAssistant({ session, onSessionChange, onReviewD
               </div>
             )}
             {message.drafts?.map(draft => <AgentDraft key={draft.id} draft={draft} onReview={onReviewDraft} />)}
+            {message.evaluation && <EvaluationProposal draft={message.evaluation} agents={agents} onSaved={({ id, name }) => {
+              const latest = sessionRef.current;
+              if (latest.messages[index]?.evaluation !== message.evaluation) return;
+              onSessionChange({ ...latest, messages: latest.messages.map((item, i) => i === index
+                ? { ...item, evaluation: { ...item.evaluation, saved: { id, name } } } : item) });
+            }} />}
+            {message.panels?.length > 0 && <SetupPanels choices={message.panels} onChange={refresh} />}
             {message.limitations?.length > 0 && (
               <details style={muted}><summary style={{ cursor: 'pointer' }}>Scope of this answer</summary><ul style={{ paddingLeft: 18 }}>{message.limitations.map((item, i) => <li key={i}>{item}</li>)}</ul></details>
             )}
@@ -192,6 +204,7 @@ export default function DashboardAssistant({ session, onSessionChange, onReviewD
         {error.setup && <Button onClick={onOpenSettings} style={{ justifySelf: 'start' }}>Configure provider →</Button>}
       </Card>}
 
+      {!messages.at(-1)?.panels?.length && <SetupPanels key={messages.length ? "active" : "empty"} onChange={refresh} />}
       <Card padding={18}>
         <form ref={formRef} onSubmit={event => { event.preventDefault(); ask(input); }} style={{ display: 'grid', gap: 14 }}>
           <label htmlFor="assistant-question" style={{ fontSize: 13, fontWeight: 600 }}>What would you like to do?</label>
@@ -214,10 +227,10 @@ export default function DashboardAssistant({ session, onSessionChange, onReviewD
           </div>
           <label style={{ display: 'flex', gap: 9, alignItems: 'start', fontSize: 12, lineHeight: 1.6, color: 'var(--color-text-secondary)' }}>
             <input type="checkbox" checked={allowProviderProcessing} disabled={busy || !configuration} onChange={event => setAllowProviderProcessing(event.target.checked)} style={{ marginTop: 4 }} />
-            <span>Allow {provider || 'the selected provider'} / {model || 'model'} to process my messages, recent conversation history, and authorized evaluation report excerpts for this conversation.</span>
+            <span>Allow {provider || 'the selected provider'} / {model || 'model'} to process my messages, recent conversation history, workspace agent names and descriptions, and authorized evaluation report excerpts for this conversation.</span>
           </label>
           <div style={{ ...muted, lineHeight: 1.5 }}>
-            {!executionEnabled ? 'Agent execution is disabled on this dashboard.' : configuredProvider && !configuredProvider.configured ? 'This provider needs a credential in Settings before the assistant can respond.' : 'Uses your configured model provider. Agent drafts are reviewed before saving.'}
+            {!executionEnabled ? 'Agent execution is disabled on this dashboard.' : configuredProvider && !configuredProvider.configured ? 'This provider needs a credential in Provider keys before the assistant can respond.' : 'Uses your configured model provider. Agent drafts are reviewed before saving.'}
             {' '}Reloading or starting a new conversation clears this conversation view. Your provider's data retention settings still apply.
           </div>
         </form>
