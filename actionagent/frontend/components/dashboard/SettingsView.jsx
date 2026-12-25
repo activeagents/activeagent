@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { LAYOUT_OPTIONS } from '../../utils/dashboardLayout.mjs';
 import { useTheme } from '../../contexts/ThemeContext';
 import { SegmentedControl } from './primitives';
 import { themeDescription, THEME_OPTIONS } from '../../utils/theme.mjs';
@@ -21,7 +22,7 @@ function initialQuery() {
   return { tab: TAB_IDS.includes(tab) ? tab : 'profile', github: query.get('github'), githubApp: query.get('github_app') };
 }
 
-export default function SettingsView({ user, account }) {
+export default function SettingsView({ user, account, layout, onLayoutChange }) {
   const { darkMode, theme, systemDark, setTheme } = useTheme();
   // With personal keys on, the API Keys tab manages the signed-in user's own
   // provider keys; the organization's are on the Organization page.
@@ -225,7 +226,16 @@ export default function SettingsView({ user, account }) {
             <h3 className={`text-lg font-semibold mb-4 ${darkMode ? 'text-white' : 'text-gray-900'}`}>
               Appearance
             </h3>
-            <div className="flex items-center justify-between gap-4">
+            {onLayoutChange && (
+              <div className="flex flex-wrap items-center justify-between gap-4 mb-5">
+                <div>
+                  <p className="font-medium" style={{ color: 'var(--color-text-primary)' }} id="dashboard-layout">Dashboard layout</p>
+                  <p className="text-sm" style={{ color: 'var(--color-text-secondary)' }}>Start with the agent list or explore your app. Saved in this browser.</p>
+                </div>
+                <SegmentedControl options={LAYOUT_OPTIONS} value={layout} onChange={onLayoutChange} labelledBy="dashboard-layout" />
+              </div>
+            )}
+            <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <p className={`font-medium ${darkMode ? 'text-white' : 'text-gray-900'}`}>
                   Theme

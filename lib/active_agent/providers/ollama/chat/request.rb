@@ -133,9 +133,9 @@ module ActiveAgent
             self.messages = value
           end
 
-          # Sets instructions as developer messages
+          # Sets instructions as system messages
           #
-          # Prepends developer messages to the messages array.
+          # Prepends system messages to the messages array.
           #
           # @param values [Array<String>, String]
           # @return [void]

@@ -377,7 +377,8 @@ module ActiveAgent
                     function: {
                       name: tool_hash[:name],
                       description: tool_hash[:description],
-                      parameters: tool_hash[:parameters] || tool_hash[:input_schema]
+                      parameters: tool_hash[:parameters] || tool_hash[:input_schema],
+                      strict: tool_hash[:strict]
                     }.compact
                   }
                 else

@@ -115,6 +115,8 @@ module ActiveAgent
   autoload :Rescue, "active_agent/concerns/rescue"
   autoload :Tooling, "active_agent/concerns/tooling"
   autoload :View, "active_agent/concerns/view"
+  autoload :Voice, "active_agent/concerns/voice"
+  autoload :VoiceSession
   autoload :Evals
   autoload :Telemetry
 
