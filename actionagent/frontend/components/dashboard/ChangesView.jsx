@@ -74,10 +74,24 @@ export default function ChangesView({ files, diff, fill = false, stacked = false
     if (row.top < container.top) list.current.scrollTop += row.top - container.top;
     if (row.bottom > container.bottom) list.current.scrollTop += row.bottom - container.bottom;
   }, [current, index]);
-  useEffect(() => {
-    const section = path != null && stack.current?.children[index];
+  // Navigation must also work when the same path is chosen again after
+  // scrolling. Updating the highlight while reading must never move the page.
+  const choose = next => {
+    setPath(matches[next].path);
+    const section = stack.current?.children[next];
     if (section) stack.current.scrollTop += section.getBoundingClientRect().top - stack.current.getBoundingClientRect().top;
-  }, [path, index]);
+  };
+  const followScroll = event => {
+    const view = event.currentTarget;
+    const top = view.getBoundingClientRect().top;
+    const selected = view.children[index]?.getBoundingClientRect();
+    // A short last patch may be unable to reach the top of the viewport.
+    const atEnd = view.scrollHeight - view.scrollTop <= view.clientHeight + 1;
+    const inView = selected && selected.bottom > top && selected.top < top + view.clientHeight;
+    if (inView && (selected.top <= top + 1 || atEnd)) return;
+    const next = matches.findIndex((_, i) => view.children[i].getBoundingClientRect().bottom > top + 1);
+    if (next >= 0) setPath(matches[next].path);
+  };
   const total = field => changes.reduce((sum, file) => sum + file[field], 0);
 
   if (diff?.startsWith('(diff not recorded:')) return <p role="status">{diff}</p>;
@@ -86,8 +100,8 @@ export default function ChangesView({ files, diff, fill = false, stacked = false
       <strong>{changes.length} {changes.length === 1 ? 'file' : 'files'} changed</strong>
       <Counts additions={total('additions')} deletions={total('deletions')} />
       <div className="aa-buttons">
-        <Tool name="Previous file" icon="Previous" disabled={!index} onClick={() => setPath(matches[index - 1].path)} />
-        <Tool name="Next file" icon="Next" disabled={index + 1 >= matches.length} onClick={() => setPath(matches[index + 1].path)} />
+        <Tool name="Previous file" icon="Previous" disabled={!index} onClick={() => choose(index - 1)} />
+        <Tool name="Next file" icon="Next" disabled={index + 1 >= matches.length} onClick={() => choose(index + 1)} />
         <Tool name="Unified diff" icon="Unified" aria-pressed={!split || !!current?.combined} onClick={() => setSplit(false)} />
         <Tool name="Side by side" icon="Split" aria-pressed={split && !current?.combined} disabled={current?.combined} onClick={() => setSplit(true)} />
         {!fill && <FullViewButton />}
@@ -98,20 +112,26 @@ export default function ChangesView({ files, diff, fill = false, stacked = false
     <div className="aa-change-grid">
       <div className="aa-files">
         <label><Icon name="Search" /><input aria-label="Filter files" type="search" placeholder="Filter files" value={filter}
-          onChange={event => setFilter(event.target.value)} /></label>
-        <select aria-label="Changed file" value={current?.path || ''} disabled={!current} onChange={event => setPath(event.target.value)}>
+          onChange={event => {
+            if (stack.current) {
+              stack.current.scrollTop = 0;
+              setPath(null);
+            }
+            setFilter(event.target.value);
+          }} /></label>
+        <select aria-label="Changed file" value={current?.path || ''} disabled={!current} onChange={event => choose(event.target.selectedIndex)}>
           {matches.map(file => <option key={file.path} value={file.path}>{fileStatusLetter(file)} · {file.path}</option>)}
         </select>
         <div className="aa-file-list" ref={list}>
-          {matches.map(file => (
-            <button key={file.path} type="button" title={file.path} aria-current={current === file} onClick={() => setPath(file.path)}>
+          {matches.map((file, i) => (
+            <button key={file.path} type="button" title={file.path} aria-current={current === file} onClick={() => choose(i)}>
               <b data-change={file.status}>{fileStatusLetter(file)}</b>
               <span>{file.path.split('/').pop()}<small>{file.path.slice(0, file.path.lastIndexOf('/') + 1)}</small></span>
             </button>
           ))}
         </div>
       </div>
-      {!current ? <p role="status">No matching files.</p> : stacked ? <div className="aa-patch aa-stack" tabIndex={0} ref={stack}>
+      {!current ? <p role="status">No matching files.</p> : stacked ? <div className="aa-patch aa-stack" tabIndex={0} ref={stack} onScroll={followScroll}>
         {matches.map(file => <section key={file.path} aria-label={file.path}>
           <FileHead file={file} />
           <div className="aa-code"><Patch file={file} split={split} /></div>

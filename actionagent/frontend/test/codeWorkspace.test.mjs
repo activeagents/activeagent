@@ -54,10 +54,12 @@ before(async () => {
         import { ThemeProvider } from './contexts/ThemeContext.jsx';
         import CodeInteraction from './components/dashboard/interactions/CodeInteraction.jsx';
 
-        export { act };
-        export function mount(container, props) {
+        import ChangesView from './components/dashboard/ChangesView.jsx';
+
+        export { act, ChangesView };
+        export function mount(container, props, component = CodeInteraction) {
           const reactRoot = createRoot(container);
-          reactRoot.render(React.createElement(ThemeProvider, null, React.createElement(CodeInteraction, props)));
+          reactRoot.render(React.createElement(ThemeProvider, null, React.createElement(component, props)));
           return reactRoot;
         }
       `,
@@ -183,5 +185,31 @@ test('a meter whose current size is unknown shows the last known request, and sa
   assert.match(context.querySelector('.aa-usage').textContent, /50%/);
   assert.ok(context.querySelector('.aa-usage').hasAttribute('data-stale'));
   assert.match(context.querySelector('[role="status"]').textContent, /compacted since, so its current size is unknown\. Showing request #1\./);
+  await close();
+});
+
+test('stacked review follows manual scrolling and reselecting a file returns to its header', async () => {
+  container = document.createElement('div');
+  document.body.replaceChildren(container);
+  const files = ['one.rb', 'two.rb', 'three.rb'].map(path => ({ path, diff: '@@ -1 +1 @@\n-a\n+b' }));
+  await dashboard.act(async () => {
+    reactRoot = dashboard.mount(container, { files, stacked: true }, dashboard.ChangesView);
+  });
+  const stack = container.querySelector('.aa-stack');
+  const rows = container.querySelectorAll('.aa-file-list button');
+  [...stack.children].forEach((section, i) => {
+    section.getBoundingClientRect = () => ({ top: i * 500 - stack.scrollTop, bottom: (i + 1) * 500 - stack.scrollTop });
+  });
+  await click(rows[1]);
+  assert.equal(stack.scrollTop, 500);
+  stack.scrollTop = 740;
+  await click(rows[1]);
+  assert.equal(stack.scrollTop, 500);
+  stack.scrollTop = 1020;
+  await dashboard.act(async () => stack.dispatchEvent(new window.Event('scroll')));
+  assert.equal(rows[2].getAttribute('aria-current'), 'true');
+  assert.equal(stack.scrollTop, 1020);
+  await click(button('Previous file'));
+  assert.equal(stack.scrollTop, 500);
   await close();
 });

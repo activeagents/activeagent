@@ -51,6 +51,10 @@ Findings from the first review of the draft, and what changed for each:
 
 The rebuilt `action_agent.js` and `action_agent.css` will conflict with any other open dashboard pull request: whichever merges second rebuilds them.
 
+## Review round 2
+
+After scrolling down a stacked draft, selecting the same file again left the viewer at a different patch. File navigation now jumps directly to the selected header, even on repeat clicks. Scrolling updates the current file without changing which paths will be published. Filtering starts the stack at the first match. Check this with several patches taller than the review pane, then repeat in full screen.
+
 ## Verification
 
-The engine build and 856 frontend tests passed, including a workspace mounted in jsdom (`test/codeWorkspace.test.mjs`). Local Chromium checks used synthetic responses, including a simulated browser transport, nested fix and draft review, narrow-screen file selection and fullscreen fallback. Verify a live authenticated sandbox and actual provider usage events before rollout.
+The engine build and 857 frontend tests passed, including a workspace mounted in jsdom (`test/codeWorkspace.test.mjs`). Local Chromium checks used synthetic responses, including a simulated browser transport, nested fix and draft review, narrow-screen file selection and fullscreen fallback. Verify a live authenticated sandbox and actual provider usage events before rollout.
