@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for OpenAI, whether it runs in the background. ActiveAgent's tool proxy
   did not answer, so a RubyLLM agent with tools raised `NoMethodError`
   before the request was sent. The proxy now answers no.
+- `SchemaTools` now declares the `id` parameter of `get_<record>` as a
+  string for string and UUID keys. Integer keys still take an integer.
 
 ## [1.10.0] - 2026-12-07
 
