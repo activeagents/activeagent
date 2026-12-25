@@ -88,6 +88,20 @@ module ActiveAgent
           529 => ServiceUnavailable # Anthropic "overloaded"
         }.freeze
 
+        # Error +type+ strings from the response body. An error that arrives
+        # inside an already-open stream carries the stream's 200 status, so
+        # the type is the only thing left that says what went wrong.
+        ERROR_TYPE_MAP = {
+          "rate_limit_error" => RateLimited,
+          "authentication_error" => AuthenticationFailed,
+          "permission_error" => AuthenticationFailed,
+          "invalid_request_error" => InvalidRequest,
+          "api_error" => ServiceUnavailable,
+          "overloaded_error" => ServiceUnavailable,
+          "server_error" => ServiceUnavailable,
+          "timeout_error" => ServiceUnavailable
+        }.freeze
+
         CONTEXT_LENGTH_PATTERN = /context length|context_length|maximum context|context window|too many tokens|prompt is too long|input (?:is )?too long/i
         CONTENT_FILTER_PATTERN = /content (?:filter|policy|management)|filtered due to|blocked by|safety (?:system|filter)/i
 
@@ -116,7 +130,23 @@ module ActiveAgent
             return ContextLengthExceeded if CONTEXT_LENGTH_PATTERN.match?(message)
             return ContentFiltered if CONTENT_FILTER_PATTERN.match?(message)
 
-            NAME_MAP[name] || STATUS_MAP[status] || (status && status >= 500 ? ServiceUnavailable : nil)
+            NAME_MAP[name] || STATUS_MAP[status] || (status && status >= 500 ? ServiceUnavailable : nil) ||
+              ERROR_TYPE_MAP[error_type_of(exception)] ||
+              # A mid-stream error with no recognizable type is still a provider failure.
+              (name == "APIStatusError" && status == 200 ? ProviderError : nil)
+          end
+
+          # @return [String, nil] the +error.type+ of the response body
+          def error_type_of(exception)
+            return nil unless exception.respond_to?(:body)
+
+            body = exception.body
+            return nil unless body.is_a?(Hash)
+
+            error = body[:error] || body["error"]
+            return nil unless error.is_a?(Hash)
+
+            (error[:type] || error["type"])&.to_s
           end
 
           # @return [Integer, nil]

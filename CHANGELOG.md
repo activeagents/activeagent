@@ -61,6 +61,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and could fall off the end of the series while the summary still counted
   it. Days are now bucketed by the application's local midnights, also
   across daylight saving changes.
+- An error sent inside an open stream by Anthropic or OpenAI Chat
+  Completions now raises an `ActiveAgent::Providers::Errors` class instead of
+  the vendor SDK's `APIStatusError`, so `rescue_from` handlers such as
+  `Errors::ServiceUnavailable` and `Errors::RateLimited` catch it. The SDK
+  error is preserved as `cause`.
 
 ## [1.10.0] - 2026-12-07
 
