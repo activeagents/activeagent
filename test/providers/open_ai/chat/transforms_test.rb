@@ -22,6 +22,17 @@ module Providers
           ActiveAgent::Providers::OpenAI::Chat::Transforms
         end
 
+        # normalize_tools tests
+        test "normalize_tools keeps strict from the common format" do
+          [ true, false ].each do |strict|
+            tool = { name: "lookup", parameters: { type: "object" }, strict: strict }
+
+            result = transforms.normalize_tools([ tool ])
+
+            assert_equal strict, result.first[:function][:strict]
+          end
+        end
+
         # gem_to_hash tests
         test "gem_to_hash converts object to hash with symbolized keys" do
           mock_object = Minitest::Mock.new

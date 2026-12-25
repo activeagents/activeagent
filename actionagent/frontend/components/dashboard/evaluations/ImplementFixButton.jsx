@@ -266,7 +266,7 @@ export default function ImplementFixButton({ item, evaluation, run }) {
         {session.result && <p style={{ ...note, whiteSpace: 'pre-wrap' }}>{session.result}</p>}
         {session.diff && <details><summary>Review code changes</summary><pre style={{ ...loginPanelStyle, maxHeight: 240, overflow: 'auto', fontSize: 12 }}>{session.diff}</pre></details>}
         {sandbox && ((!checkoutEnded(sandbox) && session.status === 'succeeded' && session.diff) || session.pull_request) &&
-          <DraftPullRequestPanel key={`pr-${session.id}`} sandbox={sandbox} codeSession={session} />}
+          <DraftPullRequestPanel key={`pr-${session.id}`} sandbox={sandbox} codeSession={session} evaluationId={evaluation.id} />}
         <FixVerification key={`eval-${session.id}`} session={session} evaluationId={evaluation.id} sandboxId={checkoutReady(sandbox) ? sandbox.session_id : null}
           onRetry={canRetry && canStart ? () => implement(session) : undefined} />
       </>}
