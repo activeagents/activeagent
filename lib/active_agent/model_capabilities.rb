@@ -22,11 +22,14 @@ module ActiveAgent
     # Model families that reject sampling parameters with a 400:
     # - Anthropic thinking-first models (Opus 4.7+, Opus 5, Sonnet 5,
     #   Fable 5 / Mythos 5)
-    # - OpenAI reasoning models (o-series, GPT-5 and GPT-6 families)
+    # - OpenAI reasoning models (o-series, GPT-5 family)
+    # - OpenAI GPT-6 family, unless the request sets reasoning effort to
+    #   "none", which GPT-6 Sol, GPT-6 Luna and GPT-6.1 Terra support
     BUILTIN_RULES = [
       { pattern: /\Aclaude-(opus-5|opus-4-[78]|sonnet-5|fable-5|mythos-5)/, unsupported: SAMPLING_PARAMS },
       { pattern: /\A(o1|o3|o4)(-|$)/, unsupported: SAMPLING_PARAMS },
-      { pattern: /\Agpt-[56]/, unsupported: SAMPLING_PARAMS }
+      { pattern: /\Agpt-5/, unsupported: SAMPLING_PARAMS },
+      { pattern: /\Agpt-6/, unsupported: SAMPLING_PARAMS, only_when_reasoning: true }
     ].freeze
 
     # Cloud-hosted ids wrap the bare model name, e.g. Bedrock's
@@ -62,15 +65,21 @@ module ActiveAgent
         @enabled = nil
       end
 
+      # @param model [String, Symbol, nil]
+      # @param parameters [Hash] request parameters, for rules that depend on
+      #   the reasoning effort; without them the model's default effort applies
       # @return [Array<Symbol>] parameter keys the model rejects
-      def unsupported_params(model)
+      def unsupported_params(model, parameters = {})
         return [] if model.nil?
 
         name = model.to_s
         bare = normalize_model(name)
 
         (custom_rules + BUILTIN_RULES).each do |rule|
-          return rule[:unsupported] if name.match?(rule[:pattern]) || bare.match?(rule[:pattern])
+          next unless name.match?(rule[:pattern]) || bare.match?(rule[:pattern])
+          return [] if rule[:only_when_reasoning] && reasoning_disabled?(parameters)
+
+          return rule[:unsupported]
         end
         []
       end
@@ -94,9 +103,19 @@ module ActiveAgent
         return [] unless enabled
         return [] unless parameters.is_a?(Hash)
 
-        removed = unsupported_params(parameters[:model]).select { |key| parameters.key?(key) }
+        removed = unsupported_params(parameters[:model], parameters).select { |key| parameters.key?(key) }
         removed.each { |key| parameters.delete(key) }
         removed
+      end
+
+      private
+
+      # Reads the effort from the Responses (`reasoning: { effort: }`) or Chat
+      # Completions (`reasoning_effort:`) option.
+      def reasoning_disabled?(parameters)
+        reasoning = parameters[:reasoning]
+        effort = parameters[:reasoning_effort] || (reasoning[:effort] if reasoning.is_a?(Hash))
+        effort.to_s == "none"
       end
     end
   end

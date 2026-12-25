@@ -12,14 +12,14 @@ class ModelCapabilitiesTest < ActiveSupport::TestCase
   end
 
   test "region- and provider-prefixed ids resolve to the bare model" do
-    %w[eu.anthropic.claude-sonnet-5-v1:0 us.anthropic.claude-opus-5-v1:0 anthropic.claude-fable-5-v2:0 anthropic/claude-sonnet-5 openai.gpt-5 openai.gpt-6 openai/gpt-6].each do |model|
+    %w[eu.anthropic.claude-sonnet-5-v1:0 us.anthropic.claude-opus-5-v1:0 anthropic.claude-fable-5-v2:0 anthropic/claude-sonnet-5 openai.gpt-5 openai.gpt-6-sol openai/gpt-6-sol].each do |model|
       assert_not ActiveAgent::ModelCapabilities.sampling_supported?(model), "expected #{model} to reject sampling"
     end
     assert ActiveAgent::ModelCapabilities.sampling_supported?("eu.anthropic.claude-haiku-4-5-v1:0")
   end
 
   test "OpenAI reasoning models reject sampling params" do
-    %w[o1 o1-mini o3-mini o4-mini gpt-5.1 gpt-5 gpt-6 gpt-6-mini gpt-6.1].each do |model|
+    %w[o1 o1-mini o3-mini o4-mini gpt-5.1 gpt-5 gpt-6-astra gpt-6-sol gpt-6-luna gpt-6.1-sol gpt-6.1-terra gpt-6.2-astra gpt-6.2-sol].each do |model|
       assert_not ActiveAgent::ModelCapabilities.sampling_supported?(model), "expected #{model} to reject sampling"
     end
   end
@@ -56,12 +56,49 @@ class ModelCapabilitiesTest < ActiveSupport::TestCase
   end
 
   test "sanitize! strips sampling params for GPT-6 models" do
-    parameters = { model: "gpt-6", temperature: 0.7, top_p: 0.9, max_tokens: 512 }
+    parameters = { model: "gpt-6-sol", temperature: 0.7, top_p: 0.9, max_tokens: 512 }
 
     removed = ActiveAgent::ModelCapabilities.sanitize!(parameters)
 
     assert_equal [ :temperature, :top_p ], removed.sort_by(&:to_s)
-    assert_equal({ model: "gpt-6", max_tokens: 512 }, parameters)
+    assert_equal({ model: "gpt-6-sol", max_tokens: 512 }, parameters)
+  end
+
+  test "sanitize! keeps sampling params for GPT-6 models with reasoning effort none" do
+    [
+      { reasoning: { effort: "none" } },
+      { reasoning: { effort: :none } },
+      { reasoning_effort: "none" },
+      { reasoning_effort: :none }
+    ].each do |effort|
+      %w[gpt-6-sol openai/gpt-6-luna].each do |model|
+        parameters = { model: model, temperature: 0.7, top_p: 0.9, **effort }
+
+        assert_empty ActiveAgent::ModelCapabilities.sanitize!(parameters), "expected #{effort} to keep sampling"
+        assert_equal({ model: model, temperature: 0.7, top_p: 0.9, **effort }, parameters)
+      end
+    end
+  end
+
+  test "sanitize! strips sampling params for GPT-6 models with any other reasoning effort" do
+    [
+      { reasoning: { effort: "low" } },
+      { reasoning: { summary: "auto" } },
+      { reasoning: nil },
+      { reasoning_effort: "high" },
+      { reasoning_effort: nil }
+    ].each do |effort|
+      parameters = { model: "gpt-6-sol", temperature: 0.7, top_p: 0.9, **effort }
+
+      assert_equal [ :temperature, :top_p ], ActiveAgent::ModelCapabilities.sanitize!(parameters), "expected #{effort} to strip sampling"
+      assert_equal({ model: "gpt-6-sol", **effort }, parameters)
+    end
+  end
+
+  test "reasoning effort none does not exempt models that always reject sampling" do
+    parameters = { model: "o3-mini", temperature: 0.7, reasoning_effort: "none" }
+
+    assert_equal [ :temperature ], ActiveAgent::ModelCapabilities.sanitize!(parameters)
   end
 
   test "sanitize! leaves conventional models untouched" do
@@ -108,6 +145,25 @@ class ModelCapabilitiesTest < ActiveSupport::TestCase
     assert_nil parameters[:top_p]
     assert_equal 256, parameters[:max_tokens]
     assert_equal "claude-sonnet-5", parameters[:model]
+  end
+
+  test "prepared prompt parameters keep sampling for GPT-6 with reasoning effort none" do
+    agent_class = Class.new(ApplicationAgent) do
+      def self.name = "SanitizeEffortNoneProbeAgent"
+      generate_with :mock, model: "gpt-6-luna", temperature: 0.7, reasoning: { effort: "none" }
+
+      def ping
+        prompt(message: "hello")
+      end
+    end
+
+    agent = agent_class.new
+    agent.params = {}
+    agent.process(:ping)
+    parameters = agent.send(:prepare_prompt_parameters)
+
+    assert_equal 0.7, parameters[:temperature]
+    assert_equal({ effort: "none" }, parameters[:reasoning])
   end
 
   test "generation still succeeds end-to-end with stripped params" do
