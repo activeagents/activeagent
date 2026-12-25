@@ -132,6 +132,7 @@
 .aa-usage { display: flex; gap: 4px 10px; flex-wrap: wrap; align-items: baseline; color: var(--cell); }
 .aa-usage strong { font-size: 30px; letter-spacing: -.05em; font-weight: 600; line-height: 1.25; color: var(--color-text-primary); }
 .aa-usage small { margin-left: auto; }
+.aa-session [data-stale] { opacity: .55; }
 .aa-capacity, .aa-mini { height: 6px; background: var(--color-muted); border-radius: 5px; overflow: hidden; margin-top: 12px; }
 .aa-capacity div, .aa-mini i { height: 100%; display: block; background: var(--color-success); border-radius: inherit; }
 .aa-metrics { gap: 2px; }

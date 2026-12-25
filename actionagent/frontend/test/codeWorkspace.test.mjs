@@ -168,3 +168,20 @@ test('the browser view is mounted only while it is shown', async () => {
   assert.equal(narrow.querySelector('[data-testid="code-interaction-browser"]').textContent, '');
   await close();
 });
+
+test('a meter whose current size is unknown shows the last known request, and says so', async () => {
+  const reported = { type: 'assistant', message: { id: 'a', model: 'sample', content: [], usage: { input_tokens: 100000 } } };
+  const result = { type: 'result', subtype: 'success', modelUsage: { sample: { contextWindow: 200000 } } };
+  responses['/api/interactions/code-1'] = { interaction: { ...conversation, turns: [
+    { ...conversation.turns[0], events: [reported, result] },
+    { id: 12, turn_index: 1, status: 'succeeded', prompt: 'Go on', events_offset: 0, events: [{ type: 'system', subtype: 'compact_boundary' }] },
+  ] } };
+  const workspace = await open(1200);
+  await click(button('Context'));
+  const context = workspace.querySelector('.aa-context');
+  assert.match(context.querySelector('h3').textContent, /Last known request/);
+  assert.match(context.querySelector('.aa-usage').textContent, /50%/);
+  assert.ok(context.querySelector('.aa-usage').hasAttribute('data-stale'));
+  assert.match(context.querySelector('[role="status"]').textContent, /compacted since, so its current size is unknown\. Showing request #1\./);
+  await close();
+});

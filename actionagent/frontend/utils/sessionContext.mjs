@@ -7,6 +7,8 @@ export function sessionContext(turns) {
   const parts = [];
   const requests = [];
   let latest = null;
+  // Why the current request's size is not known, when it is not.
+  let why = null;
   // Context windows the runner has reported so far, by model. A running turn
   // has no result event yet, so its requests are measured against the window
   // an earlier turn reported for the same model.
@@ -24,6 +26,7 @@ export function sessionContext(turns) {
     const carried = latest;
     let reported = false;
     latest = null;
+    why = null;
     for (const [model, usage] of Object.entries(turn.events?.findLast(event => event?.type === 'result')?.modelUsage || {})) {
       if (Number.isFinite(usage?.contextWindow) && usage.contextWindow > 0) windows[model] = usage.contextWindow;
     }
@@ -34,6 +37,7 @@ export function sessionContext(turns) {
       const { type, message, item } = event;
       if (type === 'system' && event.subtype === 'compact_boundary' && !event.parent_tool_use_id) {
         latest = null;
+        why = 'compacted';
         reported = true;
       }
       if (type === 'item.completed') {
@@ -48,6 +52,7 @@ export function sessionContext(turns) {
         const { usage, id, model } = message || {};
         const previous = id && seen.get(id);
         latest = previous || null;
+        why = null;
         reported = true;
         if (Number.isFinite(usage?.input_tokens)) {
           const cached = usage.cache_read_input_tokens;
@@ -77,8 +82,11 @@ export function sessionContext(turns) {
         }
       }
     }
-    if (turn.dropped_events_count) latest = null;
-    else if (!reported && isCodeSessionActive(turn)) latest = carried;
+    if (turn.dropped_events_count) {
+      latest = null;
+      why = 'dropped';
+    } else if (!reported && isCodeSessionActive(turn)) latest = carried;
+    if (!latest) why ||= 'unreported';
   }
 
   const groups = new Map();
@@ -94,5 +102,9 @@ export function sessionContext(turns) {
     group.tokens += part.tokens;
     total += part.tokens;
   }
-  return { latest, requests, total, parts, groups: [...groups.values()].sort((a, b) => b.tokens - a.tokens) };
+  // `latest` is only ever the current request. When that is not known, the
+  // last request that did report usage is still worth showing, as such.
+  const lastKnown = requests.at(-1) || null;
+  const unknown = latest || !lastKnown ? null : why;
+  return { latest, lastKnown, unknown, requests, total, parts, groups: [...groups.values()].sort((a, b) => b.tokens - a.tokens) };
 }

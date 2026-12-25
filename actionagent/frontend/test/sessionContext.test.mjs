@@ -91,3 +91,33 @@ test('a running turn keeps the last reported request, and measures against the w
   const other = { type: 'assistant', message: { id: 'x', model: 'other', content: [], usage: { input_tokens: 40 } } };
   assert.equal(sessionContext([first, { ...waiting, events: [other] }]).latest.limit, null);
 });
+
+test('when the current request is unknown, the last known one is kept apart from it, with the reason', () => {
+  const first = turn([request('one', usage), result]);
+  const known = { input: 100, limit: 500, cache: .8 };
+  const next = { ...turn([]), turn_index: 1, status: 'succeeded' };
+  const cases = [
+    [{ ...next, events: [{ type: 'system', subtype: 'compact_boundary' }] }, 'compacted'],
+    [{ ...next, dropped_events_count: 2 }, 'dropped'],
+    [next, 'unreported'],
+    [{ ...next, events: [request('two')] }, 'unreported'],
+  ];
+  for (const [second, reason] of cases) {
+    const data = sessionContext([first, second]);
+    assert.equal(data.latest, null);
+    assert.deepEqual(data.lastKnown, known);
+    assert.equal(data.unknown, reason);
+  }
+
+  // A current request is never called unknown, and nothing known means nothing to fall back on.
+  const current = sessionContext([first]);
+  assert.equal(current.unknown, null);
+  assert.equal(current.lastKnown, current.latest);
+  const none = sessionContext([turn([request('one')])]);
+  assert.deepEqual([none.latest, none.lastKnown, none.unknown], [null, null, null]);
+
+  // A request after the compaction is current again.
+  const after = sessionContext([first, { ...next, events: [{ type: 'system', subtype: 'compact_boundary' }, request('two', { input_tokens: 30 })] }]);
+  assert.deepEqual(after.latest, { input: 30, limit: 500, cache: null });
+  assert.equal(after.unknown, null);
+});

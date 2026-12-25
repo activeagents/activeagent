@@ -4,6 +4,12 @@ import { formatTokenCount as count } from '../ContextMeter';
 import { Icon } from '../WorkspaceIcon';
 
 const percent = ratio => ratio > 0 && ratio < 0.01 ? '<1%' : Math.round(ratio * 100) + '%';
+// Why the current request's size is not known, after one that was.
+const UNKNOWN = {
+  compacted: 'The context was compacted since, so its current size is unknown.',
+  dropped: 'Some events were dropped since, so its current size is unknown.',
+  unreported: 'Nothing since has reported usage, so the current size is unknown.',
+};
 const pretty = value => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
 
 function RawContext({ parts, initial, onClose }) {
@@ -93,7 +99,9 @@ function History({ requests }) {
 }
 
 export default function SessionContext({ turns }) {
-  const { parts, groups, latest, total, requests } = useMemo(() => sessionContext(turns), [turns]);
+  const { parts, groups, latest: current, lastKnown, unknown, total, requests } = useMemo(() => sessionContext(turns), [turns]);
+  // The current request, or, marked as such, the last one that reported usage.
+  const latest = current || lastKnown;
   const dropped = turns.some(turn => turn.dropped_events_count > 0);
   const [raw, setRaw] = useState(null);
   const [open, setOpen] = useState(null);
@@ -102,17 +110,18 @@ export default function SessionContext({ turns }) {
   return (
     <div className="aa-context">
       <section>
-        <header><h3>{latest ? 'Latest request' : 'Recorded context'}</h3>
+        <header><h3>{current ? 'Latest request' : latest ? 'Last known request' : 'Recorded context'}</h3>
           <button disabled={!parts.length} onClick={() => setRaw(0)}><Icon name="Raw" /> Raw</button>
         </header>
-        <div className="aa-usage">
+        <div className="aa-usage" data-stale={unknown ? '' : undefined}>
           <strong>{ratio == null ? (latest ? '' : '≈') + count(latest?.input ?? total) : percent(ratio)}</strong>
           <span>{ratio != null ? count(latest.input) + ' / ' + count(latest.limit) + ' tokens' : latest ? 'input tokens' : 'transcript tokens'}</span>
           {latest?.cache != null && <small>{percent(latest.cache)} cache hit</small>}
         </div>
-        {ratio != null && <div className="aa-capacity" title={latest.input + ' of ' + latest.limit + ' input tokens'}>
+        {ratio != null && <div className="aa-capacity" data-stale={unknown ? '' : undefined} title={latest.input + ' of ' + latest.limit + ' input tokens'}>
           <div style={{ width: Math.min(100, ratio * 100) + '%', background: ratio >= .9 ? 'var(--color-error)' : ratio >= .75 ? 'var(--color-warning)' : undefined }} />
         </div>}
+        {unknown && <p role="status">{UNKNOWN[unknown]} Showing request #{requests.length}.</p>}
         {!latest && <p>Request usage unavailable. Estimates cover saved messages and tool calls.</p>}
         {dropped && <p>Some events were dropped from this transcript.</p>}
       </section>
