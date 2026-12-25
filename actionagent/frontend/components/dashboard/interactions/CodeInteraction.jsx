@@ -90,7 +90,7 @@ function TurnChanges({ sandboxId, turnId }) {
       try {
         const path = `/api/sandboxes/${encodeURIComponent(sandboxId)}/code_sessions/${turnId}?after=${1e9}`;
         const response = await fetch(path, { signal: controller.signal });
-        const data = await response.json();
+        const data = await response.json().catch(() => ({}));
         if (!response.ok || !data.code_session) throw new Error(apiErrorMessage(data, 'Could not load changes.'));
         if (!controller.signal.aborted) setResult(data.code_session);
       } catch (error) {
@@ -125,7 +125,6 @@ function Workspace({ rootId, onBack = null }) {
   const [pane, setPane] = useState(initialPane);
   const [visitedChanges, setVisitedChanges] = useState(pane === 'Changes');
   const [turnId, setTurnId] = useState(null);
-  const [visitedBrowser, setVisitedBrowser] = useState(pane === 'Browser');
   const [driving, setDriving] = useState(false);
   const held = useRef(null);
   held.current = conversation;
@@ -135,8 +134,12 @@ function Workspace({ rootId, onBack = null }) {
   const panelsRef = useRef(null);
   const [split, setSplit] = useState(initialSplit);
   const [dragging, setDragging] = useState(false);
-  // Side by side only where the panels fill the window (wide screens).
-  const wide = width >= 780;
+  // Side by side only where the panels fill the window (wide screens). The
+  // one-view layout's full-screen control lives in that layout, so it stays
+  // while expanded: the workspace is then as wide as the screen, and
+  // switching layouts would unmount the control and leave full screen.
+  const [expandedNarrow, setExpandedNarrow] = useState(false);
+  const wide = width >= 780 && !expandedNarrow;
   const min = wide ? Math.max(SPLIT_MIN, Math.ceil(31000 / width)) : SPLIT_MIN;
   const max = wide ? Math.min(SPLIT_MAX, Math.floor(100 - 32200 / width)) : SPLIT_MAX;
   const bounded = value => Math.min(max, Math.max(min, value));
@@ -184,9 +187,6 @@ function Workspace({ rootId, onBack = null }) {
   const choosePane = next => {
     setPane(next);
     if (next === 'Changes') setVisitedChanges(true);
-    if (next === 'Browser') setVisitedBrowser(true);
-    // Leave an active handoff connected and visibly flagged until released.
-    if (next === 'Chat' && wide && !driving) setVisitedBrowser(false);
     rememberPane(next);
   };
 
@@ -300,7 +300,7 @@ function Workspace({ rootId, onBack = null }) {
           {name === 'Browser' && browserRunning && <i className="aa-online" title="Browser running" />}
         </button>
       ))}
-      {!wide && <FullViewButton />}
+      {!wide && <FullViewButton onToggle={setExpandedNarrow} />}
     </nav>
   );
 
@@ -412,7 +412,9 @@ function Workspace({ rootId, onBack = null }) {
             </> : <p>Changes appear when the first turn finishes.</p>}
           </div>
           <div className="aa-scroll p-4 space-y-3" hidden={pane !== 'Browser'} data-testid="code-interaction-browser">
-            {visitedBrowser && (<>
+            {/* Connected only while shown, or while the person is driving: a
+                handoff stays connected, and flagged, until it is released. */}
+            {(pane === 'Browser' || driving) && (<>
               {personRequest && (
                 <p role="alert" className={needsYouClass}>{runner} needs you: {personRequest.reason}</p>
               )}
@@ -474,8 +476,7 @@ function initialPane() {
   if (!params.has('browser') && stored === 'changes') return 'Changes';
   if (!params.has('browser') && stored === 'context') return 'Context';
   if (showBrowserPreference(search, stored)) return 'Browser';
-  if (params.get('browser') === '0' || stored === '0') return 'Chat';
-  return window.matchMedia?.('(min-width: 1024px)').matches ? 'Context' : 'Chat';
+  return 'Chat';
 }
 
 function rememberPane(pane) {

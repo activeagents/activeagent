@@ -102,7 +102,9 @@ export function FileChooserPrompt({ chooser, upload, onFiles, onCancel }) {
 // hands control back after driving, so a conversation with the agent can
 // say what happened. `handBackLabel` renames the Hand back button.
 export default function LiveView({ sessionId, headed = false, watchOnOpen = false, onHandBack = null, onControlChange, handBackLabel = 'Hand back' }) {
-  const { darkMode, muted, strong, secondaryButton, primaryButton } = useSandboxStyles();
+  const { darkMode, muted, strong, secondaryButton } = useSandboxStyles();
+  // Taking and handing back control is not the dashboard's red primary action.
+  const primaryButton = 'px-3 py-1 text-sm rounded text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50';
   const [state, dispatch] = useReducer(liveViewReducer, initialLiveViewState);
   const [connection, setConnection] = useState('idle'); // idle | connecting | open
   const [notice, setNotice] = useState(null);
@@ -451,7 +453,7 @@ export default function LiveView({ sessionId, headed = false, watchOnOpen = fals
               tabIndex={mine ? 0 : -1}
               role={mine ? 'application' : 'img'}
               aria-label={mine ? "The sandbox's browser: your mouse and keys go to it. Press Escape twice to leave it." : "Live view of the sandbox's browser"}
-              className={`block w-full rounded-lg border bg-black ${mine ? 'cursor-default outline-none focus:ring-2 focus:ring-red-500' : ''} ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}
+              className={`block w-full rounded-lg border bg-black ${mine ? 'cursor-default outline-none focus:ring-2 focus:ring-blue-500' : ''} ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}
               style={{ aspectRatio, '--frame-ratio': aspectRatio }}
               {...pointer}
             />

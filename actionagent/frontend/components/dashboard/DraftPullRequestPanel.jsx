@@ -535,7 +535,7 @@ export function DraftPullRequestDialogView({
             {chosen.length > 0 && (
               <div className="space-y-2">
                 <p className={`text-xs font-medium uppercase tracking-wide ${muted}`}>{local ? 'Selected changes' : 'What will be published'}</p>
-                <ChangesView files={chosen} />
+                <ChangesView files={chosen} stacked />
               </div>
             )}
 

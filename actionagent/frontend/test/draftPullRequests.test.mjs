@@ -226,6 +226,19 @@ test('the dialog lists every file, ticks only chosen publishable ones, and shows
   assert.doesNotMatch(html, /Only read paths matching/, 'the paths field shows only when the preview stopped reading');
 });
 
+test('the dialog shows every chosen file one under another, and says a binary is published as it is', () => {
+  const picture = { path: 'public/logo.png', status: 'added', binary: true, size: 2048, diff: '' };
+  const html = render('DraftPullRequestDialogView', dialogProps({
+    preview: { files: [...files, picture], suggested_branch: 'activeagent/sandbox-abc12345' },
+    selection: new Set(['README.md', 'app/models/gadget.rb', 'public/logo.png']),
+  }));
+
+  const stacked = [...html.matchAll(/<section aria-label="([^"]+)">/g)].map(([, path]) => path);
+  assert.deepEqual(stacked, ['README.md', 'app/models/gadget.rb', 'public/logo.png']);
+  assert.match(html, /Binary file, 2(\.0)? KB: published as it is in the sandbox\./);
+  assert.doesNotMatch(html, /<section aria-label="config\/leak\.yml">/, 'a refused file is never shown as published');
+});
+
 test('the dialog offers only the patch where publishing is not available, and keeps the branch of an update', () => {
   const refused = render('DraftPullRequestDialogView', dialogProps({
     publishing: { supported: true, available: false, patch_available: true, refusal: 'Only the user who connected GitHub (@octocat) can publish' },

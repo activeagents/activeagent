@@ -72,3 +72,22 @@ test('interactions and traces select the same peak request and secondary counts'
   for (const key of ['used', 'limit', 'cached', 'thinking']) assert.equal(interaction[key], trace[key]);
   assert.equal(interactionContext(null), null);
 });
+
+test('a running turn keeps the last reported request, and measures against the window already reported', () => {
+  const first = turn([request('one', usage), result]);
+  const waiting = { ...turn([]), turn_index: 1, status: 'running' };
+  assert.deepEqual(sessionContext([first, waiting]).latest, { input: 100, limit: 500, cache: .8 });
+
+  // Its own first request replaces the carried one, with the earlier turn's window.
+  const working = { ...waiting, events: [request('two', { input_tokens: 250 })] };
+  assert.deepEqual(sessionContext([first, working]).latest, { input: 250, limit: 500, cache: null });
+  assert.equal(sessionContext([first, working]).requests.length, 2);
+
+  // Nothing is carried past a compaction, a finished turn, dropped events or another model.
+  const compacted = { ...waiting, events: [{ type: 'system', subtype: 'compact_boundary' }] };
+  assert.equal(sessionContext([first, compacted]).latest, null);
+  assert.equal(sessionContext([first, { ...waiting, status: 'succeeded' }]).latest, null);
+  assert.equal(sessionContext([first, { ...waiting, dropped_events_count: 2 }]).latest, null);
+  const other = { type: 'assistant', message: { id: 'x', model: 'other', content: [], usage: { input_tokens: 40 } } };
+  assert.equal(sessionContext([first, { ...waiting, events: [other] }]).latest.limit, null);
+});

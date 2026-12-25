@@ -3,7 +3,8 @@ import { Icon } from './WorkspaceIcon';
 
 // Embedded dashboards may lack fullscreen permission. Keep the same control
 // and keyboard exit for a viewport-sized view in that case.
-export default function FullViewButton() {
+// `onToggle` is told when the view expands and when it is restored.
+export default function FullViewButton({ onToggle }) {
   const [target, setTarget] = useState(null);
   useEffect(() => {
     if (!target) return undefined;
@@ -18,6 +19,7 @@ export default function FullViewButton() {
       }
     }
     panel.setAttribute('data-expanded', '');
+    onToggle?.(true);
     const onChange = () => {
       if (!document.fullscreenElement) setTarget(null);
     };
@@ -35,8 +37,9 @@ export default function FullViewButton() {
       panel.removeAttribute('data-expanded');
       outside.forEach(node => { node.inert = false; });
       button.focus({ preventScroll: true });
+      onToggle?.(false);
     };
-  }, [target]);
+  }, [target, onToggle]);
 
   const toggle = event => {
     if (target) return setTarget(null);

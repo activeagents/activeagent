@@ -1,5 +1,5 @@
 import { estimateTokens } from './traceContext.mjs';
-import { summarizeToolInput, toolResultText, truncate } from './codeSessions.mjs';
+import { isCodeSessionActive, summarizeToolInput, toolResultText, truncate } from './codeSessions.mjs';
 
 // Only include content that appears in this conversation. The saved transcript
 // can be clipped and does not include the full provider prompt.
@@ -7,6 +7,10 @@ export function sessionContext(turns) {
   const parts = [];
   const requests = [];
   let latest = null;
+  // Context windows the runner has reported so far, by model. A running turn
+  // has no result event yet, so its requests are measured against the window
+  // an earlier turn reported for the same model.
+  const windows = {};
   for (const turn of turns) {
     const calls = new Map();
     const seen = new Map();
@@ -15,14 +19,23 @@ export function sessionContext(turns) {
       parts.push(part);
       return part;
     };
+    // A turn that is still running and has not reported a request yet keeps
+    // showing the last one, unless something in it says that is out of date.
+    const carried = latest;
+    let reported = false;
     latest = null;
-    const limits = turn.events?.findLast(event => event?.type === 'result')?.modelUsage;
+    for (const [model, usage] of Object.entries(turn.events?.findLast(event => event?.type === 'result')?.modelUsage || {})) {
+      if (Number.isFinite(usage?.contextWindow) && usage.contextWindow > 0) windows[model] = usage.contextWindow;
+    }
     if (turn.context_note) add('Notes', 'Dashboard note', turn.context_note);
     if (turn.prompt) add('Messages', 'You', turn.prompt);
     for (const event of turn.events || []) {
       if (!event) continue;
       const { type, message, item } = event;
-      if (type === 'system' && event.subtype === 'compact_boundary' && !event.parent_tool_use_id) latest = null;
+      if (type === 'system' && event.subtype === 'compact_boundary' && !event.parent_tool_use_id) {
+        latest = null;
+        reported = true;
+      }
       if (type === 'item.completed') {
         if (item?.type === 'agent_message') add('Messages', 'Codex', item.text);
         if (item?.type === 'command_execution') add('Shell', 'Command', item.command, item.aggregated_output);
@@ -35,13 +48,13 @@ export function sessionContext(turns) {
         const { usage, id, model } = message || {};
         const previous = id && seen.get(id);
         latest = previous || null;
+        reported = true;
         if (Number.isFinite(usage?.input_tokens)) {
           const cached = usage.cache_read_input_tokens;
           const created = usage.cache_creation_input_tokens;
           const input = usage.input_tokens + (Number.isFinite(cached) ? cached : 0) + (Number.isFinite(created) ? created : 0);
-          const limit = limits?.[model]?.contextWindow;
           latest = Object.assign(previous || {}, {
-            input, limit: Number.isFinite(limit) && limit > 0 ? limit : null,
+            input, limit: windows[model] ?? null,
             cache: Number.isFinite(cached) && input > 0 ? cached / input : null,
           });
           if (!previous) requests.push(latest);
@@ -65,6 +78,7 @@ export function sessionContext(turns) {
       }
     }
     if (turn.dropped_events_count) latest = null;
+    else if (!reported && isCodeSessionActive(turn)) latest = carried;
   }
 
   const groups = new Map();

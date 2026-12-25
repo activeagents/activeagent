@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { changedFiles, numberedLines, splitLines } from '../utils/changes.mjs';
+import { changedFiles, numberedLines, splitLines, unquotePath } from '../utils/changes.mjs';
+import { fileStatusLetter } from '../utils/draftPullRequests.mjs';
 
 const patch = [
   'diff --git a/a file.rb b/a file.rb',
@@ -84,4 +85,27 @@ test('keeps metadata-only changes, combined hunks and truncation visible', () =>
   assert.equal(merge.combined, true);
   assert.equal(merge.lines.at(-1).kind, 'meta');
   assert.equal(merge.additions, 1);
+});
+
+test('a rename is its own status, and quoted paths are read as git wrote them', () => {
+  const [rename, quoted, bare] = changedFiles([
+    'diff --git a/old b/renamed', 'similarity index 90%', 'rename from old', 'rename to renamed',
+    '--- a/old', '+++ b/renamed', '@@ -1 +1 @@', '-a', '+b',
+    'diff --git "a/caf\\303\\251 \\"x\\".rb" "b/caf\\303\\251 \\"x\\".rb"',
+    '--- "a/caf\\303\\251 \\"x\\".rb"', '+++ "b/caf\\303\\251 \\"x\\".rb"', '@@ -1 +1 @@', '-a', '+b',
+    'diff --git "a/t\\303\\251.sh" "b/t\\303\\251.sh"', 'old mode 100644', 'new mode 100755',
+  ].join('\n'));
+  assert.equal(rename.status, 'renamed');
+  assert.equal(fileStatusLetter(rename), 'R');
+  assert.equal(quoted.path, 'café "x".rb');
+  assert.equal(quoted.status, 'modified');
+  assert.equal(bare.path, 'té.sh');
+  assert.equal(unquotePath('plain path'), 'plain path');
+  assert.equal(unquotePath('"tab\\there"'), 'tab\there');
+});
+
+test('a draft file keeps its size, and its own status over the patch\'s', () => {
+  const [file] = changedFiles(null, [{ path: 'logo.png', status: 'added', binary: true, size: 2048 }]);
+  assert.equal(file.size, 2048);
+  assert.equal(file.status, 'added');
 });

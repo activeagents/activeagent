@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { changedFiles, numberedLines, splitLines } from '../../utils/changes.mjs';
-import { fileStatusLetter } from '../../utils/draftPullRequests.mjs';
+import { fileStatusLetter, formatBytes } from '../../utils/draftPullRequests.mjs';
 import FullViewButton from './FullViewButton';
 import { Icon } from './WorkspaceIcon';
 
@@ -19,7 +19,12 @@ function Line({ line, side }) {
 
 const Patch = React.memo(function Patch({ file, split }) {
   const lines = useMemo(() => numberedLines(file.lines), [file]);
-  if (file.binary) return <p>Binary file · No text preview available.</p>;
+  if (file.binary) {
+    // A draft's file says how big it is, and is published byte for byte.
+    return file.size == null
+      ? <p>Binary file · No text preview available.</p>
+      : <p>Binary file, {formatBytes(file.size)}: published as it is in the sandbox.</p>;
+  }
   if (!lines.length) return <p>No patch was recorded for this file.</p>;
   return <>
     {file.header.length > 0 && <details>
@@ -38,14 +43,25 @@ function Tool({ name, icon, ...props }) {
   return <button type="button" title={name} aria-label={name} {...props}><Icon name={icon} /></button>;
 }
 
+function FileHead({ file }) {
+  return <div className="aa-file-head">
+    <b data-change={file.status}>{fileStatusLetter(file)}</b>
+    <strong>{file.path}</strong>
+    <Counts {...file} />
+  </div>;
+}
+
 // File filtering and navigation are local to review. The draft dialog owns
 // the publish selection and supplies only the files it will include.
-export default function ChangesView({ files, diff, fill = false }) {
+// `stacked` shows every matching file's patch one under another, so what is
+// about to be published can be read in one pass; choosing a file scrolls to it.
+export default function ChangesView({ files, diff, fill = false, stacked = false }) {
   const changes = useMemo(() => changedFiles(diff, files), [files, diff]);
   const [filter, setFilter] = useState('');
   const [path, setPath] = useState(null);
   const [split, setSplit] = useState(false);
   const list = useRef(null);
+  const stack = useRef(null);
   const query = filter.trim().toLowerCase();
   const matches = changes.filter(file => file.path.toLowerCase().includes(query));
   const index = Math.max(0, matches.findIndex(file => file.path === path));
@@ -58,6 +74,10 @@ export default function ChangesView({ files, diff, fill = false }) {
     if (row.top < container.top) list.current.scrollTop += row.top - container.top;
     if (row.bottom > container.bottom) list.current.scrollTop += row.bottom - container.bottom;
   }, [current, index]);
+  useEffect(() => {
+    const section = path != null && stack.current?.children[index];
+    if (section) stack.current.scrollTop += section.getBoundingClientRect().top - stack.current.getBoundingClientRect().top;
+  }, [path, index]);
   const total = field => changes.reduce((sum, file) => sum + file[field], 0);
 
   if (diff?.startsWith('(diff not recorded:')) return <p role="status">{diff}</p>;
@@ -91,16 +111,17 @@ export default function ChangesView({ files, diff, fill = false }) {
           ))}
         </div>
       </div>
-      {current ? <div className="aa-patch">
-        <div className="aa-file-head">
-          <b data-change={current.status}>{fileStatusLetter(current)}</b>
-          <strong>{current.path}</strong>
-          <Counts {...current} />
-        </div>
+      {!current ? <p role="status">No matching files.</p> : stacked ? <div className="aa-patch aa-stack" tabIndex={0} ref={stack}>
+        {matches.map(file => <section key={file.path} aria-label={file.path}>
+          <FileHead file={file} />
+          <div className="aa-code"><Patch file={file} split={split} /></div>
+        </section>)}
+      </div> : <div className="aa-patch">
+        <FileHead file={current} />
         <div className="aa-code" tabIndex={0} key={current.path}>
           <Patch file={current} split={split} />
         </div>
-      </div> : <p role="status">No matching files.</p>}
+      </div>}
     </div>
   </div>;
 }

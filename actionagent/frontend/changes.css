@@ -30,7 +30,7 @@
 .aa-counts { font: 12px var(--font-mono); white-space: nowrap; }
 .aa-counts span:first-child, .aa-changes [data-change=added] { color: var(--color-success-text); }
 .aa-counts span:last-child, .aa-changes [data-change=deleted] { color: var(--color-error-text); }
-.aa-changes [data-change=modified] { color: var(--color-info-text); }
+.aa-changes :is([data-change=modified],[data-change=renamed]) { color: var(--color-info-text); }
 .aa-buttons { margin-left: auto; gap: 2px; }
 .aa-buttons button { padding: 7px; color: var(--color-text-cell); border-radius: 6px; }
 .aa-buttons button:nth-child(3), .aa-buttons .aa-expand { margin-left: 8px; }
@@ -52,6 +52,10 @@
 .aa-code summary { font: 12px/1.5 var(--font-text); padding: 5px 16px; color: var(--subtle); }
 .aa-code pre { padding: 6px 16px; }
 .aa-code pre, .aa-line code { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.aa-stack { display: block; overflow-y: auto; overscroll-behavior: contain; }
+.aa-stack .aa-file-head { position: sticky; top: 0; z-index: 1; background: var(--color-surface); }
+.aa-stack section + section .aa-file-head { border-top: var(--rule); }
+.aa-stack .aa-code { overflow: visible; }
 .aa-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .aa-pair > :first-child { border-right: var(--rule); }
 .aa-blank { background: var(--color-background); }

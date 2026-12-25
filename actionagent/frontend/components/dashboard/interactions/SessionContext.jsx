@@ -71,8 +71,19 @@ function History({ requests }) {
           <button aria-pressed={showCache} onClick={() => setCache(true)}>Cache hit</button></div>}
       </header>
       <figure>
-        <div className="aa-bars" onMouseLeave={() => setHover(null)}>
-          {recent.map((r, i) => <span key={i} onMouseEnter={() => setHover(i)} title={'#' + (i + start) + ' · ' + label(r)}
+        {/* A slider over the requests: hover, tap, or focus and use the arrow keys. */}
+        <div className="aa-bars" role="slider" tabIndex={0} aria-label="Request"
+          aria-valuemin={start} aria-valuemax={requests.length} aria-valuenow={start + index}
+          aria-valuetext={'#' + (start + index) + ' · ' + label(recent[index])}
+          onKeyDown={event => {
+            const next = { ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1, Home: 0, End: recent.length - 1 }[event.key];
+            if (next == null) return;
+            event.preventDefault();
+            setHover(Math.max(0, Math.min(recent.length - 1, next)));
+          }}
+          onMouseLeave={event => { if (event.currentTarget !== document.activeElement) setHover(null); }}
+          onBlur={() => setHover(null)}>
+          {recent.map((r, i) => <span key={i} onMouseEnter={() => setHover(i)} onClick={() => setHover(i)} title={'#' + (i + start) + ' · ' + label(r)}
             style={{ height: ((showCache ? r.cache : r.input) / peak * 100) + '%', opacity: i === index ? 1 : .53 }} />)}
         </div>
         <figcaption><span>#{start}</span><span>#{start + index} · {label(recent[index])}</span><span>#{requests.length}</span></figcaption>

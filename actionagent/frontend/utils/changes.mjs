@@ -1,5 +1,29 @@
 import { diffLines } from './codeSessions.mjs';
 
+// Git quotes a path that holds a control character, a quote, a backslash or
+// (unless core.quotePath is off) a non-ASCII byte: "caf\303\251.rb".
+const ESCAPES = { a: 7, b: 8, t: 9, n: 10, v: 11, f: 12, r: 13, '"': 34, '\\': 92 };
+export function unquotePath(path) {
+  if (!/^".*"$/.test(path || '')) return path;
+  const bytes = [];
+  const body = path.slice(1, -1);
+  for (let i = 0; i < body.length; i++) {
+    if (body[i] !== '\\') {
+      bytes.push(...new TextEncoder().encode(body[i]));
+      continue;
+    }
+    const octal = body.slice(i + 1, i + 4);
+    if (/^[0-7]{3}$/.test(octal)) {
+      bytes.push(parseInt(octal, 8));
+      i += 3;
+    } else {
+      bytes.push(ESCAPES[body[i + 1]] ?? body.charCodeAt(i + 1));
+      i += 1;
+    }
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
 // Session diffs are a single git patch. Draft previews already carry a
 // canonical path and status per file, so keep those when provided.
 function patchFile(diff, file = {}) {
@@ -7,15 +31,20 @@ function patchFile(diff, file = {}) {
   const hunk = lines.findIndex(line => line.kind === 'hunk');
   const header = hunk < 0 ? lines : lines.slice(0, hunk);
   const field = prefix => header.find(line => line.text.startsWith(prefix))?.text.slice(prefix.length);
-  const before = field('--- ');
-  const after = field('+++ ');
+  const side = prefix => unquotePath(field(prefix)?.replace(/\t.*$/, ''));
+  const before = side('--- ');
+  const after = side('+++ ');
+  const renamed = unquotePath(field('rename to '));
   const added = field('new file mode ') || before === '/dev/null';
   const deleted = field('deleted file mode ') || after === '/dev/null';
-  const path = (deleted ? before : after)?.replace(/\t.*$/, '').replace(/^[abiw]\//, '');
-  const fallback = field('diff --git ')?.split(' b/').at(-1) || field('diff --cc ') || field('diff --combined ');
+  const path = (deleted ? before : after)?.replace(/^[abiw]\//, '');
+  const git = field('diff --git ');
+  const fallback = unquotePath(git?.match(/ ("b\/(?:[^"\\]|\\.)*")$/)?.[1])?.slice(2) || git?.split(' b/').at(-1)
+    || unquotePath(field('diff --cc ') || field('diff --combined '));
   return {
-    path: file.path || field('rename to ') || path || fallback || 'Checkout patch',
-    status: file.status || (added ? 'added' : deleted ? 'deleted' : 'modified'),
+    path: file.path || renamed || path || fallback || 'Checkout patch',
+    status: file.status || (added ? 'added' : deleted ? 'deleted' : renamed ? 'renamed' : 'modified'),
+    size: file.size,
     binary: file.binary || header.some(({ text }) => /^(Binary files |GIT binary patch)/.test(text)),
     additions: lines.filter(line => line.kind === 'add').length,
     deletions: lines.filter(line => line.kind === 'del').length,
