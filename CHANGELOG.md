@@ -74,6 +74,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Reading JSON from a model reply skips leading `<think>` blocks, so
   reasoning models that emit their reasoning inline no longer break
   structured output parsing or evaluation judges.
+- **OpenAI Responses cache writes are reported** (`activeagent`).
+  `input_tokens_details.cache_write_tokens` is now mapped to
+  `usage.cache_creation_tokens`, as OpenAI Chat and Anthropic already map
+  their own fields.
 
 ## [1.10.0] - 2026-12-07
 
