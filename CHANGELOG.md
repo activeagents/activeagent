@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **MartLLM as an OpenAI-compatible provider** (`activeagent`). `service: "MartLLM"` generates and embeds through `https://api.martllm.com/v1` (models such as `deepseek/deepseek-v4.1-flash`, key `MARTLLM_API_KEY`, list at https://martllm.com/pricing).
+
 ### Fixed
 
 - `ActionAgent::SandboxRunJob#execute_with_ollama` now reads `OLLAMA_HOST` as a fallback to `OLLAMA_URL` and normalizes scheme-less hosts, trailing slashes, and `/v1` suffixes via `ActiveAgent::Providers::Ollama::Cloud`.
