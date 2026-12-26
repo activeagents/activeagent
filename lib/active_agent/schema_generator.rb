@@ -181,7 +181,9 @@ module ActiveAgent
         schema = object_schema(model_class, options)
 
         {
-          name: options[:name] || model_class.name.underscore,
+          # OpenAI accepts only letters, digits, "_" and "-" here, so
+          # Billing::Invoice is "billing_invoice" rather than "billing/invoice".
+          name: options[:name] || model_class.name.underscore.tr("/", "_"),
           schema: schema,
           strict: options[:strict]
         }.compact

@@ -337,7 +337,7 @@ class SchemaGeneratorTest < ActiveSupport::TestCase
   test "has_many nests an array of another ActiveModel's schema under $defs" do
     assert_equal(
       {
-        name: "schema_generator_test/test_person",
+        name: "schema_generator_test_test_person",
         schema: {
           type: "object",
           properties: {
@@ -521,6 +521,10 @@ class SchemaGeneratorTest < ActiveSupport::TestCase
 
     assert_equal({ type: "array", items: { "$ref": "#/$defs/stop" }, min_items: 1, max_items: 5 }, properties[:stops])
     assert_equal({ type: "string", min_length: 2, max_length: 50 }, properties[:name])
+  end
+
+  test "a given schema name is used as it is" do
+    assert_equal "team/person", TestPerson.to_json_schema(strict: true, name: "team/person")[:name]
   end
 
   test "ActiveRecord models keep ActiveRecord's has_many" do

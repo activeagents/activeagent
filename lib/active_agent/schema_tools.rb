@@ -658,8 +658,10 @@ module ActiveAgent
         }
       end
 
+      # Providers accept only letters, digits, "_" and "-" in a tool name, so
+      # Billing::Invoice is "billing_invoice" rather than "billing/invoice".
       def resource_name
-        @model.name.underscore
+        @model.name.underscore.tr("/", "_")
       end
 
       def collection_name
