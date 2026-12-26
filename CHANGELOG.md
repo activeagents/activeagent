@@ -78,6 +78,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `input_tokens_details.cache_write_tokens` is now mapped to
   `usage.cache_creation_tokens`, as OpenAI Chat and Anthropic already map
   their own fields.
+- **Tools and schemas of namespaced models have names providers accept**
+  (`activeagent`). `SchemaTools` for `Billing::Invoice` declared tools such
+  as `find_billing/invoices`, and `to_json_schema` named its schema
+  `billing/invoice`. OpenAI and Anthropic allow no slash in a tool name, nor
+  does OpenAI in a schema name, and refuse the request. They are now
+  `find_billing_invoices` and `billing_invoice`. Code that refers to the old
+  names needs updating. Models outside a module keep their names.
 
 ## [1.10.0] - 2026-12-07
 

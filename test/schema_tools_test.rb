@@ -36,6 +36,17 @@ class SchemaToolsTest < ActiveSupport::TestCase
     returns :id, :title
   end
 
+  module Blog
+    class Entry < ::Post
+    end
+  end
+
+  class NamespacedTools < ActiveAgent::SchemaTools
+    model Blog::Entry
+    filterable :published
+    returns :id, :title
+  end
+
   # A Rails enum, which is declared on the model rather than through the
   # inclusion validator SchemaGenerator reads.
   # Post declares `enum :state` (test/dummy/app/models/post.rb).
@@ -71,6 +82,13 @@ class SchemaToolsTest < ActiveSupport::TestCase
     # endregion enumerate_tools
 
     assert_equal [ "find_users", "count_users", "get_user" ], names
+  end
+
+  test "a namespaced model's tools have names providers accept and answer to them" do
+    names = NamespacedTools.tool_definitions.map { |definition| definition[:name] }
+
+    assert_equal %w[find_schema_tools_test_blog_entries count_schema_tools_test_blog_entries get_schema_tools_test_blog_entry], names
+    assert_equal({ count: 2 }, NamespacedTools.count_schema_tools_test_blog_entries)
   end
 
   test "tool roster is enumerable without invoking any tool" do
