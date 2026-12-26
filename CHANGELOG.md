@@ -78,6 +78,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `input_tokens_details.cache_write_tokens` is now mapped to
   `usage.cache_creation_tokens`, as OpenAI Chat and Anthropic already map
   their own fields.
+- **RubyLLM's errors reach `rescue_from` handlers for
+  `ActiveAgent::Providers::Errors`** (`activeagent`). A refused API key, a
+  500 response, a dropped connection and a prompt over the context window
+  were raised as RubyLLM's own classes, so handlers such as
+  `Errors::AuthenticationFailed` and `Errors::ServiceUnavailable` did not
+  catch them. They are now classified like the OpenAI and Anthropic errors.
+  `error.status` is also set for RubyLLM errors that came with a response.
+  The original error is still the `cause`, but a handler or `rescue` for one
+  of these RubyLLM classes no longer matches: name the `Errors` class
+  instead, as is already needed for `RubyLLM::RateLimitError`.
 
 ## [1.10.0] - 2026-12-07
 

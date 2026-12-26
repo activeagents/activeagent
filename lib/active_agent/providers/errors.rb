@@ -78,6 +78,18 @@ module ActiveAgent
           "UnprocessableEntityError" => InvalidRequest
         }.freeze
 
+        # RubyLLM's names for the same conditions, where they differ. Matched
+        # with their namespace, because other libraries a tool may use have a
+        # ConnectionError or ServerError too.
+        RUBY_LLM_NAME_MAP = {
+          "RubyLLM::UnauthorizedError" => AuthenticationFailed,
+          "RubyLLM::ForbiddenError" => AuthenticationFailed,
+          "RubyLLM::ContextLengthExceededError" => ContextLengthExceeded,
+          "RubyLLM::ServerError" => ServiceUnavailable,
+          "RubyLLM::ConnectionError" => ServiceUnavailable,
+          "RubyLLM::UnsupportedParameterError" => InvalidRequest
+        }.freeze
+
         STATUS_MAP = {
           400 => InvalidRequest,
           401 => AuthenticationFailed,
@@ -122,15 +134,15 @@ module ActiveAgent
           # @return [Class, nil]
           def classify(exception)
             name = exception.class.name.to_s.demodulize
+            named = RUBY_LLM_NAME_MAP[exception.class.name] || NAME_MAP[name]
             status = status_of(exception)
-            api_error = NAME_MAP.key?(name) || !status.nil?
-            return nil unless api_error
+            return nil unless named || status
 
             message = exception.message.to_s
             return ContextLengthExceeded if CONTEXT_LENGTH_PATTERN.match?(message)
             return ContentFiltered if CONTENT_FILTER_PATTERN.match?(message)
 
-            NAME_MAP[name] || STATUS_MAP[status] || (status && status >= 500 ? ServiceUnavailable : nil) ||
+            named || STATUS_MAP[status] || (status && status >= 500 ? ServiceUnavailable : nil) ||
               ERROR_TYPE_MAP[error_type_of(exception)] ||
               # A mid-stream error with no recognizable type is still a provider failure.
               (name == "APIStatusError" && status == 200 ? ProviderError : nil)
@@ -161,7 +173,19 @@ module ActiveAgent
               end
               return value if value.is_a?(Integer)
             end
-            nil
+            ruby_llm_status_of(exception)
+          end
+
+          private
+
+          # RubyLLM's errors keep the HTTP response and have no status reader.
+          #
+          # @return [Integer, nil]
+          def ruby_llm_status_of(exception)
+            return nil unless exception.class.name.to_s.start_with?("RubyLLM::")
+
+            status = exception.try(:response).try(:status)
+            status if status.is_a?(Integer)
           end
         end
       end

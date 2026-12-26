@@ -73,6 +73,62 @@ class ErrorsTaxonomyTest < ActiveSupport::TestCase
     assert_same unclassified, Errors::Taxonomy.normalize(unclassified)
   end
 
+  Response = Struct.new(:status, :body)
+
+  # Named as RubyLLM names them, because which of these exist depends on the
+  # installed version.
+  def ruby_llm_error(name, response = nil)
+    klass = Class.new(StandardError) do
+      attr_reader :response
+
+      def initialize(response)
+        super("provider said no")
+        @response = response
+      end
+    end
+    klass.define_singleton_method(:name) { "RubyLLM::#{name}" }
+    klass.new(response)
+  end
+
+  test "classifies RubyLLM's errors by name, also without a response" do
+    {
+      "UnauthorizedError" => Errors::AuthenticationFailed,
+      "ForbiddenError" => Errors::AuthenticationFailed,
+      "ContextLengthExceededError" => Errors::ContextLengthExceeded,
+      "ServerError" => Errors::ServiceUnavailable,
+      "ConnectionError" => Errors::ServiceUnavailable,
+      "UnsupportedParameterError" => Errors::InvalidRequest,
+      "RateLimitError" => Errors::RateLimited
+    }.each do |name, klass|
+      error = Errors::Taxonomy.normalize(ruby_llm_error(name))
+
+      assert_instance_of klass, error, name
+      assert_nil error.status
+    end
+  end
+
+  test "reads the status of a RubyLLM error from its response" do
+    error = Errors::Taxonomy.normalize(ruby_llm_error("RateLimitError", Response.new(429)))
+    assert_equal 429, error.status
+
+    assert_instance_of Errors::ServiceUnavailable, Errors::Taxonomy.normalize(ruby_llm_error("Error", Response.new(500)))
+
+    payment_required = ruby_llm_error("PaymentRequiredError", Response.new(402))
+    assert_same payment_required, Errors::Taxonomy.normalize(payment_required)
+  end
+
+  # A streamed generation runs its tools inside the provider call, so their
+  # errors are classified too.
+  class ConnectionError < StandardError
+    def response = Response.new(401)
+  end
+
+  test "another library's error with a RubyLLM name or a response passes through untouched" do
+    original = ConnectionError.new("no route to the cache")
+
+    assert_same original, Errors::Taxonomy.normalize(original)
+  end
+
   test "ordinary Ruby errors pass through untouched" do
     original = NoMethodError.new("undefined method")
     assert_same original, Errors::Taxonomy.normalize(original)
