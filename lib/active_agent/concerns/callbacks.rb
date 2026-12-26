@@ -92,6 +92,18 @@ module ActiveAgent
     end
 
     module ClassMethods
+      # The agent's actions, without the callback runners.
+      #
+      # On Rails 8.1 the first callback a class adds to a chain makes
+      # ActiveSupport alias the chain's runner into that class as a public
+      # method, which would list it among the agent's actions and in its
+      # release digest.
+      #
+      # @return [Set<String>]
+      def action_methods
+        super - __callbacks.keys.map { |name| "_run_#{name}_callbacks" }
+      end
+
       # Registers callbacks for the prompting lifecycle.
       #
       # Dynamically defines callback methods for each timing hook.
