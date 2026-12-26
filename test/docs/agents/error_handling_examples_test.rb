@@ -105,6 +105,36 @@ module Docs
         end
       end
 
+      class HandledErrorResponse < ActiveSupport::TestCase
+        include WebMock::API
+
+        class SupportAgent < ActiveAgent::Base
+          generate_with :anthropic, model: "claude-haiku-4-5", api_key: "test-key", max_retries: 0
+          rescue_from(ActiveAgent::Providers::Errors::RateLimited) { }
+
+          def answer(question) = prompt(message: question)
+        end
+
+        test "a handled error is on the response" do
+          stub_request(:post, %r{api\.anthropic\.com/v1/messages}).to_return(status: 429, body: "{}")
+          question = "Where is my order?"
+          reply = error = nil
+
+          # region handled_error_response
+          response = SupportAgent.answer(question).generate_now
+
+          if response.success?
+            reply = response.message.content
+          else
+            error = response.error # => ActiveAgent::Providers::Errors::RateLimited
+          end
+          # endregion handled_error_response
+
+          assert_nil reply
+          assert_instance_of ActiveAgent::Providers::Errors::RateLimited, error
+        end
+      end
+
       class CombiningStrategies < ActiveSupport::TestCase
         test "combining all error handling strategies" do
           # region combining_strategies

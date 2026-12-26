@@ -35,6 +35,10 @@ module ActiveAgent
         # @!attribute [rw] exception_handler
         #   @return [Proc, nil] Callback for handling exceptions
         attr_internal :exception_handler
+
+        # @!attribute [rw] handled_error
+        #   @return [StandardError, nil] The error the handler took, if any
+        attr_internal :handled_error
       end
 
       # Configures instance-level exception handling.
@@ -66,6 +70,7 @@ module ActiveAgent
           provider_tag: (tag_name if respond_to?(:tag_name))
         )
         rescue_with_handler(exception) || raise(exception)
+        self.handled_error = exception
         nil # Discard handler return value to prevent polluting raw_response
       end
 
