@@ -58,6 +58,30 @@ module ActiveAgent
 
         private
 
+        # Bedrock streams AWS event-stream frames, and the SDK reads only SSE:
+        # without this a streamed reply yields no events at all. The transcoder
+        # is the one Anthropic::BedrockClient uses. SDK versions that lack it
+        # never call this method, and their BedrockClient cannot stream either.
+        #
+        # @return [Proc] middleware the SDK runs around each request
+        def provider_middleware
+          event_stream = ::Anthropic::Helpers::Bedrock::EventStream
+
+          lambda do |request, next_middleware|
+            response = next_middleware.call(request)
+            next response unless event_stream::AWS_CONTENT_TYPE.match?(response.headers["content-type"].to_s)
+
+            ::Anthropic::APIResponse.new(
+              status:    response.status,
+              headers:   response.headers.merge("content-type" => "text/event-stream"),
+              body:      event_stream.to_sse(response.body),
+              raw:       response.raw,
+              streaming: true,
+              request:   response.request
+            )
+          end
+        end
+
         # Intercepts request building to apply Bedrock-specific transformations
         # before the parent class processes the request.
         def build_request(req, opts)

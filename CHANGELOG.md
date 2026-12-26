@@ -78,6 +78,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `input_tokens_details.cache_write_tokens` is now mapped to
   `usage.cache_creation_tokens`, as OpenAI Chat and Anthropic already map
   their own fields.
+- **Bedrock streams replies with a bearer token** (`activeagent`). With
+  `aws_bearer_token` or `AWS_BEARER_TOKEN_BEDROCK`, a streamed generation
+  read none of the events Bedrock sent: no stream callback saw any text, and
+  the response's message was the user's own prompt. The client now decodes
+  Bedrock's event stream, as the one for AWS credentials does. This needs an
+  `anthropic` gem whose `Anthropic::BedrockClient` can stream; 1.12 and 1.14
+  cannot.
 
 ## [1.10.0] - 2026-12-07
 
