@@ -43,9 +43,10 @@ module ActiveAgent
           #   @return [Hash, nil]
           attribute :checkpoint, writable: false
 
-          # The most recent message in the conversational stack
+          # The most recent message in the conversational stack, or nil when
+          # the generation failed: the last message is then not a reply.
           def message
-            messages.last
+            messages.last if success?
           end
 
           # Whether the generation paused because a tool asked the user for
