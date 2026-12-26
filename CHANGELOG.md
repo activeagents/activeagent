@@ -78,6 +78,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `input_tokens_details.cache_write_tokens` is now mapped to
   `usage.cache_creation_tokens`, as OpenAI Chat and Anthropic already map
   their own fields.
+- **An agent with a streaming callback block has the same `release_digest`
+  in every process** (`activeagent`). `on_stream { ... }`, `on_stream_open`
+  and `on_stream_close` defined a public method named after the block's
+  object id, which depends on what the process loaded before it. The method
+  was listed among the agent's actions, which the digest covers, so the
+  release task and an eager-loaded server could compute different digests,
+  and the dashboard then found no release for the server's traces. The
+  methods streaming callbacks define, and the callback runners ActiveSupport
+  adds on Rails 8.1, are no longer actions. The digest of an agent that uses
+  these callbacks changes once with this upgrade.
 
 ## [1.10.0] - 2026-12-07
 
