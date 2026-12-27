@@ -42,6 +42,34 @@ module Providers
         assert_equal 1, result.size
         assert_nil result.first[:input]
       end
+
+      test "handles malformed json_buf without raising JSON::ParserError" do
+        @provider.send(:message_stack).push({
+          role: "assistant",
+          content: [
+            { type: "tool_use", id: "tool_123", name: "get_weather", json_buf: '{"location": "NYC', input: nil }
+          ]
+        })
+
+        result = @provider.send(:process_prompt_finished_extract_function_calls)
+
+        assert_equal 1, result.size
+        assert_equal({}, result.first[:input])
+      end
+
+      test "handles malformed JSON string input without raising JSON::ParserError" do
+        @provider.send(:message_stack).push({
+          role: "assistant",
+          content: [
+            { type: "tool_use", id: "tool_123", name: "get_weather", input: '{"location": "NYC' }
+          ]
+        })
+
+        result = @provider.send(:process_prompt_finished_extract_function_calls)
+
+        assert_equal 1, result.size
+        assert_equal({}, result.first[:input])
+      end
     end
   end
 end

@@ -1260,6 +1260,22 @@ class RubyLLMProviderTest < ActiveSupport::TestCase
     end
   end
 
+  test "process_prompt_finished_extract_function_calls handles malformed JSON arguments" do
+    @provider.send(:message_stack).push({
+      role: "assistant",
+      tool_calls: [
+        { id: "call_1", function: { name: "get_weather", arguments: '{"location": "NYC' } }
+      ]
+    })
+
+    result = @provider.send(:process_prompt_finished_extract_function_calls)
+
+    assert_equal 1, result.size
+    assert_equal "call_1", result.first[:id]
+    assert_equal "get_weather", result.first[:name]
+    assert_equal({}, result.first[:input])
+  end
+
   def restore_resolve
     ::RubyLLM::Models.define_singleton_method(:resolve, @original_resolve)
   end
