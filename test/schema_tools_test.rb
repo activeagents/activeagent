@@ -106,6 +106,96 @@ class SchemaToolsTest < ActiveSupport::TestCase
     assert definition[:description].present?
   end
 
+  test "get declares an integer id for an integer primary key" do
+    definition = UserTools.tool_definitions.find { |d| d[:name] == "get_user" }
+
+    assert_equal "integer", definition.dig(:parameters, :properties, :id, :type)
+  end
+
+  test "get accepts a string id for a string primary key" do
+    connection = ActiveRecord::Base.connection
+    connection.create_table(:schema_tools_tickets, id: :string) { |t| t.string :title }
+    ticket = Class.new(ApplicationRecord) do
+      self.table_name = "schema_tools_tickets"
+      def self.name = "Ticket"
+    end
+    tools = Class.new(ActiveAgent::SchemaTools) do
+      model ticket
+      returns :id, :title
+    end
+
+    record = ticket.create!(id: "T-123", title: "Printer")
+    definition = tools.tool_definitions.find { |d| d[:name] == "get_ticket" }
+
+    assert_equal "string", definition.dig(:parameters, :properties, :id, :type)
+    assert_equal "Printer", tools.call("get_ticket", id: record.id)[:title]
+  ensure
+    connection.drop_table(:schema_tools_tickets, if_exists: true)
+  end
+
+  test "get declares a UUID id as a string" do
+    uuid = Class.new(ActiveRecord::Type::String) { def type = :uuid }
+    user = Class.new(User) do
+      def self.name = "UuidUser"
+      attribute :id, uuid.new
+    end
+    tools = Class.new(ActiveAgent::SchemaTools) { model user }
+    definition = tools.tool_definitions.find { |d| d[:name] == "get_uuid_user" }
+
+    assert_equal "string", definition.dig(:parameters, :properties, :id, :type)
+  end
+
+  test "get can be listed without a database connection" do
+    ticket = Class.new(ApplicationRecord) do
+      def self.name = "OfflineTicket"
+      self.connection_specification_name = "offline"
+    end
+    tools = Class.new(ActiveAgent::SchemaTools) { model ticket }
+    definition = tools.tool_definitions.find { |d| d[:name] == "get_offline_ticket" }
+
+    assert_equal "integer", definition.dig(:parameters, :properties, :id, :type)
+  end
+
+  test "get can be listed before the database is created" do
+    ticket = Class.new(ApplicationRecord) do
+      def self.name = "UncreatedTicket"
+      def self.table_exists? = raise(ActiveRecord::NoDatabaseError)
+    end
+    tools = Class.new(ActiveAgent::SchemaTools) { model ticket }
+    definition = tools.tool_definitions.find { |d| d[:name] == "get_uncreated_ticket" }
+
+    assert_equal "integer", definition.dig(:parameters, :properties, :id, :type)
+  end
+
+  test "changing a listed definition leaves the declared one alone" do
+    tools = Class.new(ActiveAgent::SchemaTools) { model User }
+    id = -> { tools.tool_definitions.find { |d| d[:name] == "get_user" }.dig(:parameters, :properties, :id) }
+
+    id.call[:type] = "string"
+
+    assert_equal "integer", id.call[:type]
+  end
+
+  test "get resolves the id type when the table is created after the tools are declared" do
+    connection = ActiveRecord::Base.connection
+    ticket = Class.new(ApplicationRecord) do
+      self.table_name = "schema_tools_future_tickets"
+      def self.name = "FutureTicket"
+    end
+    tools = Class.new(ActiveAgent::SchemaTools)
+    assert_empty tools.tool_definitions
+
+    tools.model(ticket)
+    definition = -> { tools.tool_definitions.find { |d| d[:name] == "get_future_ticket" } }
+
+    assert_equal "integer", definition.call.dig(:parameters, :properties, :id, :type)
+
+    connection.create_table(:schema_tools_future_tickets, id: :text)
+    assert_equal "string", definition.call.dig(:parameters, :properties, :id, :type)
+  ensure
+    connection.drop_table(:schema_tools_future_tickets, if_exists: true)
+  end
+
   test "filter parameter schemas come from SchemaGenerator" do
     definition = UserTools.tool_definitions.find { |d| d[:name] == "find_users" }
     properties = definition[:parameters][:properties]

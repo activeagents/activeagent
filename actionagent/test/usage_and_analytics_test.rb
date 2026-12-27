@@ -90,6 +90,38 @@ class EngineAnalyticsApiTest < ActionDispatch::IntegrationTest
     assert_equal Date.current.to_s, charts["runs_by_day"].last["date"]
   end
 
+  test "dashboard charts count runs on the application calendar day across a DST change" do
+    Time.use_zone("America/Los_Angeles") do
+      travel_to Time.zone.local(2026, 3, 8, 22) do
+        create_run(created_at: Time.zone.local(2026, 3, 7, 23, 30), total_tokens: 3)
+        create_run(created_at: Time.zone.local(2026, 3, 8, 0, 30), total_tokens: 5)
+        create_run(created_at: Time.zone.local(2026, 3, 8, 21), total_tokens: 7)
+
+        get "/activeagents/api/analytics", params: { days: 1 }
+
+        assert_response :success
+        charts = response.parsed_body.fetch("charts")
+        assert_equal [ [ "2026-03-07", 1 ], [ "2026-03-08", 2 ] ], charts.fetch("runs_by_day").map { |row| row.values_at("date", "count") }
+        assert_equal [ 3, 12 ], charts.fetch("tokens_by_day").pluck("tokens")
+      end
+    end
+  end
+
+  test "per-agent charts combine traces and runs on the application calendar day" do
+    Time.use_zone("Asia/Kathmandu") do
+      travel_to Time.zone.local(2026, 1, 15, 0, 10) do
+        create_run(created_at: 20.minutes.ago)
+        report_trace
+
+        get "/activeagents/api/agents/#{@agent.id}/analytics", params: { days: 1 }
+
+        assert_response :success
+        assert_equal [ [ "2026-01-14", 1, 5 ], [ "2026-01-15", 1, 15 ] ],
+          response.parsed_body.fetch("runs_by_day").map { |row| row.values_at("date", "count", "tokens") }
+      end
+    end
+  end
+
   test "per-agent daily series covers every day of the window" do
     create_run(created_at: 2.days.ago)
 

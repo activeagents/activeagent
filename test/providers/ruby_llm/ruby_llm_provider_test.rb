@@ -1171,6 +1171,13 @@ class RubyLLMProviderTest < ActiveSupport::TestCase
     assert_nil proxy.params_schema
   end
 
+  # RubyLLM 2.3 calls this on every tool it sends to OpenAI's Responses API.
+  test "ToolProxy does not run in the background" do
+    proxy = ActiveAgent::Providers::RubyLLM::ToolProxy.new(name: "test", description: "", parameters: {})
+
+    assert_equal false, proxy.background?
+  end
+
   # --- convert_tool_calls_for_ruby_llm ---
 
   test "convert_tool_calls_for_ruby_llm converts function format" do

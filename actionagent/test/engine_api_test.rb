@@ -85,6 +85,23 @@ class DashboardEngineApiTest < ActionDispatch::IntegrationTest
     assert_equal [ "Support Triage" ], JSON.parse(response.body)["agents"].map { |a| a["name"] }
   end
 
+  test "agent search escapes SQL LIKE wildcards" do
+    create_agent(name: "100% Reliable")
+    create_agent(name: "1000 Reliable")
+    create_agent(name: "v1_alpha")
+    create_agent(name: "v1Xalpha")
+
+    get "/activeagents/api/agents", params: { q: "100%" }
+
+    assert_response :success
+    assert_equal [ "100% Reliable" ], JSON.parse(response.body)["agents"].map { |a| a["name"] }
+
+    get "/activeagents/api/agents", params: { q: "v1_" }
+
+    assert_response :success
+    assert_equal [ "v1_alpha" ], JSON.parse(response.body)["agents"].map { |a| a["name"] }
+  end
+
   test "the host app's quota checker can refuse an execution" do
     agent = create_agent
     ActionAgent.quota_checker = ->(_owner, kind) { "Out of runs" if kind == :execution }
