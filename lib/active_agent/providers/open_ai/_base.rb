@@ -47,10 +47,23 @@ module ActiveAgent
         #   # => calls tools_function.call("get_weather", location: "NYC")
         def process_tool_call_function(api_function_call)
           name   = api_function_call[:name]
-          kwargs = JSON.parse(api_function_call[:arguments], symbolize_names: true) if api_function_call[:arguments]
+          kwargs = parse_tool_call_function_arguments(api_function_call[:arguments])
 
           instrument("tool_call.active_agent", tool_name: name) do
             call_tool_function(name, **kwargs)
+          end
+        end
+
+        private
+
+        def parse_tool_call_function_arguments(arguments)
+          case arguments
+          when Hash
+            arguments.deep_symbolize_keys
+          when String
+            arguments.blank? ? {} : (JSON.parse(arguments, symbolize_names: true) || {})
+          else
+            {}
           end
         end
       end
