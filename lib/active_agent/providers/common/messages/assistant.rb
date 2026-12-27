@@ -14,11 +14,15 @@ module ActiveAgent
 
           validates :content, presence: true
 
+          # Reasoning blocks that some models write ahead of their answer.
+          LEADING_THINK_BLOCKS = /\A(?:\s*<think>.*?<\/think>)+/m
+
           # Extracts and parses JSON object or array from message content.
           #
           # Searches for the first occurrence of `{` or `[` and last occurrence of `}` or `]`,
           # then parses the content between them. Useful for extracting structured data from
           # assistant messages that may contain additional text around the JSON.
+          # Leading <think> blocks are skipped.
           #
           # @param symbolize_names [Boolean] whether to symbolize hash keys
           # @param normalize_names [Symbol, nil] key normalization method (e.g., :underscore)
@@ -30,6 +34,7 @@ module ActiveAgent
             else
               content.to_s
             end
+            content_str = content_str.sub(LEADING_THINK_BLOCKS, "")
 
             start_char       = [ content_str.index("{"),  content_str.index("[") ].compact.min
             end_char         = [ content_str.rindex("}"), content_str.rindex("]") ].compact.max

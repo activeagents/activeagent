@@ -234,7 +234,7 @@ function RunVitals({ run, darkMode, colors }) {
 // +freshConversation+ opens on an empty conversation rather than the latest
 // one — how "New interaction" (Interactions, Sandbox) lands here — and the
 // first message creates it.
-export default function AgentRunner({ agent, onBack, recorderUrl = null, freshConversation = false }) {
+export default function AgentRunner({ agent, onBack, recorderUrl = null, freshConversation = false, initialPrompt = '' }) {
   const { darkMode } = useTheme();
   const colors = paletteFor(darkMode);
 
@@ -244,7 +244,7 @@ export default function AgentRunner({ agent, onBack, recorderUrl = null, freshCo
   const actionNames = ['ask', ...actionPrompts.map((ap) => ap.name).filter(Boolean)];
   const [actionName, setActionName] = useState('ask');
 
-  const [prompt, setPrompt] = useState('');
+  const [prompt, setPrompt] = useState(initialPrompt);
   // Files waiting in the composer: the File itself plus the chip fields the
   // persisted manifest will have, so the chip is the same before and after.
   const [pendingFiles, setPendingFiles] = useState([]);

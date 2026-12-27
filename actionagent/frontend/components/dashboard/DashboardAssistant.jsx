@@ -73,9 +73,9 @@ function AgentDraft({ draft, onReview }) {
   );
 }
 
-export default function DashboardAssistant({ session, onSessionChange, onReviewDraft, onOpenSettings, executionEnabled = true }) {
+export default function DashboardAssistant({ session, onSessionChange, onReviewDraft, onOpenSettings, initialPrompt = '', executionEnabled = true }) {
   const [configuration, setConfiguration] = useState(null);
-  const [input, setInput] = useState('');
+  const [input, setInput] = useState(initialPrompt);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(null);
   const [allowProviderProcessing, setAllowProviderProcessing] = useState(false);

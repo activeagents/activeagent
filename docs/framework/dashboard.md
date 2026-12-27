@@ -14,6 +14,47 @@ workspace starts with a free low-volume trial.
 
 ![Dashboard: traces list with expandable span timelines]
 
+## Choose a dashboard layout
+
+**Classic** opens the agent list and keeps the full sidebar on desktop.
+To start with a project, choose **Settings → Profile → Appearance →
+Dashboard layout → Explorer first**, then select **Explore**. This choice
+is saved in this browser. Open the navigation menu to return to Settings
+or reach any of the other dashboard pages.
+
+- Choose a project and type a question. **Ask agent** opens an editable
+  message in a new conversation with the project's target agent.
+  **Ask ActiveAgents** opens the dashboard assistant when enabled.
+- **Explore app** opens the budget controls for a project with a target
+  agent and a ready sandbox. Review the limits and start the exploration
+  explicitly. While it runs, watch the live browser if the sandbox supports
+  it, or stop and review. A headless browser can still provide a recording.
+- Select a finding to see its rubric and expected tools. **Replay** shows
+  the recorded browser when available. **Trace** shows the explorer run.
+  An answerable finding means the agent has the expected tools. It still
+  needs an evaluation to check the answer.
+- **Try agent** opens a draft of the finding's question. **Suggest a draft**
+  prepares an assistant request for agent instructions and tools. Review
+  the message before sending it.
+- **Eval** opens the exploration's complete review. Check which questions
+  are selected and the estimated run size before accepting or running them.
+
+### Review a saved exploration on a phone
+
+1. In **Explore**, choose a project, a completed exploration and a finding.
+   On a narrow screen the question and expected outcome appear above the
+   evidence. Scroll down to **Play** if a recording is available.
+2. Tap **Trace** and open a tool call to compare its arguments and result
+   with the expected outcome. For example, a library agent might search
+   only overdue loans when the question asks about all renewable loans.
+3. Tap **Review all in Eval**. If the exploration has a linked evaluation,
+   tap **Open evaluation** to inspect a saved run. Select a scenario and
+   expand **Transcript and annotations** to compare the agent's answer
+   with the tool output.
+
+Reviewing saved results does not start another run. **Accept and run**
+submits the selected questions and can use provider credits.
+
 ## Quick start
 
 The dashboard's models are Active Record models and its runs persist
@@ -1415,6 +1456,28 @@ sandbox as `runtime_server_key`. Add that key to an agent's MCP servers, and
 runs and evaluations of that agent call the checkout's own tools. The lookup
 is scoped to the agent's owner, so one tenant cannot name another tenant's
 sandbox.
+
+### Reviewing a draft in the sandbox
+
+When a checkout supports patches, choose **Open draft in sandbox** on the
+**Pull request** card. Review the diff, edit the title and description and
+choose the files to include. **Download draft** saves the notes and selected
+file names as Markdown. Download the patch separately to keep the changes.
+Closing the dialog discards your edits. This dialog never creates a GitHub
+branch or pull request.
+
+Open the draft from a fix linked to an evaluation to see the original run
+and its saved verification. To check for regressions, choose **Run full
+suite on checkout**. This starts a new evaluation with the fix's models and
+may use provider credits. It exercises the whole checkout, including files
+you left out of the export.
+
+The runtime must be ready and the preview must cover every changed file
+without filters or refusals. The dashboard checks the base commit and file
+digests before queuing the run and again when it completes. It reports the
+pass count only if both checks match the preview and the run used this
+sandbox. These checks do not lock the checkout or cover ignored files.
+If the checkout changes, reopen the draft and review it again.
 
 ### Opening a draft pull request
 

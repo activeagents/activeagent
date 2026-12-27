@@ -5,7 +5,7 @@ http_interactions:
     uri: http://127.0.0.1:11434/v1/chat/completions
     body:
       encoding: UTF-8
-      string: '{"messages":[{"role":"developer","content":"You are an overridden assistant."},{"role":"user","content":"Hello,
+      string: '{"messages":[{"role":"system","content":"You are an overridden assistant."},{"role":"user","content":"Hello,
         Ollama!"}],"model":"deepseek-r1:latest"}'
     headers:
       Accept-Encoding:

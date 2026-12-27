@@ -31,7 +31,7 @@ const SOURCE_LABELS = { explorer: 'explorer agent', external: 'submitted from ou
 // passes it, accepted candidates become scenarios of that set of a scenario
 // collection instead of the evaluation's, and there is no Accept and run.
 // `requireScenarioSet` keeps Accept off until one is given.
-export default function ExplorationReview({ explorationId, onLoaded, scenarioSet = null, requireScenarioSet = false, onAccepted }) {
+export default function ExplorationReview({ explorationId, onLoaded, scenarioSet = null, requireScenarioSet = false, onAccepted, executionEnabled = true, children }) {
   const [detail, setDetail] = useState(null);
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState([]);
@@ -162,7 +162,7 @@ export default function ExplorationReview({ explorationId, onLoaded, scenarioSet
   const estimate = runEstimate({ evaluation: detail.evaluation, candidates, selectedIds: selected });
   const answerableOpen = preselectedIds(candidates);
 
-  return (
+  const review = (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }} data-testid="exploration-review">
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
         <MicroLabel>Exploration {exploration.id}</MicroLabel>
@@ -259,7 +259,7 @@ export default function ExplorationReview({ explorationId, onLoaded, scenarioSet
             <Button variant="primary" onClick={accept} disabled={busy || selected.length === 0 || (requireScenarioSet && !scenarioSet)} testId="exploration-accept">
               Accept {selected.length}{scenarioSet ? ` into ${scenarioSet.label}` : ''}
             </Button>
-            {!scenarioSet && !requireScenarioSet && (
+            {executionEnabled && !scenarioSet && !requireScenarioSet && (
               <>
                 <Button onClick={acceptAndRun} disabled={busy || selected.length === 0} testId="exploration-accept-run">Accept and run</Button>
                 <span style={{ fontFamily: MONO, fontSize: 11, color: 'var(--color-text-secondary)' }} data-testid="exploration-run-estimate">
@@ -272,4 +272,6 @@ export default function ExplorationReview({ explorationId, onLoaded, scenarioSet
       )}
     </div>
   );
+  // Let the Explorer layout place the same review alongside its evidence.
+  return children ? children(detail, review) : review;
 }

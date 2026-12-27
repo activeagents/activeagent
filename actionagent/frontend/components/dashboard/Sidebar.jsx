@@ -8,8 +8,8 @@ import { dashboardNavSections } from '../../utils/dashboardRoutes.mjs';
 // a view it turned off has no nav item. pendingInputCount: the requests for
 // input waiting for an answer, undefined when none are.
 //
-// Below md the sidebar is a drawer: fixed to the left edge, slid off-screen
-// until `open`, with a backdrop that `onClose`s it. From md up the same
+// In Explorer and below md the sidebar is a drawer: fixed to the left edge, slid off-screen
+// until `open`, with a backdrop that `onClose`s it. In Classic from md up the same
 // element sits in the page flow at its usual 256px, whatever `open` says.
 export default function Sidebar({ currentView, onNavigate, agentCount, pendingInputCount, account, user, gemVersion, features = {}, open = false, onClose }) {
   const { darkMode } = useTheme();
@@ -116,10 +116,10 @@ export default function Sidebar({ currentView, onNavigate, agentCount, pendingIn
 
   return (
     <>
-      {/* The drawer's backdrop: phones only, and only while it is open. */}
+      {/* The drawer's backdrop is mounted only while open. */}
       {open && (
         <div
-          className="fixed inset-0 z-40 bg-black/40 md:hidden"
+          className="aa-drawer-backdrop fixed inset-0 z-40 bg-black/40 md:hidden"
           data-testid="sidebar-backdrop"
           aria-hidden="true"
           onClick={onClose}
@@ -128,7 +128,7 @@ export default function Sidebar({ currentView, onNavigate, agentCount, pendingIn
     <aside
       data-testid="sidebar"
       data-open={open ? 'true' : 'false'}
-      className={`w-64 border-r flex flex-col max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:overflow-y-auto max-md:transition-[transform,visibility] max-md:duration-200 max-md:ease-out ${
+      className={`aa-drawer w-64 border-r flex flex-col max-md:fixed max-md:inset-y-0 max-md:left-0 max-md:z-50 max-md:overflow-y-auto max-md:transition-[transform,visibility] max-md:duration-200 max-md:ease-out ${
         open ? 'max-md:translate-x-0 max-md:shadow-xl' : 'max-md:-translate-x-full max-md:invisible'
       }`}
       style={{
@@ -146,7 +146,7 @@ export default function Sidebar({ currentView, onNavigate, agentCount, pendingIn
         <button
           type="button"
           onClick={onClose}
-          className="md:hidden mr-1 p-2 -ml-2 rounded-lg flex-shrink-0"
+          className="aa-drawer-close md:hidden mr-1 p-2 -ml-2 rounded-lg flex-shrink-0"
           style={{ color: darkMode ? '#9ca3af' : '#6b7280' }}
           aria-label="Close navigation"
           data-testid="sidebar-close"

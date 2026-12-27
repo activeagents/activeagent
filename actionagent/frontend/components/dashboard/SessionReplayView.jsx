@@ -4,6 +4,7 @@ import ReplayScrubber, { LANE_ROWS } from './replay/ReplayScrubber';
 import ReplayTranscript from './replay/ReplayTranscript';
 import ReplayEntryDetail from './replay/ReplayEntryDetail';
 import ReplayBrowserPane from './replay/ReplayBrowserPane';
+import { navigateTo } from '../../utils/dashboardPath';
 import useReplayClock from '../../hooks/useReplayClock';
 import {
   LANES, axisToTime, browserRecordings, entryIndexAt, formatClock, formatSpan, mergeLanes, playbackAxis, sessionSpans,
@@ -33,7 +34,7 @@ function laneCounts(entries) {
   return entries.reduce((counts, entry) => ({ ...counts, [entry.lane]: (counts[entry.lane] || 0) + 1 }), {});
 }
 
-function SessionReplay({ kind, id, timeline, onBack, handoff }) {
+function SessionReplay({ kind, id, timeline, onBack, handoff, preview, offsetMs }) {
   const entries = useMemo(() => mergeLanes(timeline.lanes), [timeline]);
   const recordings = useMemo(() => browserRecordings(timeline.recordings), [timeline]);
   const axis = useMemo(() => playbackAxis(sessionSpans(entries, recordings)), [entries, recordings]);
@@ -78,6 +79,62 @@ function SessionReplay({ kind, id, timeline, onBack, handoff }) {
 
   const session = timeline.session || {};
   const empty = entries.length === 0 && recordings.length === 0;
+
+  // Finding offsets are relative to the recording. The replay clock can
+  // start earlier (messages) and compress gaps between entries.
+  useEffect(() => {
+    if (preview !== 'browser' || !recordings.length) return;
+    const recording = recordings[0];
+    const start = Date.parse(recording.created_at);
+    const at = Number.isFinite(start) ? start : recording.startMs;
+    const offset = Number.isInteger(offsetMs) ? offsetMs : 0;
+    pause();
+    seek(timeToAxis(axis, Math.max(recording.startMs, Math.min(recording.endMs, at + offset))));
+  }, [preview, offsetMs, recordings, axis, pause, seek]);
+
+  const browser = (
+    <ReplayBrowserPane
+      recordings={recordings}
+      time={time}
+      sessionStartMs={axis.startMs}
+      playing={clock.playing}
+      speed={clock.speed}
+      seekVersion={clock.seekVersion}
+    />
+  );
+
+  if (preview === 'browser') {
+    if (!recordings.length) return <p>No browser events were recorded.</p>;
+    return (
+      <>
+        {browser}
+        <div className="aa-explore-row">
+          <Button size="sm" onClick={togglePlay}>{clock.playing ? 'Pause' : 'Play'}</Button>
+          <input type="range" aria-label="Recording position" min={0} max={axis.totalMs}
+            value={clock.position} onChange={(event) => seek(Number(event.target.value))} />
+          <span>{formatClock(time - axis.startMs)}</span>
+        </div>
+      </>
+    );
+  }
+  if (preview === 'trace') {
+    return (
+      <>
+        {session.trace_ids?.map((trace) => (
+          <Button key={trace} size="sm" onClick={() => navigateTo(`/traces?trace=${encodeURIComponent(trace)}`)}>
+            Open trace {trace}
+          </Button>
+        ))}
+        {entries.length ? (
+          <>
+            <ReplayTranscript entries={entries} startMs={axis.startMs} currentId={currentShownId}
+              selectedId={selectedId} playing={false} onChoose={choose} />
+            <ReplayEntryDetail entry={selected} />
+          </>
+        ) : <p>No messages or calls were captured for this run.</p>}
+      </>
+    );
+  }
 
   return (
     <div data-testid="session-replay" style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 1400 }}>
@@ -160,14 +217,7 @@ function SessionReplay({ kind, id, timeline, onBack, handoff }) {
 
           {recordings.length > 0 && (
             <Card padding={14}>
-              <ReplayBrowserPane
-                recordings={recordings}
-                time={time}
-                sessionStartMs={axis.startMs}
-                playing={clock.playing}
-                speed={clock.speed}
-                seekVersion={clock.seekVersion}
-              />
+              {browser}
             </Card>
           )}
         </>
@@ -179,7 +229,7 @@ function SessionReplay({ kind, id, timeline, onBack, handoff }) {
 // `kind` and `id` name the session (see sessionReplayPath). A recording
 // that carries handoff state offers Take over session, and `onHandoff`
 // receives the handoff response.
-export default function SessionReplayView({ kind, id, onBack, onHandoff }) {
+export default function SessionReplayView({ kind, id, onBack, onHandoff, preview, offsetMs }) {
   const [state, setState] = useState({ status: 'loading' });
   const [canHandOff, setCanHandOff] = useState(false);
 
@@ -198,14 +248,14 @@ export default function SessionReplayView({ kind, id, onBack, onHandoff }) {
         if (!cancelled) setState({ status: 'error', message: 'Could not load this session: the request did not complete' });
       });
 
-    if (kind === 'recording') {
+    if (!preview && kind === 'recording') {
       fetch(`/api/session_recordings/${encodeURIComponent(id)}`)
         .then((response) => (response.ok ? response.json() : null))
         .then((body) => { if (!cancelled) setCanHandOff(Boolean(body?.recording?.handoff_state)); })
         .catch(() => {});
     }
     return () => { cancelled = true; };
-  }, [kind, id]);
+  }, [kind, id, preview]);
 
   const handOff = async () => {
     const response = await fetch(`/api/session_recordings/${encodeURIComponent(id)}/handoff`, {
@@ -221,6 +271,8 @@ export default function SessionReplayView({ kind, id, onBack, onHandoff }) {
         kind={kind}
         id={id}
         timeline={state.timeline}
+        preview={preview}
+        offsetMs={offsetMs}
         onBack={onBack}
         handoff={canHandOff && <Button size="sm" variant="primary" testId="replay-take-over" onClick={handOff}>Take over session</Button>}
       />
@@ -233,7 +285,7 @@ export default function SessionReplayView({ kind, id, onBack, onHandoff }) {
 
   return (
     <div data-testid="session-replay" style={{ display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 1400 }}>
-      <Button variant="ghost" size="sm" onClick={onBack} style={{ padding: '2px 0', alignSelf: 'flex-start' }}>&lt;- Sessions</Button>
+      {!preview && <Button variant="ghost" size="sm" onClick={onBack} style={{ padding: '2px 0', alignSelf: 'flex-start' }}>&lt;- Sessions</Button>}
       <Card testId={`replay-${state.status}`}>
         <div style={{ fontSize: 13, color: state.status === 'loading' ? 'var(--color-text-muted)' : 'var(--color-text-primary)' }}>{message}</div>
       </Card>

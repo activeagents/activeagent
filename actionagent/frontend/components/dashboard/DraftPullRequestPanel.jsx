@@ -7,6 +7,7 @@ import {
   PULL_REQUEST_POLL_INTERVAL_MS,
   canOpenBranch,
   canUpdate,
+  completeDraftSnapshot,
   defaultTitle,
   fileStatusLetter,
   formatBytes,
@@ -20,10 +21,13 @@ import {
   publishRequestBody,
   pullRequestStatus,
   revertedFiles,
+  sameDraftSnapshot,
+  sandboxDraftMarkdown,
   selectedFiles,
   selectionSummary,
   toggleSelection,
 } from '../../utils/draftPullRequests.mjs';
+import FixVerification, { startFullSuite } from './evaluations/FixVerification';
 import { StatusBadge } from './CodeSessionPanel';
 
 const DIFF_LINE_CLASSES = {
@@ -59,12 +63,12 @@ function useClasses() {
 // a draft pull request. Shows the pull request this sandbox opened (polled
 // while a publish runs), the buttons that open the dialog, and the patch to
 // download when publishing is not available.
-export default function DraftPullRequestPanel({ sandbox, codeSession = null }) {
+export default function DraftPullRequestPanel({ sandbox, evaluationId, codeSession = null }) {
   const base = `/api/sandboxes/${encodeURIComponent(sandbox.session_id)}/pull_request`;
   const sessionId = codeSession?.id;
   const [status, setStatus] = useState(null); // { pull_request, publishing }
   const [error, setError] = useState(null);
-  const [dialog, setDialog] = useState(null); // { mode: 'create' | 'update' | 'patch' } while the dialog is open
+  const [dialog, setDialog] = useState(null); // { mode: 'create' | 'update' | 'patch' | 'sandbox' } while the dialog is open
   const [tick, setTick] = useState(0);
   const [opening, setOpening] = useState(false);
 
@@ -132,6 +136,7 @@ export default function DraftPullRequestPanel({ sandbox, codeSession = null }) {
       />
       {dialog && (
         <DraftPullRequestDialog
+          evaluationId={evaluationId}
           codeSession={codeSession}
           sandbox={sandbox}
           pullRequest={pullRequest}
@@ -160,6 +165,11 @@ export function PullRequestCard({ pullRequest, publishing, error, opening, onOpe
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className={`text-sm font-medium ${strong}`}>Pull request</p>
         <div className="flex flex-wrap items-center gap-2">
+          {publishing?.patch_available && (
+            <button type="button" onClick={() => onOpenDialog('sandbox')} className={secondaryButton}>
+              Open draft in sandbox
+            </button>
+          )}
           {publishing?.patch_available && !available && (
             <button type="button" onClick={() => onOpenDialog('patch')} className={secondaryButton}>Download patch…</button>
           )}
@@ -231,7 +241,7 @@ export function PullRequestCard({ pullRequest, publishing, error, opening, onOpe
 // Reads the preview, then publishes what the user chose: the stateful half
 // of the dialog. A publish the server refuses because a file changed since
 // the preview reads the preview again.
-function DraftPullRequestDialog({ sandbox, pullRequest, publishing, mode, onClose, onPublished, codeSession }) {
+function DraftPullRequestDialog({ sandbox, pullRequest, publishing, mode, onClose, onPublished, codeSession, evaluationId }) {
   const base = `/api/sandboxes/${encodeURIComponent(sandbox.session_id)}/pull_request`;
   const update = mode === 'update';
   const [preview, setPreview] = useState(null);
@@ -274,6 +284,7 @@ function DraftPullRequestDialog({ sandbox, pullRequest, publishing, mode, onClos
   }, [base, reloadTick, allowlist, codeSession?.id]);
 
   const submit = async () => {
+    if (mode === 'sandbox') return;
     setSubmitting(true);
     setError(null);
     try {
@@ -311,9 +322,120 @@ function DraftPullRequestDialog({ sandbox, pullRequest, publishing, mode, onClos
       onApplyAllowlist={() => { setError(null); setAllowlist(parseAllowlist(allowlistText)); }}
       mode={mode}
       submitting={submitting}
-      onSubmit={submit}
+      codeSession={codeSession}
+      evaluationId={evaluationId}
+      onSubmit={mode === 'sandbox' ? undefined : submit}
       onCancel={onClose}
     />
+  );
+}
+
+// A fresh preview unmounts this view, discarding any result from the old one.
+function SandboxDraftReview({ sandbox, preview, fields, chosen, codeSession, evaluationId, allowlistApplied }) {
+  const { muted, strong, link, secondaryButton, primaryButton, errorBox } = useClasses();
+  const [validation, setValidation] = useState(null);
+  const sandboxId = sandbox.session_id;
+  const sessionId = codeSession?.id;
+  const linked = evaluationId && codeSession?.evaluation_run_id;
+  const pending = validation?.status === 'pending';
+  const checkSnapshot = useCallback(async () => {
+    const response = await fetch(`/api/sandboxes/${encodeURIComponent(sandboxId)}/pull_request/preview`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code_session_id: sessionId }),
+    });
+    const data = await response.json();
+    if (!response.ok || !sameDraftSnapshot(preview, data.preview)) {
+      throw new Error('Could not match the checkout to this preview. Reopen the draft to review the current files.');
+    }
+  }, [sandboxId, sessionId, preview]);
+
+  const mounted = React.useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const validate = async () => {
+    setValidation({ status: 'pending' });
+    try {
+      await checkSnapshot();
+      if (!mounted.current) return;
+      const run = await startFullSuite(evaluationId, sandboxId, codeSession.fix_item?.models);
+      setValidation({ status: 'pending', id: run.id });
+    } catch (e) {
+      setValidation({ status: 'error', error: e.message });
+    }
+  };
+
+  const runId = validation?.id;
+  useEffect(() => {
+    if (!pending || !runId) return undefined;
+    let cancelled = false;
+    let timer;
+    const poll = async () => {
+      try {
+        const response = await fetch(`/api/evaluations/${evaluationId}/runs/${runId}`);
+        const { run, error } = await response.json();
+        if (cancelled) return;
+        if (!response.ok || run?.id !== runId) throw new Error(error || 'Could not read the evaluation.');
+        if (['pending', 'running'].includes(run.status)) {
+          timer = setTimeout(poll, PULL_REQUEST_POLL_INTERVAL_MS);
+          return;
+        }
+        if (run.status === 'complete') {
+          if (run.sandbox?.session_id !== sandboxId) throw new Error('The run used a different checkout.');
+          await checkSnapshot();
+        }
+        if (!cancelled) setValidation(run);
+      } catch (e) {
+        if (!cancelled) setValidation({ status: 'error', error: e.message });
+      }
+    };
+    poll();
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [pending, runId, evaluationId, sandboxId, checkSnapshot]);
+
+  const exportDraft = () => {
+    const text = sandboxDraftMarkdown({ sandbox, preview, fields, chosen, codeSession, validation });
+    const href = URL.createObjectURL(new Blob([text], { type: 'text/markdown;charset=utf-8' }));
+    const anchor = document.createElement('a');
+    anchor.download = 'sandbox-draft.md';
+    anchor.href = href;
+    anchor.click();
+    setTimeout(() => URL.revokeObjectURL(href), 1000);
+  };
+
+  const completePreview = !allowlistApplied && completeDraftSnapshot(preview);
+  const ready = sandbox.status === 'ready' && sandbox.runtime_server_key;
+  return (
+    <div className={`space-y-2 text-sm ${strong}`}>
+      <p className="font-mono break-words">{sandbox.repository} · {sandbox.repository_ref} · base {preview.base_commit?.slice(0, 8)}</p>
+      {linked && (
+        <>
+          <p className={muted}>Saved verification for run #{codeSession.evaluation_run_id}. File selection affects the export only.</p>
+          <FixVerification session={codeSession} evaluationId={evaluationId} />
+          <p className={muted}>
+            {!ready ? 'The checkout runtime must be ready to run the suite.'
+              : !completePreview ? 'A full run requires an unfiltered preview with a digest for every changed file.'
+                : 'A new run evaluates the entire checkout and may use provider credits.'}
+          </p>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" className={primaryButton} disabled={pending || !ready || !completePreview} onClick={validate}>
+              {pending ? 'Evaluating checkout…' : 'Run full suite on checkout'}
+            </button>
+            {validation?.error && <p role="alert" className={errorBox}>{validation.error}</p>}
+            {runId && (
+              <a className={link} href={dashboardPath(`/evaluations/${evaluationId}/runs/${runId}`)} target="_blank" rel="noreferrer">
+                Run #{runId} · {validation.status === 'complete' ? `${validation.samples_passed}/${validation.samples_evaluated} passed` : validation.status} →
+              </a>
+            )}
+          </div>
+        </>
+      )}
+      <button type="button" className={secondaryButton} disabled={pending || !chosen.length || !fields.title.trim()} onClick={exportDraft}>
+        Download draft
+      </button>
+    </div>
   );
 }
 
@@ -324,6 +446,7 @@ function DraftPullRequestDialog({ sandbox, pullRequest, publishing, mode, onClos
 //   create  a new branch, with the pull request's title and description
 //   update  a commit on the pull request's branch, with its message; the
 //           files the branch holds and the update leaves out are named
+//   sandbox   local review and Markdown export, with no publish action
 //   patch   the patch alone, also whenever publishing is not available
 //
 // `patchHref(paths, title)` gives the patch link's mount-relative path, the
@@ -331,24 +454,28 @@ function DraftPullRequestDialog({ sandbox, pullRequest, publishing, mode, onClos
 // are not editable, as when the server decides them.
 export function DraftPullRequestDialogView({
   sandbox, preview, loading, error, publishing, pullRequest, selection, onToggle, fields, onField, allowlistApplied, onApplyAllowlist,
-  mode, submitting, onSubmit, onCancel, patchHref,
+  mode, submitting, onSubmit, onCancel, patchHref, codeSession, evaluationId,
 }) {
   const classes = useClasses();
   const { muted, strong, border, link, secondaryButton, primaryButton, input, errorBox, darkMode } = classes;
   const files = preview?.files || [];
   const chosen = useMemo(() => selectedFiles(files, selection), [files, selection]);
   const available = Boolean(publishing?.available);
-  const patchOnly = mode === 'patch' || !available;
+  const local = mode === 'sandbox';
+  const patchOnly = mode === 'patch' || (!available && !local);
   const update = mode === 'update' && !patchOnly;
-  const blocker = preview && !patchOnly
+  const blocker = preview && !local && !patchOnly
     ? publishBlocker({ files, selection, title: fields.title, branch: fields.branch, message: fields.message, update })
     : null;
   const reverted = update ? revertedFiles(pullRequest, files, selection) : [];
   let verb = 'Open draft PR';
-  if (patchOnly) verb = 'Download patch';
+  if (local) verb = 'Sandbox PR draft';
+  else if (patchOnly) verb = 'Download patch';
   else if (update) verb = 'Update draft PR';
   let summary = `Publishes the files you tick from ${sandbox.repository}@${sandbox.repository_ref} through the GitHub API, as one commit on a new branch.`;
-  if (patchOnly) {
+  if (local) {
+    summary = 'Download the draft to keep your edits before closing. This dialog cannot publish to GitHub.';
+  } else if (patchOnly) {
     summary = `Downloads the files you tick from ${sandbox.repository}@${sandbox.repository_ref} as a patch for git am or git apply.`;
   } else if (update) {
     summary = 'Publishes the files you tick as one commit on the pull request\'s branch, which then holds the checkout commit with exactly these files changed.';
@@ -360,7 +487,7 @@ export function DraftPullRequestDialogView({
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className={`text-lg font-medium ${strong}`}>{verb}</p>
-            <p className={`text-xs ${muted}`}>{summary} Nothing under .github/ is ever published.</p>
+            <p className={`text-xs ${muted}`}>{summary}{!local && ' Nothing under .github/ is ever published.'}</p>
           </div>
           <button type="button" onClick={onCancel} className={secondaryButton}>Close</button>
         </div>
@@ -370,6 +497,13 @@ export function DraftPullRequestDialogView({
 
         {preview && (
           <>
+            {local && !loading && !error && (
+              <SandboxDraftReview
+                key={`${sandbox.session_id}/${codeSession?.id}/${evaluationId}`}
+                sandbox={sandbox} preview={preview} fields={fields} chosen={chosen}
+                codeSession={codeSession} evaluationId={evaluationId} allowlistApplied={allowlistApplied}
+              />
+            )}
             {onApplyAllowlist && (hasUnreadFiles(files) || allowlistApplied) && (
               <div className="flex flex-wrap items-end gap-2">
                 <label className={`flex-1 min-w-[16rem] text-xs space-y-1 ${muted}`}>
@@ -397,7 +531,7 @@ export function DraftPullRequestDialogView({
                   <li key={file.path} className="flex items-center gap-2 text-sm">
                     <input
                       type="checkbox"
-                      aria-label={`Publish ${file.path}`}
+                      aria-label={`${local ? 'Include' : 'Publish'} ${file.path}`}
                       checked={!file.refusal && selection.has(file.path)}
                       disabled={Boolean(file.refusal) || submitting}
                       onChange={() => onToggle(file.path)}
@@ -419,12 +553,12 @@ export function DraftPullRequestDialogView({
 
             {chosen.length > 0 && (
               <div className="space-y-2">
-                <p className={`text-xs font-medium uppercase tracking-wide ${muted}`}>What will be published</p>
+                <p className={`text-xs font-medium uppercase tracking-wide ${muted}`}>{local ? 'Selected changes' : 'What will be published'}</p>
                 {chosen.map((file) => <FileDiff key={file.path} file={file} classes={classes} />)}
               </div>
             )}
 
-            {!patchOnly && (
+            {!local && !patchOnly && (
               <label className={`block text-xs space-y-1 ${muted}`}>
                 <span>Branch</span>
                 <input
@@ -476,8 +610,8 @@ export function DraftPullRequestDialogView({
 
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className={`text-xs ${muted}`}>
-                {!available && sentence(publishing?.refusal || 'Publishing is not available for this sandbox')}
-                {available && blocker}
+                {!local && !available && sentence(publishing?.refusal || 'Publishing is not available for this sandbox')}
+                {!local && available && blocker}
               </p>
               <div className="flex items-center gap-3">
                 {chosen.length > 0 && (
@@ -491,7 +625,7 @@ export function DraftPullRequestDialogView({
                   </a>
                 )}
                 <button type="button" onClick={onCancel} className={secondaryButton}>Cancel</button>
-                {!patchOnly && (
+                {!local && !patchOnly && (
                   <button type="button" onClick={onSubmit} disabled={Boolean(blocker) || submitting} className={primaryButton}>
                     {submitting ? 'Publishing…' : verb}
                   </button>

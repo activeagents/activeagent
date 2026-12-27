@@ -82,6 +82,8 @@ module ActiveAgent
         # @!attribute [rw] cache_creation_tokens
         #   Available from:
         #   - Anthropic: cache_creation_input_tokens
+        #   - OpenAI Chat: prompt_tokens_details.cache_write_tokens
+        #   - OpenAI Responses: input_tokens_details.cache_write_tokens
         #
         #   @return [Integer, nil]
         attribute :cache_creation_tokens, :integer
@@ -223,7 +225,7 @@ module ActiveAgent
         #     "input_tokens" => 150,
         #     "output_tokens" => 75,
         #     "total_tokens" => 225,
-        #     "input_tokens_details" => { "cached_tokens" => 50 },
+        #     "input_tokens_details" => { "cached_tokens" => 50, "cache_write_tokens" => 12 },
         #     "output_tokens_details" => { "reasoning_tokens" => 10 }
         #   })
         def self.from_openai_responses(usage_hash)
@@ -238,6 +240,7 @@ module ActiveAgent
             input_tokens: usage[:input_tokens] || 0,
             output_tokens: usage[:output_tokens] || 0,
             cached_tokens: input_details[:cached_tokens],
+            cache_creation_tokens: input_details[:cache_write_tokens],
             reasoning_tokens: output_details[:reasoning_tokens],
             provider_details: usage.slice(:input_tokens_details, :output_tokens_details).compact
           )

@@ -1,4 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
+import ExplorerHome, { ExplorerNav } from '../components/dashboard/explorer/ExplorerHome';
+import { readLayout, saveLayout } from '../utils/dashboardLayout.mjs';
 import AgentList from '../components/dashboard/AgentList';
 import AgentBuilder from '../components/dashboard/AgentBuilder';
 import AgentEditor from '../components/dashboard/AgentEditor';
@@ -48,7 +50,14 @@ import { ConfirmHost } from '../components/dashboard/ConfirmDialog';
 function DashboardContent({ user, initialAgents = [], meta = {}, account = null, subscription = null }) {
   const { darkMode } = useTheme();
   const [agents, setAgents] = useState(initialAgents);
-  const [currentView, setCurrentView] = useState('list'); // list, builder, editor, runner, analytics, agent-analytics, history
+  const [layout, setLayout] = useState(readLayout);
+  const explorerLayout = layout === 'explorer';
+  const [currentView, setCurrentView] = useState(() => explorerLayout && dashboardRelativePath() === '/' ? 'explore' : 'list');
+  // Keep only the selection across views. The question never goes into a URL
+  // or browser storage, and opening a composer never submits it.
+  const [selection, setSelection] = useState({});
+  const [composer, setComposer] = useState(null);
+  const agentRequest = useRef(0);
   const [selectedAgent, setSelectedAgent] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const [notification, setNotification] = useState(null);
@@ -59,7 +68,7 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
   // What the server enabled. A view it turned off (the assistant, a
   // development and CI tool) has no nav item, no route and no view; the API
   // refuses the same way.
-  const features = dashboardFeatures(meta);
+  const features = { ...dashboardFeatures(meta), explorerLayout };
   // Which MCP service the MCP view should open expanded — set when a tool
   // row links to the server that serves it, or from a /mcp/:server URL.
   const [focusServer, setFocusServer] = useState(null);
@@ -71,9 +80,7 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
   const [visit, setVisit] = useState(0);
   // The session a /replay URL opens (see sessionReplayPath).
   const [replaySession, setReplaySession] = useState(null);
-  // Below md the sidebar is a drawer behind the header's menu button; it
-  // closes on navigation, on its backdrop and on Escape. Above md the flag
-  // has no effect: the sidebar is always in the flow.
+  // Explorer uses the drawer at all widths. Classic uses it below md.
   const [navOpen, setNavOpen] = useState(false);
   useEffect(() => {
     if (!navOpen) return undefined;
@@ -91,6 +98,9 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
       // /admin/agents made '/agents/' true for every URL and a mount like
       // /demo rendered the sandbox everywhere.
       const route = matchDashboardRoute(dashboardRelativePath(), features);
+      agentRequest.current++;
+      setNavOpen(false);
+      setComposer(null);
       if (route.focusServer) setFocusServer(route.focusServer);
       if (route.sessionId) setReplaySession({ kind: route.sessionKind, id: route.sessionId });
       if (route.replacePath) window.history.replaceState({}, '', dashboardPath(route.replacePath));
@@ -108,17 +118,21 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
       window.removeEventListener('popstate', applyPath);
       window.removeEventListener('dashboard:navigate', applyPath);
     };
-  }, []);
+  }, [explorerLayout]);
 
   const loadAgent = async (id, view) => {
+    // A late response must never open an earlier question in a different agent.
+    const request = ++agentRequest.current;
     setIsLoading(true);
     try {
       const response = await fetch(`/api/agents/${id}`);
       const data = await response.json();
+      if (request !== agentRequest.current) return;
+      if (!response.ok || !data.agent) throw new Error();
       setSelectedAgent(data.agent);
       setCurrentView(view);
     } catch (error) {
-      showNotification('Failed to load agent', 'error');
+      if (request === agentRequest.current) showNotification('Failed to load agent', 'error');
     } finally {
       setIsLoading(false);
     }
@@ -280,9 +294,11 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
   // record whenever the shallow object is all we have.
   const AGENT_DETAIL_VIEWS = ['editor', 'runner', 'agent-analytics', 'history'];
 
-  const navigateTo = (view, agent = null) => {
+  const navigateTo = (view, agent = null, prompt = null) => {
     if (!isDashboardViewEnabled(view, features)) return;
+    agentRequest.current++;
     setNavOpen(false);
+    setComposer(prompt ? { view, agentId: agent?.id, prompt } : null);
     setVisit((count) => count + 1);
     if (view === 'builder') setBuilderDraft(null);
     if (agent?.id && AGENT_DETAIL_VIEWS.includes(view) && agent.instructions === undefined) {
@@ -298,9 +314,19 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
   // One renderer per view in utils/dashboardRoutes.mjs; the agent list is
   // also the fallback for a view without one.
   const views = {
+    explore: () => (
+      <ExplorerHome
+        selection={selection}
+        onSelect={setSelection}
+        onNavigate={navigateTo}
+        assistantEnabled={features.assistantEnabled}
+        executionEnabled={meta.executionEnabled !== false}
+      />
+    ),
     assistant: () => (
       <DashboardAssistant
         session={assistantSession}
+        initialPrompt={composer?.view === 'assistant' ? composer.prompt : ''}
         onSessionChange={setAssistantSession}
         executionEnabled={meta.executionEnabled !== false}
         onOpenSettings={() => navigateTo('settings')}
@@ -340,7 +366,8 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
         key={`runner-${selectedAgent.id}-${window.location.search}`}
         agent={selectedAgent}
         recorderUrl={meta.recorderUrl}
-        freshConversation={new URLSearchParams(window.location.search).has('new')}
+        initialPrompt={composer?.view === 'runner' && composer.agentId === selectedAgent.id ? composer.prompt : ''}
+        freshConversation={composer?.view === 'runner' || new URLSearchParams(window.location.search).has('new')}
         onBack={() => navigateTo('editor', selectedAgent)}
       />
     ) : null),
@@ -436,7 +463,12 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
         agentCount={agents.length}
       />
     ),
-    settings: () => <SettingsView user={user} />,
+    settings: () => (
+      <SettingsView user={user} layout={layout} onLayoutChange={(choice) => {
+        setLayout(choice);
+        saveLayout(choice);
+      }} />
+    ),
     list: () => (
       <AgentList
         agents={agents}
@@ -463,7 +495,7 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
     <div
       // aa-dashboard scopes the design token layer (frontend/tokens.css); the
       // theme class switches it to the dark palette for every descendant.
-      className={`aa-dashboard min-h-screen flex${darkMode ? ' theme-dark' : ''}`}
+      className={`aa-dashboard min-h-screen flex${explorerLayout ? ' aa-explorer-layout' : ''}${darkMode ? ' theme-dark' : ''}`}
       style={{ backgroundColor: darkMode ? '#0f0f0f' : '#f9fafb' }}
     >
       <Sidebar
@@ -488,7 +520,11 @@ function DashboardContent({ user, initialAgents = [], meta = {}, account = null,
           user={user}
           account={account}
           onOpenNav={() => setNavOpen(true)}
-        />
+        >
+          {explorerLayout && (
+            <ExplorerNav view={currentView} onNavigate={navigateTo} pending={pendingBadge(pendingInput)} />
+          )}
+        </Header>
 
         {/* The window scrolls, not main, so main clips instead of becoming a
             scroll container: one that never scrolls would pin sticky panes

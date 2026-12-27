@@ -45,6 +45,34 @@ class ErrorsTaxonomyTest < ActiveSupport::TestCase
     assert_equal "Anthropic", error.provider_tag
   end
 
+  class APIStatusError < StandardError
+    def initialize(status, body = nil)
+      super("stream failed")
+      @status = status
+      @body = body
+    end
+    attr_reader :status, :body
+  end
+
+  test "classifies a mid-stream error by the body's error type" do
+    {
+      "overloaded_error" => Errors::ServiceUnavailable,
+      "rate_limit_error" => Errors::RateLimited,
+      "authentication_error" => Errors::AuthenticationFailed,
+      "invalid_request_error" => Errors::InvalidRequest
+    }.each do |type, klass|
+      assert_instance_of klass, Errors::Taxonomy.normalize(APIStatusError.new(200, { error: { type: type } }))
+      assert_instance_of klass, Errors::Taxonomy.normalize(APIStatusError.new(200, { "error" => { "type" => type } }))
+    end
+  end
+
+  test "an untyped mid-stream error is still a provider error" do
+    assert_instance_of Errors::ProviderError, Errors::Taxonomy.normalize(APIStatusError.new(200))
+
+    unclassified = APIStatusError.new(402)
+    assert_same unclassified, Errors::Taxonomy.normalize(unclassified)
+  end
+
   test "ordinary Ruby errors pass through untouched" do
     original = NoMethodError.new("undefined method")
     assert_same original, Errors::Taxonomy.normalize(original)

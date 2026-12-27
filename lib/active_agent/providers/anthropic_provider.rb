@@ -264,10 +264,7 @@ module ActiveAgent
           # Completion, tool loop included, runs from stream_finished! once
           # the stream has drained, so each turn's tool calls run once.
           self.stream_completion_pending = true if message_stack.last[:stop_reason]
-        when :ping
-          # No-Op Keep Awake
-        when :overloaded_error
-        # TODO: https://docs.claude.com/en/docs/build-with-claude/streaming#error-events
+        when :ping # No-Op Keep Awake
 
         # Higher-level convenience events from anthropic gem's MessageStream
         when :text, :input_json, :citation, :thinking, :signature
