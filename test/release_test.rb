@@ -46,6 +46,51 @@ class ReleaseTest < ActiveSupport::TestCase
     assert_not_equal BillingAgent.release_digest, OtherAgent.release_digest
   end
 
+  # Two builds of one class stand in for two processes that loaded the
+  # application differently: the blocks have other object ids in each.
+  test "the digest of an agent with callback blocks does not depend on the process" do
+    build = lambda do
+      Class.new(ApplicationAgent) do
+        def self.name = "ReleaseTest::CallbackAgent"
+        generate_with :mock
+
+        on_stream_open { nil }
+        on_stream { |chunk| chunk }
+        on_stream_close { nil }
+
+        def summarize = prompt(message: "summarize")
+      end
+    end
+
+    assert_equal build.call.release_digest, build.call.release_digest
+  end
+
+  test "callbacks add nothing to the actions" do
+    %i[before_prompt after_generation around_embed prepend_before_prompt
+       on_stream_open on_stream on_stream_close on_input_request].each do |macro|
+      { "a method" => [ [ :track ], nil ], "a block" => [ [], proc { nil } ] }.each do |form, (names, block)|
+        agent = Class.new(ActiveAgent::Base) do
+          public_send(macro, *names, &block)
+
+          def summarize = prompt(message: "summarize")
+
+          private def track = nil
+        end
+
+        assert_equal [ "summarize" ], agent.action_methods.to_a, "#{macro} with #{form}"
+        assert_equal [ "summarize" ], agent.release_manifest["actions"], "#{macro} with #{form}"
+      end
+    end
+  end
+
+  test "a callback added after a subclass was defined adds nothing to its actions" do
+    parent = Class.new(ActiveAgent::Base) { def summarize = prompt(message: "summarize") }
+    child  = Class.new(parent)
+    parent.before_prompt { nil }
+
+    assert_equal [ "summarize" ], child.action_methods.to_a
+  end
+
   test "a change to a prompt template is a new release" do
     Dir.mktmpdir do |root|
       dir = File.join(root, "release_test/billing_agent")
