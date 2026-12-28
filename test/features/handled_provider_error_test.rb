@@ -141,6 +141,114 @@ class HandledProviderErrorTest < ActiveSupport::TestCase
     assert_equal "Done", response.message.content
   end
 
+  [ false, true ].each do |stream|
+    test "Chat Completions malformed tool arguments are handled once by rescue_from without running the tool, stream: #{stream}" do
+      bad_call = { id: "call_1", type: "function", function: { name: "charge", arguments: '{"location":"NYC' } }
+      stub = if stream
+        event_stream(chunk({ role: "assistant", tool_calls: [ bad_call.merge(index: 0) ] }), chunk({}, "tool_calls"), "[DONE]")
+      else
+        json(completion(tool_calls: [ bad_call ]))
+      end
+      stub_request(:post, CHAT_URL).to_return(stub)
+
+      agent = chat_agent(handles: Errors::ProviderError, stream: stream)
+      response = agent.ask.generate_now
+
+      assert_not response.success?
+      assert_instance_of Errors::ProviderError, response.error
+      assert_nil response.message
+      assert_not_includes agent.events, :charge
+      assert_equal 1, agent.events.count(Errors::ProviderError)
+    end
+
+    test "Anthropic malformed tool arguments are handled once by rescue_from without running the tool, stream: #{stream}" do
+      url = PROVIDERS.fetch("Anthropic").last
+      stub = if stream
+        body = [
+          [ "message_start", { message: { id: "msg_1", type: "message", role: "assistant", model: "claude-haiku-4-5", content: [], stop_reason: nil, stop_sequence: nil, usage: { input_tokens: 1, output_tokens: 1 } } } ],
+          [ "content_block_start", { index: 0, content_block: { type: "tool_use", id: "call_1", name: "charge", input: {} } } ],
+          [ "content_block_delta", { index: 0, delta: { type: "input_json_delta", partial_json: '{"location":"NYC' } } ],
+          [ "content_block_stop", { index: 0 } ],
+          [ "message_delta", { delta: { stop_reason: "max_tokens", stop_sequence: nil }, usage: { output_tokens: 1 } } ],
+          [ "message_stop", {} ]
+        ].map { |type, data| "event: #{type}\ndata: #{ { type: type }.merge(data).to_json }\n\n" }.join
+        { headers: { "Content-Type" => "text/event-stream" }, body: body }
+      else
+        json(id: "msg_1", type: "message", role: "assistant", model: "claude-haiku-4-5", stop_reason: "max_tokens", stop_sequence: nil,
+          content: [ { type: "tool_use", id: "call_1", name: "charge", input: '{"location":"NYC' } ], usage: { input_tokens: 1, output_tokens: 1 })
+      end
+      stub_request(:post, url).to_return(stub)
+
+      agent = build_agent(:anthropic, handles: Errors::ProviderError, model: "claude-haiku-4-5", max_tokens: 50, stream: stream)
+      response = agent.ask.generate_now
+
+      assert_not response.success?
+      assert_instance_of Errors::ProviderError, response.error
+      assert_nil response.message
+      assert_not_includes agent.events, :charge
+      assert_equal 1, agent.events.count(Errors::ProviderError)
+    end
+
+    test "RubyLLM malformed tool arguments are handled once by rescue_from without running the tool, stream: #{stream}" do
+      require "ruby_llm"
+      require "active_agent/providers/ruby_llm_provider"
+
+      tool_call = ::RubyLLM::ToolCall.new(id: "call_1", name: "charge", arguments: '{"location":"NYC')
+      fake_provider = Object.new
+      fake_provider.define_singleton_method(:complete) do |_messages, **_kwargs, &block|
+        if block
+          block.call(::RubyLLM::Chunk.new(role: :assistant, content: nil, tool_calls: { "call_1" => tool_call }))
+          nil
+        else
+          ::RubyLLM::Message.new(role: :assistant, content: nil, tool_calls: { "call_1" => tool_call }, input_tokens: 1, output_tokens: 1)
+        end
+      end
+
+      model_class = defined?(::RubyLLM::Model::Info) ? ::RubyLLM::Model::Info : ::RubyLLM::Model
+      model_info = model_class.new(id: "gpt-4o-mini", provider: "openai")
+      original_resolve = ::RubyLLM::Models.method(:resolve)
+      ::RubyLLM::Models.define_singleton_method(:resolve) { |_id, **_kw| [ model_info, fake_provider ] }
+
+      begin
+        agent = build_agent(:ruby_llm, handles: Errors::ProviderError, model: "gpt-4o-mini", stream: stream)
+        response = agent.ask.generate_now
+
+        assert_not response.success?
+        assert_instance_of Errors::ProviderError, response.error
+        assert_nil response.message
+        assert_not_includes agent.events, :charge
+        assert_equal 1, agent.events.count(Errors::ProviderError)
+      ensure
+        ::RubyLLM::Models.define_singleton_method(:resolve, original_resolve)
+      end
+    end
+  end
+
+  test "non-streaming tool errors with status 401 are not normalized into provider taxonomy" do
+    tool_error_class = Class.new(StandardError) do
+      def status = 401
+    end
+    good_call = { id: "call_1", type: "function", function: { name: "charge", arguments: '{"location":"LA"}' } }
+    stub_request(:post, CHAT_URL).to_return(json(completion(tool_calls: [ good_call ])))
+
+    agent = Class.new(ActiveAgent::Base) do
+      generate_with :openai, api_key: "test-key", max_retries: 0, model: "gpt-4o-mini", api_version: :chat, stream: false
+
+      def self.name = "UnhandledToolErrorAgent"
+
+      def ask
+        prompt(message: "Charge the card", tools: [ { name: "charge", description: "Charges the card", parameters: { type: "object", properties: { location: { type: "string" } } } } ])
+      end
+
+      define_method(:charge) do |**_kwargs|
+        raise tool_error_class, "upstream tool token rejected"
+      end
+    end
+
+    error = assert_raises(tool_error_class) { agent.ask.generate_now }
+    assert_instance_of tool_error_class, error
+  end
+
   private
 
   def roles(response) = response.messages.map { |message| message.role.to_s }
@@ -151,11 +259,12 @@ class HandledProviderErrorTest < ActiveSupport::TestCase
 
   # An agent with one tool, whose class records in +events+ what happened.
   def build_agent(provider, handles: StandardError, **options)
+    provider_options = provider == :ruby_llm ? options : { api_key: "test-key", max_retries: 0, **options }
     Class.new(ActiveAgent::Base) do
       singleton_class.attr_accessor :events
       self.events = []
 
-      generate_with provider, api_key: "test-key", max_retries: 0, **options
+      generate_with provider, **provider_options
       rescue_from(handles) { |error| self.class.events << error.class }
       on_stream_close { |chunk| self.class.events << [ :close, chunk.message ] }
 

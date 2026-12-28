@@ -1285,6 +1285,40 @@ class RubyLLMProviderTest < ActiveSupport::TestCase
     end
   end
 
+  test "process_prompt_finished_extract_function_calls treats JSON null as empty arguments" do
+    @provider.send(:message_stack).push({
+      role: "assistant",
+      tool_calls: [ { id: "call_1", function: { name: "now", arguments: "null" } } ]
+    })
+
+    calls = @provider.send(:process_prompt_finished_extract_function_calls)
+    assert_equal({}, calls.first[:input])
+  end
+
+  test "process_prompt_finished_extract_function_calls rejects JSON arrays" do
+    @provider.send(:message_stack).push({
+      role: "assistant",
+      tool_calls: [ { id: "call_1", function: { name: "now", arguments: "[]" } } ]
+    })
+
+    assert_raises(ActiveAgent::Providers::Errors::ProviderError) do
+      @provider.send(:process_prompt_finished_extract_function_calls)
+    end
+  end
+
+  test "process_prompt_finished_extract_function_calls rejects malformed JSON arguments" do
+    @provider.send(:message_stack).push({
+      role: "assistant",
+      tool_calls: [
+        { id: "call_1", function: { name: "get_weather", arguments: '{"location": "NYC' } }
+      ]
+    })
+
+    assert_raises(ActiveAgent::Providers::Errors::ProviderError) do
+      @provider.send(:process_prompt_finished_extract_function_calls)
+    end
+  end
+
   def restore_resolve
     ::RubyLLM::Models.define_singleton_method(:resolve, @original_resolve)
   end

@@ -61,7 +61,7 @@ module ActiveAgent
           when Hash
             arguments.deep_symbolize_keys
           when String
-            arguments.blank? ? {} : (JSON.parse(arguments, symbolize_names: true) || {})
+            arguments.blank? ? {} : parse_tool_argument_object(arguments)
           else
             {}
           end

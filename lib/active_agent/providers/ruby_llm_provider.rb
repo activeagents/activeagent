@@ -247,7 +247,7 @@ module ActiveAgent
         tool_calls.map do |tc|
           args = tc.dig(:function, :arguments)
           parsed_args = if args.is_a?(String) && args.present?
-            JSON.parse(args, symbolize_names: true)
+            parse_tool_argument_object(args)
           elsif args.is_a?(Hash)
             args.deep_symbolize_keys
           else

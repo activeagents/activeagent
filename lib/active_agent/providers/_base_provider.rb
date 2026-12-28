@@ -352,7 +352,13 @@ module ActiveAgent
         # second time here would re-run that work.
         return stream_completion_result if stream_completion_result
 
-        process_prompt_finished(api_response)
+        begin
+          process_prompt_finished(api_response)
+        rescue Errors::ProviderError => exception
+          rescue_with_handler(exception) || raise
+          self.handled_error = exception
+          failed_prompt_response
+        end
       end
 
       # Orchestrates complete embedding request lifecycle.
@@ -677,6 +683,17 @@ module ActiveAgent
       # @raise [NotImplementedError]
       def process_prompt_finished_extract_function_calls
         fail NotImplementedError, "Subclass expected to implement"
+      end
+
+      # Never dispatch a tool with missing filters after a truncated response.
+      def parse_tool_argument_object(json)
+        parsed = JSON.parse(json, symbolize_names: true)
+        return {} if parsed.nil?
+        return parsed if parsed.is_a?(Hash)
+
+        raise Errors::ProviderError.new("Expected a JSON object for tool arguments", provider_tag: tag_name)
+      rescue JSON::ParserError
+        raise Errors::ProviderError.new("Malformed JSON in tool arguments", provider_tag: tag_name)
       end
 
       # @param api_response [Hash]
