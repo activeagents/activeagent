@@ -999,6 +999,31 @@ class RubyLLMProviderTest < ActiveSupport::TestCase
     end
   end
 
+  test "raises RubyLLM's errors as the framework's, with their status and cause" do
+    {
+      "UnauthorizedError" => [ 401, ActiveAgent::Providers::Errors::AuthenticationFailed ],
+      "ServerError" => [ 500, ActiveAgent::Providers::Errors::ServiceUnavailable ],
+      "RateLimitError" => [ 429, ActiveAgent::Providers::Errors::RateLimited ]
+    }.each do |name, (status, framework_class)|
+      # RubyLLM 1.x takes the response as an argument and 2.x as a keyword.
+      vendor_error = ::RubyLLM.const_get(name).allocate
+      vendor_error.instance_variable_set(:@response, Struct.new(:status).new(status))
+      failing = FakeProvider.new
+      failing.define_singleton_method(:complete) { |*, **| raise vendor_error }
+
+      with_custom_provider(failing) do
+        provider = ActiveAgent::Providers::RubyLLMProvider.new(
+          service: "RubyLLM", model: "gpt-4o-mini", messages: [ { role: "user", content: "hello" } ]
+        )
+        error = assert_raises(framework_class) { provider.prompt }
+
+        assert_equal status, error.status
+        assert_equal "RubyLLM", error.provider_tag
+        assert_same vendor_error, error.cause
+      end
+    end
+  end
+
   # --- temperature pass-through ---
 
   # Zero is a real setting, not an unset one.
