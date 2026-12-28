@@ -30,19 +30,21 @@ bundle install
 
 ### What we accept
 - Bug fixes and improvements to the framework, the dashboard and the providers that already ship.
-- **Not new providers.** We keep the built-in list to mainstream services, since each one has to be tested and documented. If your service speaks the OpenAI API, it already works through the OpenAI provider with a custom host:
+- **Not new providers.** We have stopped adding provider classes, since each one has to be tested and documented. The OpenAI-compatible ones that already ship stay, but are not a precedent. If your service speaks the OpenAI API, it already works through the OpenAI provider with a custom host:
 
       # config/active_agent.yml
-      my_service:
-        service: "OpenAI"
-        api_key: <%= ENV["MY_SERVICE_API_KEY"] %>
-        base_url: "https://api.example.com/v1"
-        model: "your-model"
+      development:
+        my_service:
+          service: "OpenAI"
+          api_key: <%= ENV["MY_SERVICE_API_KEY"] %>
+          base_url: "https://api.example.com/v1"
+          model: "your-model"
 
+      # in the agent class
       generate_with :my_service, api_version: :chat
 
   Or use the RubyLLM provider if `ruby_llm` supports the service. That snippet is a good fit for your own docs.
-- **Not vendor-specific MCP catalog entries.** Add your server in your own app or hosted account.
+- **Not new vendor MCP catalog entries.** The catalog holds a small set of widely used servers; the ones already there stay. Add your server in your own app or hosted account.
 - Keep everything generic: no customer names, private repository URLs, credentials, or screenshots and logs from private projects.
 
 ### Making changes
