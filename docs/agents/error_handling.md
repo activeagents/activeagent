@@ -23,6 +23,14 @@ Use `rescue_from` for application-level error recovery with full agent context. 
 
 <<< @/../test/docs/agents/error_handling_examples_test.rb#rescue_handlers {ruby:line-numbers}
 
+### The Response After a Handled Error
+
+An error that a handler takes ends the generation: no further request is sent and no further tool runs. `generate_now` then returns a response with no message:
+
+<<< @/../test/docs/agents/error_handling_examples_test.rb#handled_error_response {ruby:line-numbers}
+
+`response.messages` holds the conversation up to the failed request, and an embedding response has empty `data`. In a streaming generation `on_stream_close` still runs, with a `nil` message. The value a handler returns is not used.
+
 ## Combining Strategies
 
 Combine retries with rescue handlers for comprehensive error handling:

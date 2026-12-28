@@ -73,6 +73,13 @@ module ActiveAgent
           #   @return [String, nil]
           attribute :streamed_finish_reason, writable: false
 
+          # @!attribute [r] error
+          #   The error that ended the generation, when a rescue_from handler
+          #   took it. Without a handler the error is raised instead.
+          #
+          #   @return [StandardError, nil]
+          attribute :error, writable: false
+
           # Initializes response with deep-duplicated attributes.
           #
           # Deep duplication prevents external modifications from affecting internal state.
@@ -98,10 +105,10 @@ module ActiveAgent
             context[:instructions]
           end
 
-          # @todo Better handling of failure flows
-          # @return [Boolean]
+          # @return [Boolean] false when a rescue_from handler took the {#error}
+          #   that ended the generation
           def success?
-            true
+            error.nil?
           end
 
           # Normalized usage statistics across all providers.
