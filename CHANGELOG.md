@@ -79,6 +79,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `input_tokens_details.cache_write_tokens` is now mapped to
   `usage.cache_creation_tokens`, as OpenAI Chat and Anthropic already map
   their own fields.
+- **Tools and schemas of namespaced models have names providers accept**
+  (`activeagent`). `SchemaTools` for `Billing::Invoice` declared tools such
+  as `find_billing/invoices`, and `to_json_schema` named its schema
+  `billing/invoice`. OpenAI and Anthropic allow no slash in a tool name, nor
+  does OpenAI in a schema name, and refuse the request. They are now
+  `find_billing_invoices` and `billing_invoice`. Code that refers to the old
+  names needs updating. Models outside a module keep their names.
+- **Bedrock streams replies with a bearer token** (`activeagent`). With
+  `aws_bearer_token` or `AWS_BEARER_TOKEN_BEDROCK`, a streamed generation
+  read none of the events Bedrock sent: no stream callback saw any text, and
+  the response's message was the user's own prompt. The client now decodes
+  Bedrock's event stream, as the one for AWS credentials does. This needs an
+  `anthropic` gem whose `Anthropic::BedrockClient` can stream; 1.12 and 1.14
+  cannot.
+- **RubyLLM's errors reach `rescue_from` handlers for
+  `ActiveAgent::Providers::Errors`** (`activeagent`). A refused API key, a
+  500 response, a dropped connection and a prompt over the context window
+  were raised as RubyLLM's own classes, so handlers such as
+  `Errors::AuthenticationFailed` and `Errors::ServiceUnavailable` did not
+  catch them. They are now classified like the OpenAI and Anthropic errors.
+  `error.status` is also set for RubyLLM errors that came with a response.
+  The original error is still the `cause`, but a handler or `rescue` for one
+  of these RubyLLM classes no longer matches: name the `Errors` class
+  instead, as is already needed for `RubyLLM::RateLimitError`.
+- **An agent with a streaming callback block has the same `release_digest`
+  in every process** (`activeagent`). `on_stream { ... }`, `on_stream_open`
+  and `on_stream_close` defined a public method named after the block's
+  object id, which depends on what the process loaded before it. The method
+  was listed among the agent's actions, which the digest covers, so the
+  release task and an eager-loaded server could compute different digests,
+  and the dashboard then found no release for the server's traces. The
+  methods streaming callbacks define, and the callback runners ActiveSupport
+  adds on Rails 8.1, are no longer actions. The digest of an agent that uses
+  these callbacks changes once with this upgrade.
 
 ## [1.10.0] - 2026-12-07
 
