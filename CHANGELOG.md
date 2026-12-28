@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Anthropic and RubyLLM now raise `ActiveAgent::Providers::Errors::ProviderError` before tool execution when nonblank JSON arguments are malformed or are not an object.
+- Anthropic, RubyLLM, and OpenAI now raise `ActiveAgent::Providers::Errors::ProviderError` before tool execution when nonblank JSON arguments are malformed or are not an object, and `rescue_from` handles the error in both streaming and non-streaming generations.
 - **OpenAI-family providers handle blank and Hash tool call arguments** (`activeagent`). `ActiveAgent::Providers::OpenAI::Base#process_tool_call_function` now treats empty or whitespace-only argument strings as `{}` and deeply symbolizes already-parsed `Hash` arguments instead of raising `JSON::ParserError` or `TypeError`.
 - `ActionAgent::SandboxRunJob#execute_with_ollama` now reads `OLLAMA_HOST` as a fallback to `OLLAMA_URL` and normalizes scheme-less hosts, trailing slashes, and `/v1` suffixes via `ActiveAgent::Providers::Ollama::Cloud`.
 - **Subclass `generate_with` and `embed_with` provider switches isolate options and credentials** (`activeagent`). When a subclass switches to a different provider class, parent `prompt_options` or `embed_options` are no longer carried over. When a subclass selects a same-class configured connection that defines its own endpoint or credential options, inherited connection options are dropped so parent inline credentials are not sent to the selected endpoint.

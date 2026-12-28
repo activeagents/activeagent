@@ -352,7 +352,8 @@ module ActiveAgent
         # second time here would re-run that work.
         return stream_completion_result if stream_completion_result
 
-        process_prompt_finished(api_response)
+        with_exception_handling { process_prompt_finished(api_response) } ||
+          (failed_prompt_response if handled_error)
       end
 
       # Orchestrates complete embedding request lifecycle.

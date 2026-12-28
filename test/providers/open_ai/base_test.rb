@@ -65,6 +65,23 @@ module Providers
         assert_equal "ok", result
         assert_equal [ [ "current_time", {} ] ], @calls
       end
+
+      test "process_tool_call_function raises ProviderError on truncated JSON arguments without calling tool" do
+        error = assert_raises(ActiveAgent::Providers::Errors::ProviderError) do
+          @provider.send(:process_tool_call_function, { name: "get_weather", arguments: '{"location":"NYC' })
+        end
+
+        assert_instance_of JSON::ParserError, error.cause
+        assert_empty @calls
+      end
+
+      test "process_tool_call_function raises ProviderError on non-object JSON arguments without calling tool" do
+        assert_raises(ActiveAgent::Providers::Errors::ProviderError) do
+          @provider.send(:process_tool_call_function, { name: "get_weather", arguments: "[]" })
+        end
+
+        assert_empty @calls
+      end
     end
   end
 end
