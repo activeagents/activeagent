@@ -1285,7 +1285,7 @@ class RubyLLMProviderTest < ActiveSupport::TestCase
     end
   end
 
-  test "process_prompt_finished_extract_function_calls handles malformed JSON arguments" do
+  test "process_prompt_finished_extract_function_calls rejects malformed JSON arguments" do
     @provider.send(:message_stack).push({
       role: "assistant",
       tool_calls: [
@@ -1293,12 +1293,9 @@ class RubyLLMProviderTest < ActiveSupport::TestCase
       ]
     })
 
-    result = @provider.send(:process_prompt_finished_extract_function_calls)
-
-    assert_equal 1, result.size
-    assert_equal "call_1", result.first[:id]
-    assert_equal "get_weather", result.first[:name]
-    assert_equal({}, result.first[:input])
+    assert_raises(ActiveAgent::Providers::Errors::ProviderError) do
+      @provider.send(:process_prompt_finished_extract_function_calls)
+    end
   end
 
   def restore_resolve

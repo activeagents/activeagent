@@ -247,7 +247,7 @@ module ActiveAgent
         tool_calls.map do |tc|
           args = tc.dig(:function, :arguments)
           parsed_args = if args.is_a?(String) && args.present?
-            parse_tool_arguments(args)
+            parse_tool_argument_object(args)
           elsif args.is_a?(Hash)
             args.deep_symbolize_keys
           else
@@ -262,12 +262,6 @@ module ActiveAgent
         end
       end
 
-      def parse_tool_arguments(json)
-        parsed = JSON.parse(json, symbolize_names: true)
-        parsed.is_a?(Hash) ? parsed : {}
-      rescue JSON::ParserError
-        {}
-      end
 
       # Extracts function names from tool_calls in assistant messages on the stack.
       #

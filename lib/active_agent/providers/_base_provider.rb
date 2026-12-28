@@ -679,6 +679,16 @@ module ActiveAgent
         fail NotImplementedError, "Subclass expected to implement"
       end
 
+      # Never dispatch a tool with missing filters after a truncated response.
+      def parse_tool_argument_object(json)
+        parsed = JSON.parse(json, symbolize_names: true)
+        return parsed if parsed.is_a?(Hash)
+
+        raise Errors::ProviderError.new("Expected a JSON object for tool arguments", provider_tag: tag_name)
+      rescue JSON::ParserError
+        raise Errors::ProviderError.new("Malformed JSON in tool arguments", provider_tag: tag_name)
+      end
+
       # @param api_response [Hash]
       # @return [Common::EmbedResponse]
       def process_embed_finished(api_response)

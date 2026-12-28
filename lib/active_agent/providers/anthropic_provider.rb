@@ -394,23 +394,16 @@ module ActiveAgent
       def process_prompt_finished_extract_function_calls
         message_stack.pluck(:content).flatten.select { _1 in { type: "tool_use" } }.map do |api_function_call|
           json_buf = api_function_call.delete(:json_buf)
-          api_function_call[:input] = parse_tool_input_json(json_buf) if json_buf.present?
+          api_function_call[:input] = parse_tool_argument_object(json_buf) if json_buf.present?
 
           # Handle case where :input is still a JSON string (gem >= 1.14.0)
           # For tools with no parameters, input may be an empty string
           if api_function_call[:input].is_a?(String)
-            api_function_call[:input] = api_function_call[:input].present? ? parse_tool_input_json(api_function_call[:input]) : {}
+            api_function_call[:input] = api_function_call[:input].present? ? parse_tool_argument_object(api_function_call[:input]) : {}
           end
 
           api_function_call
         end
-      end
-
-      def parse_tool_input_json(json)
-        parsed = JSON.parse(json, symbolize_names: true)
-        parsed.is_a?(Hash) ? parsed : {}
-      rescue JSON::ParserError
-        {}
       end
     end
   end
