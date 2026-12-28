@@ -119,6 +119,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   them. It now removes the sampling parameters for `gpt-6*` ids and keeps
   them when the request sets `reasoning: { effort: "none" }` or
   `reasoning_effort: "none"`.
+- ActionAgent's MCP client follows `nextCursor` when listing tools, so tools
+  beyond the first `tools/list` page are no longer dropped. Every page is
+  validated, and a JSON-RPC error or a missing tools array on a later page is
+  a failed discovery too.
 
 ## [1.10.0] - 2026-12-07
 
