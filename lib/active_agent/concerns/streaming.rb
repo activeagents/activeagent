@@ -217,16 +217,23 @@ module ActiveAgent
         end
       end
 
+      # The wrapper is private because a public one would be listed among the
+      # agent's actions. A block's wrapper is named after its object id, so the
+      # release digest would also differ between processes.
+      #
       # @api private
       # @param callback_name [Symbol] callback type
       # @param method_ref [Symbol, Proc] method name or proc to wrap
       # @return [Symbol] wrapper method name
       def _stream_define_callback_wrapper(callback_name, method_ref)
-        if method_ref.is_a?(Proc)
+        wrapper = if method_ref.is_a?(Proc)
           _stream_define_callback_wrapper_proc(callback_name, method_ref)
         else
           _stream_define_callback_wrapper_name(callback_name, method_ref)
         end
+
+        private wrapper
+        wrapper
       end
 
       # @api private
