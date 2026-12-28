@@ -224,6 +224,31 @@ class HandledProviderErrorTest < ActiveSupport::TestCase
     end
   end
 
+  test "non-streaming tool errors with status 401 are not normalized into provider taxonomy" do
+    tool_error_class = Class.new(StandardError) do
+      def status = 401
+    end
+    good_call = { id: "call_1", type: "function", function: { name: "charge", arguments: '{"location":"LA"}' } }
+    stub_request(:post, CHAT_URL).to_return(json(completion(tool_calls: [ good_call ])))
+
+    agent = Class.new(ActiveAgent::Base) do
+      generate_with :openai, api_key: "test-key", max_retries: 0, model: "gpt-4o-mini", api_version: :chat, stream: false
+
+      def self.name = "UnhandledToolErrorAgent"
+
+      def ask
+        prompt(message: "Charge the card", tools: [ { name: "charge", description: "Charges the card", parameters: { type: "object", properties: { location: { type: "string" } } } } ])
+      end
+
+      define_method(:charge) do |**_kwargs|
+        raise tool_error_class, "upstream tool token rejected"
+      end
+    end
+
+    error = assert_raises(tool_error_class) { agent.ask.generate_now }
+    assert_instance_of tool_error_class, error
+  end
+
   private
 
   def roles(response) = response.messages.map { |message| message.role.to_s }

@@ -10,6 +10,7 @@ rescue LoadError
 end
 
 require_relative "../../../lib/active_agent/providers/open_ai/chat_provider"
+require_relative "../../../lib/active_agent/providers/open_ai/responses_provider"
 
 module Providers
   module OpenAI
@@ -78,6 +79,38 @@ module Providers
       test "process_tool_call_function raises ProviderError on non-object JSON arguments without calling tool" do
         assert_raises(ActiveAgent::Providers::Errors::ProviderError) do
           @provider.send(:process_tool_call_function, { name: "get_weather", arguments: "[]" })
+        end
+
+        assert_empty @calls
+      end
+
+      test "ChatProvider process_function_calls validates all calls before dispatching any tool" do
+        calls = [
+          { id: "call_1", type: "function", function: { name: "get_weather", arguments: '{"location":"LA"}' } },
+          { id: "call_2", type: "function", function: { name: "get_weather", arguments: '{"location":"NYC' } }
+        ]
+
+        assert_raises(ActiveAgent::Providers::Errors::ProviderError) do
+          @provider.send(:process_function_calls, calls)
+        end
+
+        assert_empty @calls
+      end
+
+      test "ResponsesProvider process_function_calls validates all calls before dispatching any tool" do
+        responses_provider = ActiveAgent::Providers::OpenAI::ResponsesProvider.new(
+          tools_function: ->(name, **kwargs) {
+            @calls << [ name, kwargs ]
+            "ok"
+          }
+        )
+        calls = [
+          { call_id: "call_1", name: "get_weather", arguments: '{"location":"LA"}' },
+          { call_id: "call_2", name: "get_weather", arguments: '{"location":"NYC' }
+        ]
+
+        assert_raises(ActiveAgent::Providers::Errors::ProviderError) do
+          responses_provider.send(:process_function_calls, calls)
         end
 
         assert_empty @calls

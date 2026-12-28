@@ -252,6 +252,10 @@ module ActiveAgent
         # @return [void]
         # @see Base#process_function_calls
         def process_function_calls(api_function_calls)
+          api_function_calls.each do |api_function_call|
+            parse_tool_call_function_arguments(api_function_call[:arguments])
+          end
+
           results = dispatch_tool_calls(api_function_calls) do |api_function_call|
             instrument("tool_call.active_agent", tool_name: api_function_call[:name]) do
               process_tool_call_function(api_function_call)

@@ -352,8 +352,13 @@ module ActiveAgent
         # second time here would re-run that work.
         return stream_completion_result if stream_completion_result
 
-        with_exception_handling { process_prompt_finished(api_response) } ||
-          (failed_prompt_response if handled_error)
+        begin
+          process_prompt_finished(api_response)
+        rescue Errors::ProviderError => exception
+          rescue_with_handler(exception) || raise
+          self.handled_error = exception
+          failed_prompt_response
+        end
       end
 
       # Orchestrates complete embedding request lifecycle.
