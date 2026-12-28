@@ -14,6 +14,43 @@ reports, records, credentials, screenshots, or logs from private projects.
 Renaming identifiers in a copied customer artifact does not make it generic.
 Keep each private customer's material within its own organization context.
 
+## What this repository accepts
+
+**No new provider classes.** The built-in providers are a short list of
+mainstream services, because each one has to be kept tested and documented.
+A pull request that adds a provider for another OpenAI-compatible service,
+gateway or marketplace is closed with a pointer to the two ways that service
+already works:
+
+- the OpenAI provider with a custom host (`service: "OpenAI"`, `base_url:`,
+  also accepted as `host` or `uri_base`, and `api_version: :chat`), or
+- the RubyLLM provider, when `ruby_llm` supports the service.
+
+Do not write, extend or approve such a provider, and do not add the vendor to
+the README, docs or changelog. Fixes to the providers already in
+`lib/active_agent/providers/` are welcome.
+
+**No vendor-specific MCP catalog entries.** `MCPCatalog` lists mainstream
+servers such as GitHub. A vendor's own server is something a user adds to
+their own runtime or hosted account, not to the catalog.
+
+**Bug fixes** come with a test that fails without the fix and an entry under
+`## [Unreleased]` in `CHANGELOG.md`. When reviewing one, run its tests on the
+branch and again with the source change taken out.
+
+## Working conventions
+
+- **Live model trials** use a frontier model through OpenRouter or Ollama
+  Cloud. Do not write or run trials against a local Llama model; nobody
+  deploys on one, so the result says nothing about the feature.
+- **Never print, log or commit a provider key**, and do not ask for one to be
+  pasted into a chat. Read keys from the environment or the app's credentials.
+- **Write down the work.** A branch, pull request, issue or milestone gets a
+  short markdown note under `docs-tracking/<area>/`: what changed, what was
+  tested and how, and what is still open.
+- **Screenshots, browser logs and other run output** go in `tmp/`, which is
+  ignored. Do not commit them and do not attach ones taken from a private app.
+
 ## Quick Reference
 
 | What | Where |
@@ -240,6 +277,9 @@ Key points:
 See `docs/actions/delegation.md` and `lib/active_agent/concerns/delegation.rb`.
 
 ### Adding a New Provider
+
+This is for maintainers adding a mainstream provider. Community pull requests
+for new providers are not accepted; see "What this repository accepts".
 
 1. Create `lib/active_agent/providers/{service}_provider.rb` defining
    `ActiveAgent::Providers::{Service}Provider` — `gemini_provider.rb` holds
