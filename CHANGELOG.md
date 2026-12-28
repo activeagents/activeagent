@@ -123,6 +123,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   beyond the first `tools/list` page are no longer dropped. Every page is
   validated, and a JSON-RPC error or a missing tools array on a later page is
   a failed discovery too.
+- **A provider error that `rescue_from` handles ends the generation**
+  (`activeagent`). The generation went on as if the request had succeeded.
+  With Anthropic and OpenAI Responses `response.message` was the user's own
+  message, with OpenAI Chat Completions and for embeddings a `NoMethodError`
+  was raised, and when a stream broke off after a tool call the tool ran
+  again on each retry until `max_tool_turns`. The response now has no
+  message, `response.success?` is false and `response.error` holds the
+  error. Code that reads `response.message.content` from an agent with a
+  `rescue_from` handler should check `success?` first.
 
 ## [1.10.0] - 2026-12-07
 
