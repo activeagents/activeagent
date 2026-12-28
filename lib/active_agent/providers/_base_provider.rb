@@ -682,6 +682,7 @@ module ActiveAgent
       # Never dispatch a tool with missing filters after a truncated response.
       def parse_tool_argument_object(json)
         parsed = JSON.parse(json, symbolize_names: true)
+        return {} if parsed.nil?
         return parsed if parsed.is_a?(Hash)
 
         raise Errors::ProviderError.new("Expected a JSON object for tool arguments", provider_tag: tag_name)

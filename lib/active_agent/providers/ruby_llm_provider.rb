@@ -262,7 +262,6 @@ module ActiveAgent
         end
       end
 
-
       # Extracts function names from tool_calls in assistant messages on the stack.
       #
       # @return [Array<String>]

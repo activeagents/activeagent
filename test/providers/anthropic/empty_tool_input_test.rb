@@ -43,6 +43,19 @@ module Providers
         assert_nil result.first[:input]
       end
 
+      test "handles JSON null in both tool input and streamed arguments" do
+        @provider.send(:message_stack).push({
+          role: "assistant",
+          content: [
+            { type: "tool_use", id: "tool_1", name: "now", input: "null" },
+            { type: "tool_use", id: "tool_2", name: "now", json_buf: "null", input: nil }
+          ]
+        })
+
+        calls = @provider.send(:process_prompt_finished_extract_function_calls)
+        assert_equal [ {}, {} ], calls.map { |call| call[:input] }
+      end
+
       test "rejects non-object JSON instead of dropping tool arguments" do
         @provider.send(:message_stack).push({
           role: "assistant",
