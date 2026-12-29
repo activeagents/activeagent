@@ -49,6 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **OpenAI-family providers handle blank and Hash tool call arguments** (`activeagent`). `ActiveAgent::Providers::OpenAI::Base#process_tool_call_function` now treats empty or whitespace-only argument strings as `{}` and deeply symbolizes already-parsed `Hash` arguments instead of raising `JSON::ParserError` or `TypeError`.
 - `ActionAgent::SandboxRunJob#execute_with_ollama` now reads `OLLAMA_HOST` as a fallback to `OLLAMA_URL` and normalizes scheme-less hosts, trailing slashes, and `/v1` suffixes via `ActiveAgent::Providers::Ollama::Cloud`.
 - **Subclass `generate_with` and `embed_with` provider switches isolate options and credentials** (`activeagent`). When a subclass switches to a different provider class, parent `prompt_options` or `embed_options` are no longer carried over. When a subclass selects a same-class configured connection that defines its own endpoint or credential options, inherited connection options are dropped so parent inline credentials are not sent to the selected endpoint.
 - **Dashboard queries run on MySQL through Trilogy** (`actionagent`).
@@ -118,6 +119,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `input_tokens_details.cache_write_tokens` is now mapped to
   `usage.cache_creation_tokens`, as OpenAI Chat and Anthropic already map
   their own fields.
+- **Tools and schemas of namespaced models have names providers accept**
+  (`activeagent`). `SchemaTools` for `Billing::Invoice` declared tools such
+  as `find_billing/invoices`, and `to_json_schema` named its schema
+  `billing/invoice`. OpenAI and Anthropic allow no slash in a tool name, nor
+  does OpenAI in a schema name, and refuse the request. They are now
+  `find_billing_invoices` and `billing_invoice`. Code that refers to the old
+  names needs updating. Models outside a module keep their names.
+- **Bedrock streams replies with a bearer token** (`activeagent`). With
+  `aws_bearer_token` or `AWS_BEARER_TOKEN_BEDROCK`, a streamed generation
+  read none of the events Bedrock sent: no stream callback saw any text, and
+  the response's message was the user's own prompt. The client now decodes
+  Bedrock's event stream, as the one for AWS credentials does. This needs an
+  `anthropic` gem whose `Anthropic::BedrockClient` can stream; 1.12 and 1.14
+  cannot.
+- **RubyLLM's errors reach `rescue_from` handlers for
+  `ActiveAgent::Providers::Errors`** (`activeagent`). A refused API key, a
+  500 response, a dropped connection and a prompt over the context window
+  were raised as RubyLLM's own classes, so handlers such as
+  `Errors::AuthenticationFailed` and `Errors::ServiceUnavailable` did not
+  catch them. They are now classified like the OpenAI and Anthropic errors.
+  `error.status` is also set for RubyLLM errors that came with a response.
+  The original error is still the `cause`, but a handler or `rescue` for one
+  of these RubyLLM classes no longer matches: name the `Errors` class
+  instead, as is already needed for `RubyLLM::RateLimitError`.
+- **An agent with a streaming callback block has the same `release_digest`
+  in every process** (`activeagent`). `on_stream { ... }`, `on_stream_open`
+  and `on_stream_close` defined a public method named after the block's
+  object id, which depends on what the process loaded before it. The method
+  was listed among the agent's actions, which the digest covers, so the
+  release task and an eager-loaded server could compute different digests,
+  and the dashboard then found no release for the server's traces. The
+  methods streaming callbacks define, and the callback runners ActiveSupport
+  adds on Rails 8.1, are no longer actions. The digest of an agent that uses
+  these callbacks changes once with this upgrade.
+- **Sampling parameters are stripped for GPT-6 models** (`activeagent`).
+  OpenAI's GPT-6 models reject `temperature` and `top_p` unless reasoning
+  effort is `none`, but `ActiveAgent::ModelCapabilities` had no rule for
+  them. It now removes the sampling parameters for `gpt-6*` ids and keeps
+  them when the request sets `reasoning: { effort: "none" }` or
+  `reasoning_effort: "none"`.
+- ActionAgent's MCP client follows `nextCursor` when listing tools, so tools
+  beyond the first `tools/list` page are no longer dropped. Every page is
+  validated, and a JSON-RPC error or a missing tools array on a later page is
+  a failed discovery too.
+- **A provider error that `rescue_from` handles ends the generation**
+  (`activeagent`). The generation went on as if the request had succeeded.
+  With Anthropic and OpenAI Responses `response.message` was the user's own
+  message, with OpenAI Chat Completions and for embeddings a `NoMethodError`
+  was raised, and when a stream broke off after a tool call the tool ran
+  again on each retry until `max_tool_turns`. The response now has no
+  message, `response.success?` is false and `response.error` holds the
+  error. Code that reads `response.message.content` from an agent with a
+  `rescue_from` handler should check `success?` first.
 
 ## [1.10.0] - 2026-12-07
 
