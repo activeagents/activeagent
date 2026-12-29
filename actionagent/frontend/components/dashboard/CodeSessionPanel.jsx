@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useCallback, useLayoutEffect, useMemo, useRef } from 'react';
-import { useTheme } from '../../contexts/ThemeContext';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { DiffView, StatusBadge, TranscriptRow, useSandboxStyles } from './SandboxUI';
+import useTranscriptScroll from '../../hooks/useTranscriptScroll';
 import SandboxClaudeLogin from './SandboxClaudeLogin';
 import FixVerification from './evaluations/FixVerification';
 import { timeAgo } from '../../utils/format';
@@ -13,8 +14,6 @@ import {
   codeSessionRequestBody,
   codeSessionNeverRan,
   codeSessionStatus,
-  diffLines,
-  diffStats,
   isCodeSessionActive,
   isCodeSessionDiffPending,
   isCodeSessionFinished,
@@ -58,29 +57,6 @@ const rememberModelChoice = (choice, custom) => {
   }
 };
 
-// Where a transcript or diff is read: a shade apart from the card's rows.
-const surfaceStyle = (darkMode) => ({ backgroundColor: darkMode ? '#1a1a1a' : '#ffffff' });
-
-const BADGE_CLASSES = {
-  success: { dark: 'bg-green-900/30 text-green-300', light: 'bg-green-50 text-green-700' },
-  error: { dark: 'bg-red-900/30 text-red-300', light: 'bg-red-50 text-red-700' },
-  progress: { dark: 'bg-amber-900/30 text-amber-300', light: 'bg-amber-50 text-amber-700' },
-  neutral: { dark: 'bg-gray-700 text-gray-300', light: 'bg-gray-100 text-gray-600' },
-};
-
-// A status as the Integrations cards show it; the tone comes from
-// sandboxStatus / codeSessionStatus.
-export function StatusBadge({ tone = 'neutral', children }) {
-  const { darkMode } = useTheme();
-  const classes = BADGE_CLASSES[tone] || BADGE_CLASSES.neutral;
-  return (
-    <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-medium ${darkMode ? classes.dark : classes.light}`}>
-      {tone === 'progress' && <span className="mr-1 h-1.5 w-1.5 rounded-full bg-current animate-pulse" />}
-      {children}
-    </span>
-  );
-}
-
 // Settings -> Integrations: headless Claude Code sessions in a ready checkout
 // sandbox. A prompt starts one; the selected session's stream-json
 // transcript is polled incrementally (`?after=N`) until it finishes, then
@@ -91,7 +67,7 @@ export function StatusBadge({ tone = 'neutral', children }) {
 // `focusSessionId` (the Project page's view of a boot fix): no composer,
 // no sign-in, and `title` above them.
 export default function CodeSessionPanel({ sandbox, claudeCode, codex, onRecheckConnection, readOnly = false, focusSessionId = null, title = 'Code sessions' }) {
-  const { darkMode } = useTheme();
+  const { darkMode, muted, strong, border, secondaryButton, link: linkButton, errorBox } = useSandboxStyles();
   const base = `/api/sandboxes/${encodeURIComponent(sandbox.session_id)}/code_sessions`;
   const [sessions, setSessions] = useState(null); // summaries, newest first
   const [selectedId, setSelectedId] = useState(null);
@@ -106,8 +82,6 @@ export default function CodeSessionPanel({ sandbox, claudeCode, codex, onRecheck
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState(null);
-  const transcriptRef = useRef(null);
-  const stickToBottom = useRef(true);
 
   const fetchSessions = useCallback(async () => {
     const res = await fetch(base);
@@ -157,7 +131,6 @@ export default function CodeSessionPanel({ sandbox, claudeCode, codex, onRecheck
     let failures = 0;
     setDetail(null);
     setDetailError(null);
-    stickToBottom.current = true;
 
     const poll = async () => {
       let again = true;
@@ -215,17 +188,6 @@ export default function CodeSessionPanel({ sandbox, claudeCode, codex, onRecheck
 
   const rows = useMemo(() => transcriptRows(detail?.events), [detail?.events]);
 
-  // Follows the transcript as it grows, unless it was scrolled up to read.
-  useLayoutEffect(() => {
-    const el = transcriptRef.current;
-    if (el && stickToBottom.current) el.scrollTop = el.scrollHeight;
-  }, [rows.length]);
-
-  const onTranscriptScroll = (e) => {
-    const el = e.currentTarget;
-    stickToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-  };
-
   const modelError = modelForRequest(modelChoice.choice, modelChoice.custom).error || null;
   const chooseModel = (next) => {
     setModelChoice((current) => {
@@ -280,13 +242,6 @@ export default function CodeSessionPanel({ sandbox, claudeCode, codex, onRecheck
       setCancelling(false);
     }
   };
-
-  const muted = darkMode ? 'text-gray-400' : 'text-gray-500';
-  const strong = darkMode ? 'text-white' : 'text-gray-900';
-  const border = darkMode ? 'border-gray-700' : 'border-gray-200';
-  const secondaryButton = `px-3 py-1 text-sm rounded ${darkMode ? 'bg-gray-700 text-gray-300 hover:bg-gray-600' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`;
-  const linkButton = `underline ${darkMode ? 'text-gray-300 hover:text-white' : 'text-gray-700 hover:text-gray-900'}`;
-  const errorBox = `p-2 rounded text-xs border ${darkMode ? 'bg-red-900/20 border-red-800 text-red-300' : 'bg-red-50 border-red-200 text-red-700'}`;
 
   const selected = detail && detail.id === selectedId ? detail : (sessions || []).find((s) => s.id === selectedId) || null;
 
@@ -414,25 +369,23 @@ export default function CodeSessionPanel({ sandbox, claudeCode, codex, onRecheck
 
       {selected && (
         <SessionDetail
+          key={selected.id}
           session={selected}
-          rows={rows}
+          rows={detail?.id === selected.id ? rows : []}
           loaded={Boolean(detail && detail.id === selected.id)}
           detailError={detailError}
           cancelling={cancelling}
           onCancel={() => cancel(selected)}
           onReload={() => setReloadTick((tick) => tick + 1)}
-          transcriptRef={transcriptRef}
-          onTranscriptScroll={onTranscriptScroll}
-          classes={{ muted, strong, border, secondaryButton, linkButton, errorBox }}
         />
       )}
     </div>
   );
 }
 
-function SessionDetail({ session, rows, loaded, detailError, cancelling, onCancel, onReload, transcriptRef, onTranscriptScroll, classes }) {
-  const { darkMode } = useTheme();
-  const { muted, strong, border, secondaryButton, linkButton, errorBox } = classes;
+function SessionDetail({ session, rows, loaded, detailError, cancelling, onCancel, onReload }) {
+  const { muted, border, secondaryButton, link: linkButton, errorBox, surface } = useSandboxStyles();
+  const scroll = useTranscriptScroll({ count: rows.length, threshold: 40 });
   const { label, tone } = codeSessionStatus(session.status);
   const active = isCodeSessionActive(session);
   const finished = isCodeSessionFinished(session);
@@ -473,10 +426,9 @@ function SessionDetail({ session, rows, loaded, detailError, cancelling, onCance
       {detailError && <div className={errorBox}>{detailError}</div>}
 
       <div
-        ref={transcriptRef}
-        onScroll={onTranscriptScroll}
+        {...scroll}
         className="max-h-96 overflow-y-auto rounded p-2 space-y-1.5"
-        style={surfaceStyle(darkMode)}
+        style={surface}
       >
         {!loaded && <p className={`text-xs ${muted}`}>Loading transcript…</p>}
         {loaded && rows.length === 0 && (
@@ -486,7 +438,7 @@ function SessionDetail({ session, rows, loaded, detailError, cancelling, onCance
                 : neverStarted ? 'Cancelled before the agent started.' : 'No transcript was recorded.'}
           </p>
         )}
-        {rows.map((row) => <TranscriptRow key={row.key} row={row} darkMode={darkMode} muted={muted} strong={strong} />)}
+        {rows.map((row) => <TranscriptRow key={row.key} row={row} />)}
         {dropped > 0 && (
           <p className={`text-xs italic ${muted}`}>
             {dropped} later event{dropped === 1 ? ' was' : 's were'} not kept: a transcript keeps its first 1,000.
@@ -507,98 +459,8 @@ function SessionDetail({ session, rows, loaded, detailError, cancelling, onCance
           // taken once its Claude Code has stopped.
           pending={isCodeSessionDiffPending(session)}
           onReload={onReload}
-          muted={muted}
-          linkButton={linkButton}
-          darkMode={darkMode}
         />
       )}
-    </div>
-  );
-}
-
-export function TranscriptRow({ row, darkMode, muted, strong }) {
-  const nested = row.nested ? `ml-4 pl-2 border-l ${darkMode ? 'border-gray-700' : 'border-gray-200'}` : '';
-
-  switch (row.kind) {
-    case 'text':
-      return <p className={`text-sm whitespace-pre-wrap break-words ${strong} ${nested}`}>{row.text}</p>;
-    case 'user_text':
-      return <p className={`text-sm whitespace-pre-wrap break-words ${muted} ${nested}`}>{row.text}</p>;
-    case 'thinking':
-      return <p className={`text-xs italic whitespace-pre-wrap break-words line-clamp-3 ${muted} ${nested}`}>{row.text}</p>;
-    case 'tool_use':
-      return (
-        <p className={`text-xs font-mono break-words ${nested}`}>
-          <span className={`font-semibold ${darkMode ? 'text-blue-300' : 'text-blue-700'}`}>{row.name}</span>
-          {row.summary && <span className={muted}> {row.summary}</span>}
-        </p>
-      );
-    case 'tool_result':
-      return (
-        <pre
-          className={`ml-4 text-xs font-mono whitespace-pre-wrap break-words ${row.isError
-            ? (darkMode ? 'text-red-400' : 'text-red-600')
-            : muted} ${nested}`}
-          title={row.name ? `${row.name} result` : undefined}
-        >
-          {row.text || '(no output)'}
-        </pre>
-      );
-    case 'result':
-      return (
-        <p className={`text-sm font-medium ${row.tone === 'error'
-          ? (darkMode ? 'text-red-400' : 'text-red-600')
-          : (darkMode ? 'text-green-400' : 'text-green-600')}`}
-        >
-          {row.text}
-        </p>
-      );
-    case 'system':
-      return <p className={`text-xs ${muted}`}>{row.text}</p>;
-    case 'raw':
-      return <pre className={`text-xs font-mono whitespace-pre-wrap break-words ${muted} ${nested}`}>{row.text}</pre>;
-    default:
-      return (
-        <pre className={`text-xs font-mono whitespace-pre-wrap break-words ${muted} ${nested}`}>
-          [{row.label}] {row.text}
-        </pre>
-      );
-  }
-}
-
-const DIFF_LINE_CLASSES = {
-  add: { dark: 'text-green-400', light: 'text-green-700' },
-  del: { dark: 'text-red-400', light: 'text-red-700' },
-  hunk: { dark: 'text-blue-300', light: 'text-blue-700' },
-  meta: { dark: 'text-gray-400 font-semibold', light: 'text-gray-500 font-semibold' },
-  context: { dark: 'text-gray-300', light: 'text-gray-700' },
-};
-
-export function DiffView({ diff, pending, onReload, muted, linkButton, darkMode }) {
-  const lines = useMemo(() => diffLines(diff), [diff]);
-
-  if (diff == null) {
-    // A session cancelled while running has its diff taken once its process
-    // has stopped, which can land after the cancel did.
-    return pending ? (
-      <p className={`text-xs ${muted}`}>
-        The diff is recorded once the agent has stopped.{' '}
-        <button type="button" onClick={onReload} className={linkButton}>Refresh</button>
-      </p>
-    ) : <p className={`text-xs ${muted}`}>No diff was recorded.</p>;
-  }
-  if (lines.length === 0) return <p className={`text-xs ${muted}`}>No changes in the checkout.</p>;
-
-  return (
-    <div className="space-y-1">
-      <p className={`text-xs ${muted}`}>Diff · {diffStats(diff)}</p>
-      <pre className="max-h-96 overflow-auto rounded p-2 text-xs font-mono" style={surfaceStyle(darkMode)}>
-        {lines.map((line, index) => {
-          const tone = DIFF_LINE_CLASSES[line.kind] || DIFF_LINE_CLASSES.context;
-          // A diff's lines have no identity but their position.
-          return <div key={index} className={darkMode ? tone.dark : tone.light}>{line.text || ' '}</div>;
-        })}
-      </pre>
     </div>
   );
 }

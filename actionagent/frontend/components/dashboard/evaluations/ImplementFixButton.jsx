@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Badge, Button, statusTone } from '../primitives';
 import SandboxClaudeLogin, { FlowDialog, loginInputStyle, loginPanelStyle } from '../SandboxClaudeLogin';
+import ChangesView from '../ChangesView';
 import BrowserPanel from '../BrowserPanel';
 import DraftPullRequestPanel from '../DraftPullRequestPanel';
 import FixVerification from './FixVerification';
@@ -264,7 +265,12 @@ export default function ImplementFixButton({ item, evaluation, run }) {
         </div>
         {session.error_message && <p role="alert" style={note}>{session.error_message}</p>}
         {session.result && <p style={{ ...note, whiteSpace: 'pre-wrap' }}>{session.result}</p>}
-        {session.diff && <details><summary>Review code changes</summary><pre style={{ ...loginPanelStyle, maxHeight: 240, overflow: 'auto', fontSize: 12 }}>{session.diff}</pre></details>}
+        {session.diff && (
+          <details open key={session.id}>
+            <summary className="cursor-pointer text-sm font-medium mb-2">Checkout changes after this fix</summary>
+            <ChangesView diff={session.diff} />
+          </details>
+        )}
         {sandbox && ((!checkoutEnded(sandbox) && session.status === 'succeeded' && session.diff) || session.pull_request) &&
           <DraftPullRequestPanel key={`pr-${session.id}`} sandbox={sandbox} codeSession={session} evaluationId={evaluation.id} />}
         <FixVerification key={`eval-${session.id}`} session={session} evaluationId={evaluation.id} sandboxId={checkoutReady(sandbox) ? sandbox.session_id : null}

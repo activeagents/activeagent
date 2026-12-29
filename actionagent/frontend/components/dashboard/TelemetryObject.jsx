@@ -9,6 +9,12 @@ import { TYPOGRAPHY } from '../../utils/designTokens';
 // lets Traces and Interactions read as one view rather than two designs that
 // happen to show the same runs.
 
+// Deterministic color assignment for agent classes
+const AGENT_PALETTE = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#3b82f6', '#8b5cf6', '#14b8a6', '#f97316'];
+
+export const buildAgentColors = names =>
+  Object.fromEntries(names.map((name, i) => [name, AGENT_PALETTE[i % AGENT_PALETTE.length]]));
+
 // One palette for both themes and both views. Traces used to paint its dark
 // mode from the landing page's stylesheet and its light mode from Tailwind
 // utilities, which is why the two drifted; everything now themes from here.

@@ -1,0 +1,107 @@
+/* One review surface for session snapshots, fixes and selected PR files. */
+.aa-changes {
+  container: patch / inline-size;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: clamp(300px, 49dvh, 480px);
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  color: var(--color-text-primary);
+  background: var(--color-surface);
+  font: 13px/1.5 var(--font-text);
+  --rule: 1px solid var(--color-border);
+  --subtle: var(--color-text-secondary);
+}
+.aa-changes.aa-fill { flex: 1; min-height: 0; border: 0; border-radius: 0; }
+.aa-changes :focus-visible { outline: 2px solid var(--color-accent-ui); outline-offset: -2px; }
+.aa-changes p { padding: 16px; color: var(--subtle); }
+.aa-changes > p { padding-block: 6px; background: var(--color-background); }
+.aa-changes :is(button,select,summary) { cursor: pointer; }
+.aa-changes svg { flex-shrink: 0; }
+.aa-change-tools, .aa-buttons, .aa-file-head, .aa-counts, .aa-files label, .aa-file-list button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.aa-change-tools, .aa-file-head { padding: 9px 16px; border-bottom: var(--rule); flex-wrap: wrap; }
+.aa-changes strong { font-weight: 600; }
+.aa-counts { font: 12px var(--font-mono); white-space: nowrap; }
+.aa-counts span:first-child, .aa-changes [data-change=added] { color: var(--color-success-text); }
+.aa-counts span:last-child, .aa-changes [data-change=deleted] { color: var(--color-error-text); }
+.aa-changes :is([data-change=modified],[data-change=renamed]) { color: var(--color-info-text); }
+.aa-buttons { margin-left: auto; gap: 2px; }
+.aa-buttons button { padding: 7px; color: var(--color-text-cell); border-radius: 6px; }
+.aa-buttons button:nth-child(3), .aa-buttons .aa-expand { margin-left: 8px; }
+.aa-buttons button:disabled { opacity: .35; cursor: default; }
+.aa-changes button:is(:enabled:hover,[aria-pressed=true],[aria-current=true]) { background: var(--color-hover); color: var(--color-text-primary); }
+.aa-change-grid { display: grid; flex: 1; grid-template-columns: clamp(185px, 27%, 320px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); min-height: 0; }
+.aa-files, .aa-patch { display: flex; flex-direction: column; min-width: 0; }
+.aa-files { border-right: var(--rule); padding: 8px; gap: 6px; }
+.aa-files label { min-width: 0; color: var(--subtle); padding: 6px; }
+.aa-files input { min-width: 0; width: 100%; color: var(--color-text-primary); }
+.aa-files select { display: none; min-width: 0; padding: 6px; background: var(--color-background); border-radius: 6px; }
+.aa-file-list, .aa-code { overflow-y: auto; overscroll-behavior: contain; }
+.aa-file-list button { padding: 9px; border-radius: 7px; text-align: left; width: 100%; align-items: start; }
+.aa-changes b { font: 600 12px/1.6 var(--font-mono); }
+.aa-file-list span, .aa-file-head strong { min-width: 0; overflow-wrap: anywhere; }
+.aa-file-list small { display: block; font-size: 11px; color: var(--subtle); }
+.aa-file-head strong { flex: 1; font: 500 12px/1.6 var(--font-mono); }
+.aa-code { font: 12px/1.85 var(--font-mono); tab-size: 2; }
+.aa-code summary { font: 12px/1.5 var(--font-text); padding: 5px 16px; color: var(--subtle); }
+.aa-code pre { padding: 6px 16px; }
+.aa-code pre, .aa-line code { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+.aa-stack { display: block; overflow-y: auto; overscroll-behavior: contain; }
+.aa-stack .aa-file-head { position: sticky; top: 0; z-index: 1; background: var(--color-surface); }
+.aa-stack section + section .aa-file-head { border-top: var(--rule); }
+.aa-stack .aa-code { overflow: visible; }
+.aa-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.aa-pair > :first-child { border-right: var(--rule); }
+.aa-blank { background: var(--color-background); }
+.aa-line { display: flex; padding: 1px 10px 1px 0; min-height: 1.85em; }
+.aa-line span { color: var(--subtle); min-width: 4.5ch; text-align: right; font-size: 11px; user-select: none; }
+.aa-line code { padding-left: 12px; }
+.aa-line[data-change=add], .aa-line[data-change=del] {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  box-shadow: inset 3px 0 var(--ink);
+}
+.aa-line[data-change=add] { --ink: var(--color-success); color: var(--color-success-text); }
+.aa-line[data-change=del] { --ink: var(--color-error); color: var(--color-error-text); }
+.aa-line[data-change=hunk], .aa-line[data-change=meta] { background: var(--color-background); color: var(--subtle); padding-block: 4px; }
+.aa-line:is([data-change=hunk],[data-change=meta]) span { display: none; }
+@container patch (max-width: 600px) {
+  .aa-change-grid { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .aa-files { flex-direction: row; border: 0; border-bottom: var(--rule); }
+  .aa-files label { width: 38%; }
+  .aa-files select { display: block; flex: 1; }
+  .aa-file-list { display: none; }
+}
+@container patch (max-width: 425px) {
+  .aa-change-tools, .aa-file-head { padding: 6px 8px; gap: 5px; font-size: 12px; }
+  .aa-buttons button { padding: 6px; }
+  .aa-buttons button:nth-child(3), .aa-buttons .aa-expand { margin-left: 2px; }
+  .aa-line span { min-width: 3ch; }
+  .aa-line code { padding-left: 7px; }
+}
+/* Keep the complete remote frame and handoff controls in view. The
+   canvas size must match its pointer target, including on wide displays. */
+.aa-dashboard [data-expanded] [data-testid="live-view-frame"] canvas {
+  margin-inline: auto;
+  max-width: max(240px, calc((100dvh - 245px) * var(--frame-ratio)));
+}
+.aa-browser-panel[data-expanded] { overflow-y: auto; }
+.aa-browser-panel .aa-expand { padding: 6px; cursor: pointer; border-radius: 6px; color: var(--color-text-cell); }
+.aa-browser-panel .aa-expand:hover { background: var(--color-hover); }
+body:has([data-full-view][data-expanded]) { overflow: hidden; }
+.aa-dashboard [data-full-view][data-expanded] {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100dvh !important;
+  max-height: none;
+  margin: 0;
+  z-index: 100;
+  border-radius: 0;
+  background: var(--color-surface);
+}

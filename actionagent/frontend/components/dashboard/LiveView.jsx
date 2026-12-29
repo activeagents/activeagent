@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import { useTheme } from '../../contexts/ThemeContext';
+import { useSandboxStyles } from './SandboxUI';
 import { apiErrorMessage } from '../../utils/codeSessions.mjs';
 import {
   agentBanner,
@@ -50,9 +50,7 @@ const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 // input of their own, as the page's would take (`chooser`, the sidecar's
 // file_chooser), and Cancel; or how far the upload has got.
 export function FileChooserPrompt({ chooser, upload, onFiles, onCancel }) {
-  const { darkMode } = useTheme();
-  const muted = darkMode ? 'text-gray-400' : 'text-gray-500';
-  const strong = darkMode ? 'text-white' : 'text-gray-900';
+  const { darkMode, muted, strong, secondaryButton } = useSandboxStyles();
   const several = chooser.multiple;
 
   return (
@@ -83,7 +81,7 @@ export function FileChooserPrompt({ chooser, upload, onFiles, onCancel }) {
       <button
         type="button"
         onClick={onCancel}
-        className={`px-3 py-1 text-sm rounded ${darkMode ? 'bg-gray-700 text-gray-300 hover:bg-gray-600' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}
+        className={secondaryButton}
       >
         Cancel
       </button>
@@ -103,8 +101,10 @@ export function FileChooserPrompt({ chooser, upload, onFiles, onCancel }) {
 // `onHandBack` is told, with handoffReport's shape, each time this viewer
 // hands control back after driving, so a conversation with the agent can
 // say what happened. `handBackLabel` renames the Hand back button.
-export default function LiveView({ sessionId, headed = false, watchOnOpen = false, onHandBack = null, handBackLabel = 'Hand back' }) {
-  const { darkMode } = useTheme();
+export default function LiveView({ sessionId, headed = false, watchOnOpen = false, onHandBack = null, onControlChange, handBackLabel = 'Hand back' }) {
+  const { darkMode, muted, strong, secondaryButton } = useSandboxStyles();
+  // Taking and handing back control is not the dashboard's red primary action.
+  const primaryButton = 'px-3 py-1 text-sm rounded text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50';
   const [state, dispatch] = useReducer(liveViewReducer, initialLiveViewState);
   const [connection, setConnection] = useState('idle'); // idle | connecting | open
   const [notice, setNotice] = useState(null);
@@ -125,6 +125,10 @@ export default function LiveView({ sessionId, headed = false, watchOnOpen = fals
   // Counts uploads begun and cancelled, so a cancelled one sends no more.
   const uploadRef = useRef(0);
   const mine = state.control.mine;
+  useEffect(() => {
+    onControlChange?.(mine);
+    return () => onControlChange?.(false);
+  }, [mine, onControlChange]);
   // When this viewer last took control, for the handoff report.
   const takenAtRef = useRef(null);
   const latest = useRef(state);
@@ -393,10 +397,6 @@ export default function LiveView({ sessionId, headed = false, watchOnOpen = fals
     },
   } : {};
 
-  const muted = darkMode ? 'text-gray-400' : 'text-gray-500';
-  const strong = darkMode ? 'text-white' : 'text-gray-900';
-  const secondaryButton = `px-3 py-1 text-sm rounded disabled:opacity-50 ${darkMode ? 'bg-gray-700 text-gray-300 hover:bg-gray-600' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`;
-  const primaryButton = 'px-3 py-1 text-sm rounded text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-50';
   const banner = agentBanner(state);
   const personBanner = personRequestBanner(state);
   const holder = controlLabel(state);
@@ -405,23 +405,20 @@ export default function LiveView({ sessionId, headed = false, watchOnOpen = fals
   const waitingForFile = fileChooserWaitLabel(state);
   const open = connection === 'open';
   const { frameSize } = state;
+  const aspectRatio = frameSize ? frameSize.width / frameSize.height : 16 / 10;
 
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-center gap-2">
-        {connection === 'idle' ? (
-          <button type="button" onClick={watch} className={secondaryButton}>Watch live</button>
-        ) : (
-          <button type="button" onClick={disconnect} className={secondaryButton}>Stop watching</button>
-        )}
-        {/* One button that changes, so focus stays on it when control changes hands. */}
-        {open && (mine ? (
-          <button ref={controlButtonRef} type="button" onClick={handBack} className={primaryButton}>{handBackLabel}</button>
-        ) : (
-          <button ref={controlButtonRef} type="button" onClick={takeOver} disabled={takeOverAction.disabled} className={primaryButton}>
-            {takeOverAction.label}
+        <button type="button" onClick={connection === 'idle' ? watch : disconnect} className={secondaryButton}>
+          {connection === 'idle' ? 'Watch live' : 'Stop watching'}
+        </button>
+        {open && (
+          <button ref={controlButtonRef} type="button" onClick={mine ? handBack : takeOver}
+            disabled={!mine && takeOverAction.disabled} className={primaryButton}>
+            {mine ? handBackLabel : takeOverAction.label}
           </button>
-        ))}
+        )}
         {holder && <span className={`text-xs font-medium ${strong}`}>{holder}</span>}
         {connection === 'connecting' && <span className={`text-xs ${muted}`}>Connecting…</span>}
       </div>
@@ -448,7 +445,7 @@ export default function LiveView({ sessionId, headed = false, watchOnOpen = fals
 
       {connection !== 'idle' && (
         <div className="space-y-1">
-          {page && <p className={`text-xs font-mono truncate ${muted}`} title={page}>{page}</p>}
+          {page && <p className={`text-xs font-mono truncate aa-bg-muted rounded-lg px-3 py-2 mb-3 ${muted}`} title={page}>{page}</p>}
           {waitingForFile && <p className={`text-xs ${muted}`} role="status">{waitingForFile}</p>}
           <div className="relative" data-testid="live-view-frame" {...drop}>
             <canvas
@@ -456,8 +453,8 @@ export default function LiveView({ sessionId, headed = false, watchOnOpen = fals
               tabIndex={mine ? 0 : -1}
               role={mine ? 'application' : 'img'}
               aria-label={mine ? "The sandbox's browser: your mouse and keys go to it. Press Escape twice to leave it." : "Live view of the sandbox's browser"}
-              className={`block w-full rounded border bg-black ${mine ? 'cursor-default outline-none focus:ring-2 focus:ring-blue-500' : ''} ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}
-              style={{ aspectRatio: frameSize ? `${frameSize.width} / ${frameSize.height}` : '16 / 10' }}
+              className={`block w-full rounded-lg border bg-black ${mine ? 'cursor-default outline-none focus:ring-2 focus:ring-blue-500' : ''} ${darkMode ? 'border-gray-700' : 'border-gray-200'}`}
+              style={{ aspectRatio, '--frame-ratio': aspectRatio }}
               {...pointer}
             />
             {chooserOpen && (
@@ -471,9 +468,7 @@ export default function LiveView({ sessionId, headed = false, watchOnOpen = fals
           </div>
           {mine && (
             <p className={`text-xs ${muted}`}>
-              Your mouse and keys go to the browser, and the agent waits until you hand back. Press Escape twice to move focus
-              out of the view. That, or clicking outside it, only stops your keys reaching the browser: the agent keeps waiting
-              until you press Hand back or Stop watching.
+              Press Escape twice to leave the frame. The agent waits until you hand back control or stop watching.
             </p>
           )}
         </div>

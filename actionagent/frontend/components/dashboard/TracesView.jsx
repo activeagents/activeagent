@@ -9,25 +9,82 @@ import AgentStatCard from './AgentStatCard';
 import TimeWindowSelector from './TimeWindowSelector';
 import TraceCard from './TraceCard';
 import NeedsAttention from './NeedsAttention';
-import { telemetryColors } from './TelemetryObject';
+import { buildAgentColors, telemetryColors, PHONE_STAT_LABEL } from './TelemetryObject';
 import { formatDuration, getSpanIcon } from './SpanWaterfall';
 import { dashboardPath } from '../../utils/dashboardPath';
 import { tracesQuery } from '../../utils/tracesQuery.mjs';
 import { traceWindowData } from '../../utils/traceWindow.mjs';
-import { PHONE_STAT_LABEL } from './TelemetryObject';
-
-// Deterministic color assignment for agent classes
-const AGENT_PALETTE = ['#6366f1', '#10b981', '#f59e0b', '#ec4899', '#3b82f6', '#8b5cf6', '#14b8a6', '#f97316'];
 
 const REFRESH_INTERVAL_MS = 30000;
 
-const buildAgentColors = (agents) => {
-  const colors = {};
-  agents.forEach((agent, idx) => {
-    colors[agent] = AGENT_PALETTE[idx % AGENT_PALETTE.length];
-  });
-  return colors;
-};
+function ThroughputChart({ data, summary, colors, onClick, tickInterval, dark }) {
+  const id = React.useId();
+  const agents = Object.entries(colors);
+  const label = name => name.replace('Agent', '');
+  const border = dark ? 'rgba(255,255,255,0.1)' : '#e5e7eb';
+  const muted = dark ? 'rgba(255,255,255,0.5)' : '#6b7280';
+  const axis = { stroke: dark ? muted : '#9ca3af', tick: { fontSize: 10, fill: muted }, tickLine: false };
+  const stats = [
+    ['Total Requests', summary.requests, dark ? 'white' : '#111827'],
+    ['Errors', summary.errors, '#ef4444'],
+    ['Avg Latency', summary.avgLatency + 'ms', dark ? '#10b981' : '#16a34a'],
+    ['Throughput', summary.throughput + '/min', '#f59e0b'],
+  ];
+  return (
+    <div className="rounded-xl border p-4" style={{ background: dark ? 'rgba(0,0,0,0.3)' : 'white', borderColor: border }}>
+      <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
+        <h3 className="text-sm font-semibold" style={{ color: dark ? 'white' : '#374151' }}>Agent Requests / Minute</h3>
+        <div className="flex gap-4 flex-wrap">
+          {agents.map(([agent, color]) => (
+            <div key={agent} className="flex items-center gap-1.5">
+              <div className="w-2.5 h-2.5 rounded-sm" style={{ background: color }} />
+              <span className="text-xs" style={{ color: dark ? 'rgba(255,255,255,0.7)' : muted }}>{label(agent)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+      <div style={{ height: dark ? 150 : 144 }}>
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={data} onClick={onClick} style={{ cursor: 'pointer' }}>
+            <defs>
+              {agents.map(([agent, color], i) => (
+                <linearGradient key={agent} id={`${id}-${i}`} x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="5%" stopColor={color} stopOpacity={dark ? 0.8 : 0.6} />
+                  <stop offset="95%" stopColor={color} stopOpacity={dark ? 0.1 : 0.05} />
+                </linearGradient>
+              ))}
+            </defs>
+            <CartesianGrid strokeDasharray="3 3" stroke={border} />
+            <XAxis {...axis} dataKey="time" interval={tickInterval} />
+            <YAxis {...axis} axisLine={false} allowDecimals={false} />
+            <Tooltip
+              contentStyle={{
+                background: dark ? 'rgba(0,0,0,0.9)' : 'white',
+                border: '1px solid ' + border,
+                borderRadius: '8px',
+                boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)',
+              }}
+              labelStyle={{ color: dark ? 'white' : '#111827', fontWeight: '600', marginBottom: '8px' }}
+              itemStyle={dark ? { color: 'rgba(255,255,255,0.8)', fontSize: '12px' } : undefined}
+              formatter={(value, name) => [value, label(name)]}
+            />
+            {agents.map(([agent, color], i) => (
+              <Area key={agent} type="monotone" dataKey={agent} stackId="1" stroke={color} fill={`url(#${id}-${i})`} />
+            ))}
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+      <div className="flex flex-wrap gap-x-6 gap-y-2 mt-3 pt-3 border-t" style={{ borderColor: border }}>
+        {stats.map(([name, value, color]) => (
+          <div key={name}>
+            <div className="text-lg font-bold" style={{ color }}>{value}</div>
+            <div className={`text-xs ${PHONE_STAT_LABEL}`} style={{ color: muted }}>{name}</div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
 
 // Aggregate span durations by operation name across traces, so the Spans
 // view can rank which agent/llm/tool steps take the longest. Root spans are
@@ -563,6 +620,10 @@ export default function TracesView({ agentId = null, embedded = false }) {
   );
 
   const emptyState = summaryStats.requests === 0;
+  const throughputChart = (
+    <ThroughputChart data={throughputData} summary={summaryStats} colors={agentColors}
+      onClick={handleChartClick} tickInterval={tickInterval} dark={darkMode} />
+  );
 
   // Dark mode uses lander CSS classes, light mode uses Tailwind
   if (darkMode) {
@@ -703,112 +764,7 @@ export default function TracesView({ agentId = null, embedded = false }) {
           </div>
         )}
 
-        {/* Throughput Chart - New Relic style */}
-        <div className="px-6 max-md:px-4" style={{ marginBottom: '24px' }}>
-          <div style={{
-            background: 'rgba(0,0,0,0.3)',
-            borderRadius: '12px',
-            padding: '16px',
-            border: '1px solid rgba(255,255,255,0.1)'
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px', flexWrap: 'wrap', gap: '8px' }}>
-              <div style={{ fontSize: '14px', fontWeight: '600', color: 'white' }}>
-                Agent Requests / Minute
-              </div>
-              <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
-                {Object.entries(agentColors).map(([agent, color]) => (
-                  <div key={agent} style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    <div style={{ width: '10px', height: '10px', borderRadius: '2px', background: color }} />
-                    <span style={{ fontSize: '11px', color: 'rgba(255,255,255,0.7)' }}>
-                      {agent.replace('Agent', '')}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div style={{ height: '150px' }}>
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart
-                  data={throughputData}
-                  onClick={handleChartClick}
-                  style={{ cursor: 'pointer' }}
-                >
-                  <defs>
-                    {Object.entries(agentColors).map(([agent, color]) => (
-                      <linearGradient key={agent} id={`gradient-${agent}`} x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor={color} stopOpacity={0.8}/>
-                        <stop offset="95%" stopColor={color} stopOpacity={0.1}/>
-                      </linearGradient>
-                    ))}
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(255,255,255,0.1)" />
-                  <XAxis
-                    dataKey="time"
-                    stroke="rgba(255,255,255,0.5)"
-                    tick={{ fontSize: 10, fill: 'rgba(255,255,255,0.5)' }}
-                    tickLine={false}
-                    interval={tickInterval}
-                  />
-                  <YAxis
-                    stroke="rgba(255,255,255,0.5)"
-                    tick={{ fontSize: 10, fill: 'rgba(255,255,255,0.5)' }}
-                    tickLine={false}
-                    axisLine={false}
-                    allowDecimals={false}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      background: 'rgba(0,0,0,0.9)',
-                      border: '1px solid rgba(255,255,255,0.2)',
-                      borderRadius: '8px',
-                      padding: '12px'
-                    }}
-                    labelStyle={{ color: 'white', fontWeight: '600', marginBottom: '8px' }}
-                    itemStyle={{ color: 'rgba(255,255,255,0.8)', fontSize: '12px' }}
-                    formatter={(value, name) => [value, name.replace('Agent', '')]}
-                  />
-                  {Object.keys(agentColors).map((agent) => (
-                    <Area
-                      key={agent}
-                      type="monotone"
-                      dataKey={agent}
-                      stackId="1"
-                      stroke={agentColors[agent]}
-                      fill={`url(#gradient-${agent})`}
-                    />
-                  ))}
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
-            {/* Summary Stats */}
-            <div style={{ display: 'flex', gap: '24px', rowGap: '8px', flexWrap: 'wrap', marginTop: '12px', paddingTop: '12px', borderTop: '1px solid rgba(255,255,255,0.1)' }}>
-              <div>
-                <div className="max-md:text-lg!" style={{ fontSize: '20px', fontWeight: '700', color: 'white' }}>
-                  {summaryStats.requests}
-                </div>
-                <div className={PHONE_STAT_LABEL} style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>Total Requests</div>
-              </div>
-              <div>
-                <div className="max-md:text-lg!" style={{ fontSize: '20px', fontWeight: '700', color: '#ef4444' }}>
-                  {summaryStats.errors}
-                </div>
-                <div className={PHONE_STAT_LABEL} style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>Errors</div>
-              </div>
-              <div>
-                <div className="max-md:text-lg!" style={{ fontSize: '20px', fontWeight: '700', color: '#10b981' }}>
-                  {summaryStats.avgLatency}ms
-                </div>
-                <div className={PHONE_STAT_LABEL} style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>Avg Latency</div>
-              </div>
-              <div>
-                <div className="max-md:text-lg!" style={{ fontSize: '20px', fontWeight: '700', color: '#f59e0b' }}>
-                  {summaryStats.throughput}/min
-                </div>
-                <div className={PHONE_STAT_LABEL} style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)' }}>Throughput</div>
-              </div>
-            </div>
-          </div>
-        </div>
+        <div className="px-6 max-md:px-4 mb-6">{throughputChart}</div>
 
         {viewMode === 'agents' && (
           <div className="px-6 max-md:px-4" style={{ marginBottom: '24px' }}>
@@ -1069,88 +1025,7 @@ export default function TracesView({ agentId = null, embedded = false }) {
         </div>
       )}
 
-      {/* Throughput Chart */}
-      <div className="bg-white rounded-xl border border-gray-200 p-4">
-        <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
-          <h3 className="text-sm font-semibold text-gray-700">Agent Requests / Minute</h3>
-          <div className="flex gap-4 flex-wrap">
-            {Object.entries(agentColors).map(([agent, color]) => (
-              <div key={agent} className="flex items-center gap-1.5">
-                <div className="w-2.5 h-2.5 rounded-sm" style={{ background: color }} />
-                <span className="text-xs text-gray-500">{agent.replace('Agent', '')}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="h-36">
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart data={throughputData} onClick={handleChartClick} style={{ cursor: 'pointer' }}>
-              <defs>
-                {Object.entries(agentColors).map(([agent, color]) => (
-                  <linearGradient key={agent} id={`gradient-light-${agent}`} x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={color} stopOpacity={0.6}/>
-                    <stop offset="95%" stopColor={color} stopOpacity={0.05}/>
-                  </linearGradient>
-                ))}
-              </defs>
-              <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-              <XAxis
-                dataKey="time"
-                stroke="#9ca3af"
-                tick={{ fontSize: 10, fill: '#6b7280' }}
-                tickLine={false}
-                interval={tickInterval}
-              />
-              <YAxis
-                stroke="#9ca3af"
-                tick={{ fontSize: 10, fill: '#6b7280' }}
-                tickLine={false}
-                axisLine={false}
-                allowDecimals={false}
-              />
-              <Tooltip
-                contentStyle={{
-                  background: 'white',
-                  border: '1px solid #e5e7eb',
-                  borderRadius: '8px',
-                  boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)'
-                }}
-                labelStyle={{ color: '#111827', fontWeight: '600', marginBottom: '8px' }}
-                formatter={(value, name) => [value, name.replace('Agent', '')]}
-              />
-              {Object.keys(agentColors).map((agent) => (
-                <Area
-                  key={agent}
-                  type="monotone"
-                  dataKey={agent}
-                  stackId="1"
-                  stroke={agentColors[agent]}
-                  fill={`url(#gradient-light-${agent})`}
-                />
-              ))}
-            </AreaChart>
-          </ResponsiveContainer>
-        </div>
-        {/* Summary Stats */}
-        <div className="flex flex-wrap gap-x-6 gap-y-2 mt-3 pt-3 border-t border-gray-100">
-          <div>
-            <div className="text-lg font-bold text-gray-900">{summaryStats.requests}</div>
-            <div className={`text-xs text-gray-500 ${PHONE_STAT_LABEL}`}>Total Requests</div>
-          </div>
-          <div>
-            <div className="text-lg font-bold text-red-500">{summaryStats.errors}</div>
-            <div className={`text-xs text-gray-500 ${PHONE_STAT_LABEL}`}>Errors</div>
-          </div>
-          <div>
-            <div className="text-lg font-bold text-green-600">{summaryStats.avgLatency}ms</div>
-            <div className={`text-xs text-gray-500 ${PHONE_STAT_LABEL}`}>Avg Latency</div>
-          </div>
-          <div>
-            <div className="text-lg font-bold text-amber-500">{summaryStats.throughput}/min</div>
-            <div className={`text-xs text-gray-500 ${PHONE_STAT_LABEL}`}>Throughput</div>
-          </div>
-        </div>
-      </div>
+      {throughputChart}
 
       {/* Agent Breakdown View */}
       {viewMode === 'agents' && (
