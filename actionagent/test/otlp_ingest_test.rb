@@ -225,4 +225,64 @@ class OtlpIngestTest < ActionDispatch::IntegrationTest
     assert_equal [ "gpt-4o-2024-08-06", "gpt-4o" ], interaction[:generations].map { |generation| generation[:model] }
     assert_equal [ 15, 0 ], interaction[:generations].map { |generation| generation.dig(:tokens, :thinking) }
   end
+
+  test "later OTLP spans fill the registered agent's model" do
+    post "/activeagents/api/traces", params: fixture("streamed_5.bin"), headers: PROTOBUF
+    assert_response :ok
+    agent = stored.agent
+    assert_predicate agent, :present?
+    assert_equal "unknown", agent.model
+    [ 1, 2, 3, 4 ].each { |i| post "/activeagents/api/traces", params: fixture("streamed_#{i}.bin"), headers: PROTOBUF }
+    assert_equal agent.id, stored.agent_id
+    assert_predicate stored.llm_spans, :present?
+    assert_includes [ "gpt-4o", "gpt-4o-2024-08-06" ], agent.reload.model
+    assert_equal %w[lookup_order refund], agent.tools.sort
+    assert_equal 1, ActionAgent::Agent.observed_agents.count
+    agent.update_column(:model, "operator-model")
+    post "/activeagents/api/traces", params: fixture("streamed_2.bin"), headers: PROTOBUF
+    assert_equal "operator-model", agent.reload.model
+  end
+
+  # The fixtures above are all OpenAI, and "openai" is also the provider an
+  # agent registered before any model span falls back to, so they cannot show
+  # the provider being filled in.
+  test "a later Anthropic span fills the registered agent's provider with its model" do
+    attribute = ->(key, value) { { "key" => key, "value" => { "stringValue" => value } } }
+    request = lambda do |span|
+      { "resourceSpans" => [ { "resource" => { "attributes" => [ attribute.call("service.name", "json-app") ] },
+                               "scopeSpans" => [ { "scope" => { "name" => "test" }, "spans" => [ span ] } ] } ] }
+    end
+    agent_span = {
+      "traceId" => "d" * 32, "spanId" => "dddddddddddddd01", "name" => "invoke_agent SupportAgent",
+      "startTimeUnixNano" => "1700000000000000000", "endTimeUnixNano" => "1700000001000000000",
+      "attributes" => [ attribute.call("gen_ai.operation.name", "invoke_agent"), attribute.call("gen_ai.agent.name", "SupportAgent") ]
+    }
+    chat_span = lambda do |span_id|
+      {
+        "traceId" => "d" * 32, "spanId" => span_id, "parentSpanId" => "dddddddddddddd01", "name" => "chat claude-sonnet-4-5",
+        "startTimeUnixNano" => "1700000000100000000", "endTimeUnixNano" => "1700000000900000000",
+        "attributes" => [ attribute.call("gen_ai.operation.name", "chat"), attribute.call("gen_ai.provider.name", "anthropic"),
+                          attribute.call("gen_ai.request.model", "claude-sonnet-4-5") ]
+      }
+    end
+
+    post "/activeagents/api/traces", params: request.call(agent_span), as: :json
+    agent = ActionAgent::TelemetryTrace.find_by!(trace_id: "d" * 32).agent
+    assert_equal [ "openai", "unknown" ], [ agent.provider, agent.model ]
+
+    post "/activeagents/api/traces", params: request.call(chat_span.call("dddddddddddddd02")), as: :json
+    assert_equal [ "anthropic", "claude-sonnet-4-5" ], agent.reload.then { |a| [ a.provider, a.model ] }
+
+    # A provider an operator set is kept, as the model is.
+    agent.update_column(:provider, "open_router")
+    post "/activeagents/api/traces", params: request.call(chat_span.call("dddddddddddddd03")), as: :json
+    assert_equal "open_router", agent.reload.provider
+  end
+
+  test "a later OTLP batch ignores an agent that no longer exists" do
+    post "/activeagents/api/traces", params: fixture("streamed_5.bin"), headers: PROTOBUF
+    ActionAgent::Agent.where(id: stored.agent_id).delete_all
+
+    assert_nil ActionAgent::AgentRegistrar.new(stored).call
+  end
 end

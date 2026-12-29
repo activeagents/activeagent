@@ -17,13 +17,16 @@ module ActiveAgent
     #
     # @return [Proc] callback proc that accepts (action_name, *args, **kwargs)
     def tools_function
-      proc do |action_name, *args, **kwargs|
+      proc do |tool_name, *args, **kwargs|
+        outer_action = action_name
         # Marked as a tool call so a refusal is reported to the model as a
         # result rather than raised through the run (see Authorization).
-        result = with_tool_call { process(action_name, *args, **kwargs) }
+        result = with_tool_call { process(tool_name, *args, **kwargs) }
         scrub_input_request_secrets(result)
       rescue StandardError => error
         raise_without_input_request_secrets(error)
+      ensure
+        self.action_name = outer_action
       end
     end
 

@@ -47,6 +47,12 @@ module ActiveAgent
           false
         end
 
+        # RubyLLM 2.3 asks each tool whether the model keeps working while a
+        # call runs. ActiveAgent sends every result before the next request.
+        def background?
+          false
+        end
+
         private
 
         def deep_stringify(obj)

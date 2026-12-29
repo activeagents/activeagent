@@ -49,6 +49,12 @@ class EvalsJudgeTest < ActiveSupport::TestCase
     assert_in_delta 0.09, judge.score_task(scenario: task, answer: "The order shipped."), 0.0001
   end
 
+  def test_a_leading_think_block_with_braces_does_not_hide_the_score
+    judge = fake_judge { |*| %(<think>\nShould I answer {"score": ...}?\n</think>\n\n{"score": 0.8}) }
+
+    assert_equal 0.8, judge.score_task(scenario: task, answer: "The order shipped.")
+  end
+
   def test_unusable_recommendations_cannot_abort_any_report_format
     [ true, false, 42, [], [ "lookup_order" ], {}, { "name" => true }, { "name" => [] }, nil ].each do |suggestion|
       judge = fake_judge do |*|

@@ -14,6 +14,90 @@ reports, records, credentials, screenshots, or logs from private projects.
 Renaming identifiers in a copied customer artifact does not make it generic.
 Keep each private customer's material within its own organization context.
 
+## What this repository accepts
+
+**No new provider classes.** We have stopped adding them: each one has to be
+kept tested and documented, and an OpenAI-compatible service already works
+without one. The thin OpenAI-compatible providers that shipped before this
+policy stay and are maintained, but are not a precedent for new ones.
+A pull request that adds a provider for another OpenAI-compatible service,
+gateway or marketplace is closed with a pointer to the two ways that service
+already works:
+
+- the OpenAI provider with a custom host (`service: "OpenAI"`, `base_url:`,
+  also accepted as `host` or `uri_base`, and `api_version: :chat`), or
+- the RubyLLM provider, when `ruby_llm` supports the service.
+
+Do not write, extend or approve such a provider, and do not add the vendor to
+the README, docs or changelog. Fixes to the providers already in
+`lib/active_agent/providers/` are welcome.
+
+**No new vendor MCP catalog entries.** `MCPCatalog` holds a small set of
+widely used servers and is not taking further vendor entries; the ones
+already there stay. A user adds any other server to their own runtime or
+hosted account.
+
+**Bug fixes** come with a test that fails without the fix and an entry under
+`## [Unreleased]` in `CHANGELOG.md`. When reviewing one, read the whole diff
+first, then run its tests on the branch and again with the source change
+taken out (see "Reviewing and merging pull requests").
+
+## Working conventions
+
+- **Live model trials** of a feature use a frontier model through OpenRouter
+  or Ollama Cloud, not a small local model, so a failure points at the
+  feature and not at the model's limits. This is about trials, not support:
+  the local Ollama provider stays tested and documented.
+- **Never print, log or commit a provider key**, and do not ask for one to be
+  pasted into a chat. Read keys from the environment or the app's credentials.
+- **Write down the work.** A branch, pull request, issue or milestone gets a
+  short markdown note under `docs-tracking/<area>/`: what changed, what was
+  tested and how, and what is still open.
+- **Screenshots, browser logs and other run output** go in `tmp/`, which is
+  ignored. Do not commit them and do not attach ones taken from a private app.
+
+## Reviewing and merging pull requests
+
+These steps describe how a maintainer lands a pull request. Merge, close,
+approve or push to a contributor's branch only when a maintainer has asked for
+that action; otherwise report what you found.
+
+- **Check for an existing fix first.** Before writing a fix, look through the
+  open pull requests for one that already covers it, and review that instead
+  of writing a second one.
+- **A pull request with no checks is not a green one.** Workflow runs from a
+  first-time contributor wait for a maintainer to approve them, so their pull
+  request shows no result at all until then. That hold exists because the
+  code is not yet trusted, so read the whole diff first, including tests,
+  the Rakefile, gemfiles, `bin/` and workflows. Then run its tests locally
+  with `CI=true` and no real provider keys in the environment, so cassettes
+  replay and nothing makes a live call, or say that CI has not run, before
+  calling it ready.
+- **When a dependency release turns CI red everywhere**, the failure shows on
+  every branch, including ones that did not cause it. Read the failing job's
+  log before blaming the pull request, land the fix on `main` first, then
+  bring `main` into the branches that are waiting.
+- **Expect a conflict in `CHANGELOG.md`.** Every change adds an entry at the
+  same place under `## [Unreleased]`, so two pull requests that are both fine
+  conflict there once the first is merged. To land one: merge `main` into its
+  branch, keep both sides' entries under the one `### Fixed` (or `### Added`,
+  `### Changed`) heading, confirm `CHANGELOG.md` is the only file that
+  conflicted, run the pull request's tests again, then merge with a merge
+  commit. A conflict in any other file goes back to the author.
+- **The dashboard bundle is rebuilt, never merged.** `.gitattributes` makes a
+  merge stop on `actionagent/app/assets/builds/`. Take either side, run
+  `npm run build` in `actionagent/frontend/` and commit the result; CI fails
+  when the committed bundle does not match its source. Two open pull requests
+  that both touch the frontend will always conflict there, so the second one
+  rebuilds after the first lands.
+- **A tool never runs on arguments that could not be read.** When a tool
+  call's JSON is malformed or cut off, the provider raises or returns an error
+  for that call; it does not call the tool with empty arguments, because a
+  tool whose parameters are all optional would then run unfiltered. A blank
+  payload for a tool that takes no parameters is not an error and becomes
+  `{}`. The OpenAI-family providers treat `null` the same way; the Anthropic
+  and RubyLLM providers do not yet.
+
 ## Quick Reference
 
 | What | Where |
@@ -240,6 +324,9 @@ Key points:
 See `docs/actions/delegation.md` and `lib/active_agent/concerns/delegation.rb`.
 
 ### Adding a New Provider
+
+This is for maintainers adding a mainstream provider. Community pull requests
+for new providers are not accepted; see "What this repository accepts".
 
 1. Create `lib/active_agent/providers/{service}_provider.rb` defining
    `ActiveAgent::Providers::{Service}Provider` — `gemini_provider.rb` holds

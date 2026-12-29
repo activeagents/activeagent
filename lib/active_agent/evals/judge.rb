@@ -299,7 +299,8 @@ module ActiveAgent
       end
 
       def parse_object(content)
-        json = content.to_s[/\{.*\}/m]
+        # A reasoning model's leading <think> block may hold braces of its own.
+        json = content.to_s.sub(/\A(?:\s*<think>.*?<\/think>)+/m, "")[/\{.*\}/m]
         return nil unless json
 
         parsed = JSON.parse(json)

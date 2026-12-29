@@ -203,10 +203,16 @@ module ActionAgent
     end
 
     def execute_with_ollama(task)
-      ollama_url = Rails.application.credentials.dig(:ollama, :url) || ENV["OLLAMA_URL"] || "http://localhost:11434"
-
       require "net/http"
       require "json"
+      require "active_agent/providers/ollama/cloud"
+
+      raw_url = Rails.application.credentials.dig(:ollama, :url).presence ||
+                ENV["OLLAMA_URL"].presence ||
+                ENV["OLLAMA_HOST"].presence ||
+                "http://localhost:11434"
+      normalized = ActiveAgent::Providers::Ollama::Cloud.normalize_host(raw_url) || "http://localhost:11434"
+      ollama_url = ActiveAgent::Providers::Ollama::Cloud.api_origin(normalized)
 
       uri = URI("#{ollama_url}/api/generate")
       http = Net::HTTP.new(uri.host, uri.port)
