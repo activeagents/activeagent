@@ -44,17 +44,19 @@ const PROVIDER_NAMES = { openai: 'OpenAI', anthropic: 'Anthropic', ollama: 'Olla
 //                          when the evaluations list did not say, and
 //                          undefined until known
 export default function EvaluationForm({
-  agents, agentId, judgeProvider, judgeProviderError = false, modelProviders, localRunners = [], onRefreshRunners, onCreated, onCancel,
+  agents, agentId, proposal, judgeProvider, judgeProviderError = false, modelProviders, localRunners = [], onRefreshRunners, onCreated, onCancel,
 }) {
   const [form, setForm] = useState({
-    agent_id: agentId ? String(agentId) : '', name: '', sample_size: 20,
-    criteria: RULE_CRITERIA.map((c) => c.key),
+    agent_id: String(agentId || proposal?.agent_id || ''), name: proposal?.name || '', sample_size: 20,
+    criteria: proposal ? ['response_present'] : RULE_CRITERIA.map((c) => c.key),
     containsPattern: '', llmJudgePrompt: '',
-    judgeKind: 'manual', judgeModel: '', compareModels: '', scenariosText: '',
+    judgeKind: 'manual', judgeModel: '', compareModels: '',
+    scenariosText: '',
     // The `restore` requalifyModels returned for compareModels: what each
     // bare name stood for before the scenarios were cleared.
     compareRestore: new Map(),
   });
+  const [cases, setCases] = useState(proposal?.scenarios);
   const [formError, setFormError] = useState(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [runnerId, setRunnerId] = useState('');
@@ -79,7 +81,7 @@ export default function EvaluationForm({
   // offered with each name resolving to its provider the way a scenario run
   // reads it. Without, the names select the agent's generations by the model
   // name each was recorded under, so those names are offered.
-  const hasScenarios = Boolean(form.scenariosText.trim());
+  const hasScenarios = Boolean(proposal || form.scenariosText.trim());
   const replayRunner = hasScenarios && runnerId;
   const runnerUnavailable = [replayRunner, judgeRunnerId].some(id => id && !localRunners.some(runner => runner.id === id && runner.available));
   const compareOptions = useMemo(
@@ -119,6 +121,10 @@ export default function EvaluationForm({
   const handleCreate = async (event) => {
     event.preventDefault();
     if (runnerUnavailable) return;
+    if (proposal && !agents.some(a => String(a.id) === form.agent_id)) {
+      setFormError('Select a workspace agent before saving.');
+      return;
+    }
     setIsSubmitting(true);
     setFormError(null);
     try {
@@ -127,6 +133,7 @@ export default function EvaluationForm({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           evaluation: {
+            run: proposal ? false : undefined,
             agent_id: form.agent_id,
             name: form.name,
             sample_size: form.sample_size,
@@ -136,7 +143,7 @@ export default function EvaluationForm({
             judge_model: judgeRunnerId ? judgeRunnerId + '/local' : form.judgeModel.trim() || undefined,
             compare_models: replayRunner ? [replayRunner + '/local'] : parseModelList(form.compareModels),
             criteria: form.judgeKind === 'judge_defined' ? [] : buildCriteria(),
-            scenarios_text: form.scenariosText.trim() || undefined,
+            scenarios_text: proposal ? JSON.stringify(cases) : form.scenariosText.trim() || undefined,
           },
         }),
       });
@@ -167,7 +174,7 @@ export default function EvaluationForm({
   return (
     <Card testId="new-evaluation-form">
       <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className={proposal ? "grid grid-cols-1 md:grid-cols-2 gap-4" : "grid grid-cols-1 md:grid-cols-3 gap-4"}>
           <div>
             <MicroLabel as="label" style={{ display: 'block', marginBottom: 6 }}>Agent</MicroLabel>
             <select
@@ -194,7 +201,7 @@ export default function EvaluationForm({
               style={{ ...inputStyle, width: '100%' }}
             />
           </div>
-          <div>
+          {!proposal && <div>
             <MicroLabel as="label" style={{ display: 'block', marginBottom: 6 }}>Sample size</MicroLabel>
             <input
               type="number" min="1" max="100"
@@ -202,9 +209,10 @@ export default function EvaluationForm({
               onChange={(e) => update({ sample_size: e.target.value })}
               style={{ ...inputStyle, width: '100%', fontFamily: MONO }}
             />
-          </div>
+          </div>}
         </div>
 
+        {proposal ? <ProposedCases cases={cases} onChange={setCases} /> : <>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div>
             <MicroLabel as="label" style={{ display: 'block', marginBottom: 6 }}>KPI definition</MicroLabel>
@@ -319,11 +327,13 @@ export default function EvaluationForm({
           </>
         )}
 
+        </>}
+
         {formError && <div style={{ fontSize: 13, color: 'var(--color-error-text)' }}>{formError}</div>}
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <Button variant="primary" type="submit" disabled={isSubmitting || Boolean(runnerUnavailable)}>
-            {isSubmitting ? (form.scenariosText.trim() ? 'Creating & starting run…' : 'Creating & running…') : 'Create & Run'}
+            {proposal ? (isSubmitting ? 'Saving…' : 'Save evaluation') : isSubmitting ? (form.scenariosText.trim() ? 'Creating & starting run…' : 'Creating & running…') : 'Create & Run'}
           </Button>
           {onCancel && <Button onClick={onCancel}>Cancel</Button>}
         </div>
@@ -360,4 +370,29 @@ function useRecordedModels(agentId) {
   }, [agentId]);
 
   return models;
+}
+
+// Edit each generated value as text, preserving commas, pipes and regexes
+// in expectations when the scenario list is serialized for the shared API.
+function ProposedCases({ cases, onChange }) {
+  const update = (i, patch) => onChange(cases.map((item, index) => index === i ? { ...item, ...patch } : item));
+  return <>
+    {cases.map((item, i) => (
+      <fieldset key={i} style={{ borderTop: '1px solid var(--color-border)', minWidth: 0, paddingTop: 12, display: 'grid', gap: 8 }}>
+        <MicroLabel>Case {i + 1}</MicroLabel>
+        <textarea required aria-label={`Prompt ${i + 1}`} value={item.prompt} rows={2}
+          onChange={event => update(i, { prompt: event.target.value })} style={inputStyle} />
+        {Object.entries({ contains: 'Expect', not_contains: 'Exclude', tools: 'Tool' }).map(([field, label]) =>
+          item[field]?.map((value, j) => (
+            <label key={field + j} style={{ display: 'grid', gridTemplateColumns: '64px minmax(0,1fr)', alignItems: 'center', fontSize: 13 }}>
+              {label}
+              <input required style={inputStyle} value={value} onChange={event => update(i, {
+                [field]: item[field].map((text, n) => n === j ? event.target.value : text),
+              })} />
+            </label>
+          )))}
+      </fieldset>
+    ))}
+    <span style={hintStyle}>Each case also checks for a response. Review the prompts and checks before saving.</span>
+  </>;
 }
