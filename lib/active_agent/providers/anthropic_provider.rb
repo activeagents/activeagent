@@ -264,10 +264,7 @@ module ActiveAgent
           # Completion, tool loop included, runs from stream_finished! once
           # the stream has drained, so each turn's tool calls run once.
           self.stream_completion_pending = true if message_stack.last[:stop_reason]
-        when :ping
-          # No-Op Keep Awake
-        when :overloaded_error
-        # TODO: https://docs.claude.com/en/docs/build-with-claude/streaming#error-events
+        when :ping # No-Op Keep Awake
 
         # Higher-level convenience events from anthropic gem's MessageStream
         when :text, :input_json, :citation, :thinking, :signature
@@ -335,7 +332,7 @@ module ActiveAgent
         api_response_hash = api_response ? Anthropic::Transforms.gem_to_hash(api_response) : nil
 
         common_response = super(api_response_hash)
-        return common_response if common_response.awaiting_input?
+        return common_response if common_response.awaiting_input? || !common_response.success?
 
         # If we failed to get the expected well formed JSON Object Response, recursively try again
         if request.response_format&.dig(:type) == "json_object" && common_response.message.parsed_json.nil? && json_format_retry_count > 0

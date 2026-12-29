@@ -143,6 +143,20 @@ module ActiveAgent
             assert_equal "John", result[:first_name]
             assert_equal "Doe", result[:last_name]
           end
+
+          test "parsed_json skips a leading think block that contains braces" do
+            content = "<think>\nThe user wants {name}.\n</think>\n\n{\"firstName\": \"John\"}"
+            assistant_message = ActiveAgent::Providers::Common::Messages::Assistant.new(content: content)
+
+            assert_equal({ first_name: "John" }, assistant_message.parsed_json)
+          end
+
+          test "parsed_json keeps think tags that are part of the JSON" do
+            content = '{"note": "<think>a</think>"}'
+            assistant_message = ActiveAgent::Providers::Common::Messages::Assistant.new(content: content)
+
+            assert_equal "<think>a</think>", assistant_message.parsed_json[:note]
+          end
         end
       end
     end

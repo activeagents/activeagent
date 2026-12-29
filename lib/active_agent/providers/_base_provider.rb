@@ -344,6 +344,8 @@ module ActiveAgent
           raw_response
         end
 
+        return failed_prompt_response if handled_error
+
         # A stream that deferred its completion has already run
         # process_prompt_finished (including any tool-call recursion) from
         # stream_finished!, and holds the response it produced. Calling it a
@@ -368,7 +370,26 @@ module ActiveAgent
           raw_response
         end
 
+        return failed_embed_response if handled_error
+
         process_embed_finished(api_response)
+      end
+
+      # Ends a generation whose error a rescue_from handler took. The failed
+      # turn is dropped: its message may be cut short, and its tool calls must
+      # not run.
+      #
+      # @return [Common::PromptResponse]
+      def failed_prompt_response
+        self.message_stack = []
+        broadcast_stream_close
+
+        build_prompt_response(nil, error: handled_error)
+      end
+
+      # @return [Common::EmbedResponse]
+      def failed_embed_response
+        Common::EmbedResponse.new(context:, raw_request: embed_request_type.serialize(request), data: [], error: handled_error)
       end
 
       # Prepares request for next iteration in multi-turn conversation.
