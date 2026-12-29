@@ -399,4 +399,76 @@ class ActiveAgentEvalsCatalogTest < ActiveSupport::TestCase
       assert_match message, error.message
     end
   end
+
+  test "forbidden tools and tool arguments survive the canonical document" do
+    document = <<~YAML
+      catalog: support
+      products:
+        - key: triage
+          sets:
+            - key: smoke
+              scenarios:
+                - key: order_lookup
+                  prompt: Where is order ABC-123?
+                  expect:
+                    tools: [lookup_order]
+                    not_tools: [cancel_order]
+                    tool_arguments:
+                      lookup_order: { number: ABC-123, include: { includes: tracking } }
+                  owner: an extension field
+    YAML
+    parsed = ActiveAgent::Evals::Catalog.parse(document)
+    scenario = parsed.set(:triage, :smoke).scenarios.first
+    reparsed = ActiveAgent::Evals::Catalog.parse(parsed.to_yaml)
+
+    assert_equal %w[cancel_order], scenario.forbidden_tools
+    assert_equal({ "lookup_order" => { "number" => "ABC-123", "include" => { "includes" => "tracking" } } }, scenario.expected_tool_arguments)
+    assert_equal({ "owner" => "an extension field" }, scenario.metadata)
+    assert_equal parsed.to_h, reparsed.to_h
+    assert_equal parsed.digest, reparsed.digest
+    assert_equal scenario.expectations, reparsed.set(:triage, :smoke).scenarios.first.expectations
+  end
+
+  test "forbidden tools and tool arguments beside a scenario's tools are expectations, not extension fields" do
+    document = <<~YAML
+      catalog: support
+      products:
+        - key: triage
+          sets:
+            - key: smoke
+              scenarios:
+                - key: order_lookup
+                  prompt: Where is order ABC-123?
+                  tools: [lookup_order]
+                  not_tools: [cancel_order]
+                  tool_arguments:
+                    lookup_order: { number: ABC-123 }
+    YAML
+    parsed = ActiveAgent::Evals::Catalog.parse(document)
+    scenario = parsed.set(:triage, :smoke).scenarios.first
+    canonical = YAML.safe_load(parsed.to_yaml).dig("products", 0, "sets", 0, "scenarios", 0)
+
+    assert_equal %w[cancel_order], scenario.forbidden_tools
+    assert_equal({ "lookup_order" => { "number" => "ABC-123" } }, scenario.expected_tool_arguments)
+    assert_equal({}, scenario.metadata)
+    assert_equal scenario.expectations, canonical["expect"]
+    assert_not canonical.key?("not_tools")
+  end
+
+  test "refuses a scenario's malformed or doubled expectations as an invalid document, naming the scenario" do
+    document = lambda do |scenario|
+      { "catalog" => "c", "products" => [ { "key" => "support", "sets" => [ { "key" => "orders", "scenarios" => [ scenario ] } ] } ] }.to_yaml
+    end
+
+    error = assert_raises(ActiveAgent::Evals::Catalog::InvalidDocument) do
+      ActiveAgent::Evals::Catalog.parse(document.call("key" => "orders_1", "prompt" => "Where is it?", "expect" => { "tool_arguments" => { "lookup_order" => "ABC" } }))
+    end
+    assert_equal 'scenario "orders_1" of set "orders" of product "support": tool_arguments must map each tool name to a hash of argument expectations',
+                 error.message
+
+    error = assert_raises(ActiveAgent::Evals::Catalog::InvalidDocument) do
+      ActiveAgent::Evals::Catalog.parse(document.call("key" => "orders_2", "prompt" => "Where is it?", "not_tools" => [ "a" ], "expect" => { "not_tools" => [ "b" ] }))
+    end
+    assert_match(/\Ascenario "orders_2" of set "orders" of product "support": not_tools is given both/, error.message)
+  end
 end

@@ -40,7 +40,7 @@ test('a scenario form round-trips a scenario into the request body', () => {
   assert.deepEqual(scenarioPayload(form), {
     scenario: {
       key: 'refund', prompt: 'Refund A-17', notes: 'Checks the order.',
-      expect: { tools: ['lookup_order', 'refund_order'], contains: ['refunded'], not_contains: ['sorry'] },
+      expect: { tools: ['lookup_order', 'refund_order'], contains: ['refunded'], not_contains: ['sorry'], not_tools: [] },
       tags: ['billing'], production_only: false, enabled: false,
     },
   });
@@ -49,10 +49,27 @@ test('a scenario form round-trips a scenario into the request body', () => {
   assert.equal(scenarioFormProblem(form), null);
 });
 
+test('the scenario form edits forbidden tools and leaves tool arguments to the server', () => {
+  const form = scenarioForm({
+    key: 'k1', prompt: 'Close my account',
+    expectations: { tools: ['lookup'], not_tools: ['delete_all', 'close'], tool_arguments: { lookup: { id: 5 } } },
+  });
+  assert.equal(form.notTools, 'delete_all, close');
+  assert.deepEqual(scenarioPayload(form).scenario.expect, {
+    tools: ['lookup'], contains: [], not_contains: [], not_tools: ['delete_all', 'close'],
+  });
+  assert.deepEqual(scenarioPayload({ ...form, notTools: '' }).scenario.expect.not_tools, []);
+  assert.equal(scenarioForm({}).notTools, '');
+});
+
 test('lists, expectations and selections', () => {
   assert.deepEqual(splitList('a, b\nc,,a'), ['a', 'b', 'c']);
   assert.equal(expectationText({ tools: ['x'], contains: ['y'], not_contains: ['z'] }), 'tools x · contains y · never z');
   assert.equal(expectationText({}), '');
+  assert.equal(
+    expectationText({ tools: ['x'], not_tools: ['d', 'e'], tool_arguments: { x: { id: 5 }, y: {} } }),
+    'tools x · never calls d, e · arguments of x, y',
+  );
   assert.deepEqual(toggleId([1, 2], 2), [1]);
   assert.deepEqual(toggleId([1], 3), [1, 3]);
 });

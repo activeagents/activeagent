@@ -31,8 +31,10 @@ export function averageAnswerCost(stats) {
 export const FAULT_TITLES = {
   run_error: 'The replay hit an error before the agent answered',
   tool_error: 'A tool returned an error',
+  forbidden_tool_called: 'The agent used a tool it should not have',
   missing_capability: 'The agent has no way to do what was asked',
   expected_tool_not_called: 'The agent skipped a tool it was expected to use',
+  tool_arguments_mismatch: 'The agent called a tool with the wrong arguments',
   ungrounded_answer: 'The agent answered without checking',
   forbidden_content: 'The answer said something it should not',
   missing_content: 'The answer left out something it needed to say',
@@ -44,8 +46,10 @@ export const FAULT_TITLES = {
 export const FAULT_PILLS = {
   run_error: 'error',
   tool_error: 'tool error',
+  forbidden_tool_called: 'forbidden tool',
   missing_capability: 'could not do it',
   expected_tool_not_called: 'skipped a tool',
+  tool_arguments_mismatch: 'wrong arguments',
   ungrounded_answer: 'did not check',
   forbidden_content: 'said too much',
   missing_content: 'left something out',
@@ -74,8 +78,13 @@ export const passNeeds = (scenario, { threshold = PASS_THRESHOLD } = {}) => {
   const tools = list(expectations.tools);
   const contains = list(expectations.contains);
   const notContains = list(expectations.not_contains);
+  // The tools a tool_arguments expectation names.
+  const toolArguments = expectations.tool_arguments;
+  const withArguments = toolArguments && typeof toolArguments === 'object' && !Array.isArray(toolArguments) ? Object.keys(toolArguments) : [];
   const clauses = [
     { lead: 'a call to', values: tools, conjunction: 'or' },
+    { lead: 'the expected arguments to', values: withArguments, conjunction: 'and' },
+    { lead: 'no call to', values: list(expectations.not_tools), conjunction: 'or' },
     { lead: 'a reply that mentions', values: contains, conjunction: 'and' },
     { lead: 'no mention of', values: notContains, conjunction: 'or' },
   ].filter((clause) => clause.values.length);

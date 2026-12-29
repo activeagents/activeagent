@@ -277,4 +277,17 @@ class EvalsTestHelperTest < ActiveSupport::TestCase
       assert_match(%r{No evals found: test/evals/nope_test\.rb}, err)
     end
   end
+
+  test "assert_eval_passes takes forbidden tools and tool arguments" do
+    result = assert_eval_passes order_replay, expect: { not_tools: %w[run_sql], tool_arguments: { lookup_order: { number: { matches: "^ABC-\\d+$" } } } }
+
+    assert_equal 1.0, result.scores["forbidden_tools"]
+    assert_equal 1.0, result.scores["expected_tool_arguments"]
+
+    message = failure_message { assert_eval_passes order_replay, expect: { not_tools: %w[lookup_order] } }
+    assert_match(/\AEval failed: forbidden_tool_called — /, message)
+
+    message = failure_message { assert_eval_passes order_replay, expect: { tool_arguments: { lookup_order: { number: "ZZZ-1" } } } }
+    assert_match(/\AEval failed: tool_arguments_mismatch — /, message)
+  end
 end

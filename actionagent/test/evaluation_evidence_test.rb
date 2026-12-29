@@ -147,6 +147,11 @@ class ActionAgentEvaluationEvidenceTest < ActiveSupport::TestCase
     assert_equal "expectation_scores_recorded", card[:check_strength]
     assert_includes card[:caveats], ActionAgent::EvaluationEvidence::RUBRIC_CAVEAT
 
+    [ { "forbidden_tools" => 1.0 }, { "expected_tool_arguments" => 1.0, "tools_succeeded" => 1.0 } ].each do |scores|
+      record_result(scores: scores)
+      assert_equal "expectation_scores_recorded", @evidence.find_demo_candidates[:cards].sole[:check_strength], scores.keys.inspect
+    end
+
     record_result(scores: { "custom_quality" => 1.0 })
     assert_equal "unknown_rubric", @evidence.find_demo_candidates[:cards].sole[:check_strength]
   end

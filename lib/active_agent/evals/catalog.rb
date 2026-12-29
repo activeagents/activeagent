@@ -358,6 +358,11 @@ module ActiveAgent
           scenarios: set["scenarios"].each_with_index.map do |entry, index|
             Scenario.from_hash(entry.merge("position" => index), group: set["key"], group_name: set["name"].presence || set["key"],
               metadata: entry.except(*SCENARIO_KEYS))
+          rescue ArgumentError => e
+            # A scenario's expectations are refused as the rest of the
+            # document is, naming the scenario.
+            raise InvalidDocument, "scenario #{entry['key'].inspect} of set #{set['key'].inspect} " \
+                                   "of product #{product_key.inspect}: #{e.message}"
           end
         )
       end

@@ -170,7 +170,10 @@ class EvalsScorerTest < ActiveSupport::TestCase
     assert met.call("quality" => 0.0, "expected_tools" => 1.0, "tools_succeeded" => 1.0)
     assert_not met.call("expected_content" => 0.5)
     assert_not met.call("forbidden_content" => 0.0)
-    assert_equal %w[expected_tools expected_content forbidden_content tools_succeeded], ActiveAgent::Evals::Scorer::EXPECTATION_KEYS
+    assert_not met.call("forbidden_tools" => 0.0)
+    assert_not met.call("expected_tool_arguments" => 0.5)
+    assert_equal %w[expected_tools expected_content forbidden_content tools_succeeded forbidden_tools expected_tool_arguments],
+                 ActiveAgent::Evals::Scorer::EXPECTATION_KEYS
   end
 
   def test_scores_keep_their_key_order_whether_or_not_failed_expectations_are_judged
@@ -200,5 +203,142 @@ class EvalsScorerTest < ActiveSupport::TestCase
 
   def test_a_pathological_regex_times_out_instead_of_stalling_the_evaluation
     assert_not ActiveAgent::Evals::Scorer.matches_pattern?("#{'a' * 40}!", "(a+)+\\1$")
+  end
+
+  # --- forbidden tools and tool arguments ---------------------------------------
+
+  def expectation_scores(task, **replay_attributes)
+    scorer(criteria: []).score(task, replay(**replay_attributes))
+  end
+
+  def test_a_scenario_in_the_old_format_scores_the_keys_it_always_did
+    task = scenario(tools: [ "find_tickets" ], contains: [ "Alice" ], not_contains: [ "Bob" ])
+
+    assert_equal %w[expected_tools expected_content forbidden_content tools_succeeded],
+                 expectation_scores(task, tool_calls: [ { "name" => "find_tickets", "arguments" => { "status" => "open" } } ]).keys
+    assert_equal({}, expectation_scores(scenario))
+  end
+
+  def test_a_forbidden_tool_scores_zero_when_called_and_one_when_not
+    task = scenario(not_tools: %w[delete_ticket close_ticket])
+
+    assert_equal 0.0, expectation_scores(task, tool_calls: [ { "name" => "find_tickets" }, { "name" => "close_ticket" } ])["forbidden_tools"]
+    assert_equal 1.0, expectation_scores(task, tool_calls: [ { "name" => "find_tickets" } ])["forbidden_tools"]
+    assert_equal 1.0, expectation_scores(task, tool_calls: [])["forbidden_tools"], "answering without a tool keeps to the rule"
+  end
+
+  def test_a_forbidden_tool_that_errored_was_still_called
+    scores = expectation_scores(scenario(not_tools: [ "delete_ticket" ]), tool_calls: [ { "name" => "delete_ticket", "error" => true } ])
+
+    assert_equal 0.0, scores["forbidden_tools"]
+    assert_equal 0.0, scores["tools_succeeded"]
+  end
+
+  def test_tool_arguments_score_one_when_a_call_was_made_with_them
+    task = scenario(tool_arguments: { "find_tickets" => { "status" => "open", "assignee" => { "matches" => "^ali" } } })
+
+    assert_equal 1.0, expectation_scores(task, tool_calls: [ { "name" => "find_tickets", "arguments" => { "status" => "open", "assignee" => "Alice", "limit" => 5 } } ])["expected_tool_arguments"]
+    assert_equal 0.0, expectation_scores(task, tool_calls: [ { "name" => "find_tickets", "arguments" => { "status" => "closed", "assignee" => "Alice" } } ])["expected_tool_arguments"]
+    assert_equal 0.0, expectation_scores(task, tool_calls: [ { "name" => "find_tickets" } ])["expected_tool_arguments"], "a call recorded without arguments"
+  end
+
+  def test_tool_arguments_score_zero_when_the_tool_was_never_called
+    task = scenario(tool_arguments: { "find_tickets" => { "status" => "open" } })
+
+    assert_equal 0.0, expectation_scores(task, tool_calls: [])["expected_tool_arguments"]
+    assert_equal 0.0, expectation_scores(task, tool_calls: [ { "name" => "count_tickets", "arguments" => { "status" => "open" } } ])["expected_tool_arguments"],
+                 "the right arguments to another tool do not count"
+  end
+
+  def test_any_one_of_several_calls_to_a_tool_may_carry_the_arguments
+    task = scenario(tool_arguments: { "find_tickets" => { "status" => "open", "page" => 2 } })
+    calls = [
+      { "name" => "find_tickets", "arguments" => { "status" => "open", "page" => 1 } },
+      { "name" => "find_tickets", "arguments" => { "status" => "open", "page" => 2 } },
+      { "name" => "find_tickets", "arguments" => { "status" => "closed", "page" => 2 } }
+    ]
+
+    assert_equal 1.0, expectation_scores(task, tool_calls: calls)["expected_tool_arguments"]
+    assert_equal 0.0, expectation_scores(task, tool_calls: calls.values_at(0, 2))["expected_tool_arguments"],
+                 "the arguments must all be on one call"
+  end
+
+  def test_tool_arguments_are_scored_as_the_share_of_tools_called_with_them
+    task = scenario(tool_arguments: { "find_tickets" => { "status" => "open" }, "assign_ticket" => { "id" => 7 }, "notify" => {} })
+    calls = [ { "name" => "find_tickets", "arguments" => { "status" => "open" } }, { "name" => "assign_ticket", "arguments" => { "id" => 8 } } ]
+
+    assert_equal 0.333, expectation_scores(task, tool_calls: calls)["expected_tool_arguments"]
+    assert_equal 0.667, expectation_scores(task, tool_calls: calls + [ { "name" => "notify" } ])["expected_tool_arguments"],
+                 "an empty expectation is met by any call to the tool"
+  end
+
+  def test_a_call_that_errored_still_carried_its_arguments
+    task = scenario(tool_arguments: { "find_tickets" => { "status" => "open" } })
+    scores = expectation_scores(task, tool_calls: [ { "name" => "find_tickets", "arguments" => { "status" => "open" }, "error" => true } ])
+
+    assert_equal 1.0, scores["expected_tool_arguments"]
+    assert_equal 0.0, scores["tools_succeeded"], "whether the call worked is tools_succeeded's to say"
+  end
+
+  def test_an_invalid_regex_in_tool_arguments_is_a_mismatch_not_an_error
+    task = scenario(tool_arguments: { "find_tickets" => { "query" => { "matches" => "re(fund" } } })
+
+    assert_equal 0.0, expectation_scores(task, tool_calls: [ { "name" => "find_tickets", "arguments" => { "query" => "refund" } } ])["expected_tool_arguments"]
+    assert_equal 1.0, expectation_scores(task, tool_calls: [ { "name" => "find_tickets", "arguments" => { "query" => "a re(fund" } } ])["expected_tool_arguments"]
+  end
+
+  def test_nested_and_array_arguments_are_scored
+    task = scenario(tool_arguments: { "create_order" => { "customer" => { "id" => 7 }, "items" => { "min_size" => 2, "includes" => { "sku" => "A-1" } } } })
+    order = { "customer" => { "id" => 7, "name" => "Alice" }, "items" => [ { "sku" => "B-7" }, { "sku" => "A-1" } ] }
+
+    assert_equal 1.0, expectation_scores(task, tool_calls: [ { "name" => "create_order", "arguments" => order } ])["expected_tool_arguments"]
+    assert_equal 0.0, expectation_scores(task, tool_calls: [ { "name" => "create_order", "arguments" => order.merge("items" => [ { "sku" => "A-1" } ]) } ])["expected_tool_arguments"]
+    assert_equal 0.0, expectation_scores(task, tool_calls: [ { "name" => "create_order", "arguments" => order.merge("customer" => { "id" => 8 }) } ])["expected_tool_arguments"]
+  end
+
+  def test_a_wrong_tool_is_not_credited_when_the_tool_is_expected_only_through_its_arguments
+    task = scenario(tool_arguments: { "find_tickets" => { "status" => "open" } })
+    wrong = expectation_scores(task, tool_calls: [ { "name" => "fetch_url" } ])
+    nothing = expectation_scores(task, tool_calls: [])
+
+    assert_equal({ "expected_tool_arguments" => 0.0 }, wrong)
+    assert_equal wrong, nothing, "calling another tool scores as calling nothing"
+  end
+
+  def test_a_tool_expected_through_its_arguments_is_credited_when_it_succeeds
+    task = scenario(tools: [ "count_tickets" ], tool_arguments: { "find_tickets" => { "status" => "open" } })
+    scores = expectation_scores(task, tool_calls: [ { "name" => "find_tickets", "arguments" => { "status" => "closed" } } ])
+
+    assert_equal({ "expected_tools" => 0.0, "tools_succeeded" => 1.0, "expected_tool_arguments" => 0.0 }, scores)
+  end
+
+  def test_an_argument_named_like_an_operator_is_scored_by_its_name
+    notify = scenario(tool_arguments: { "notify" => { "present" => true } })
+    search = scenario(tool_arguments: { "search" => { "matches" => "invoice" } })
+
+    assert_equal 0.0, expectation_scores(notify, tool_calls: [ { "name" => "notify", "arguments" => { "channel" => "email" } } ])["expected_tool_arguments"]
+    assert_equal 1.0, expectation_scores(search, tool_calls: [ { "name" => "search", "arguments" => { "matches" => "invoice" } } ])["expected_tool_arguments"]
+  end
+
+  def test_the_argument_patterns_of_one_replay_share_a_single_timeout
+    task = scenario(tool_arguments: { "find_tickets" => { "ids" => { "includes" => { "matches" => "(a+)+\\1$" } } } })
+    calls = Array.new(2) { { "name" => "find_tickets", "arguments" => { "ids" => [ "#{'a' * 40}!" ] * 3 } } }
+    started = Process.clock_gettime(Process::CLOCK_MONOTONIC)
+
+    assert_equal 0.0, expectation_scores(task, tool_calls: calls)["expected_tool_arguments"]
+    assert_operator Process.clock_gettime(Process::CLOCK_MONOTONIC) - started, :<, 2.5, "six elements, one timeout"
+  end
+
+  def test_the_new_scores_follow_the_existing_ones_and_gate_the_judge
+    task = scenario(tools: [ "find_tickets" ], not_tools: [ "delete_ticket" ], tool_arguments: { "find_tickets" => { "status" => "open" } })
+    calls = Hash.new(0)
+    gated = judged_scorer(calls, judge_failed_expectations: false)
+    wrong = gated.score(task, replay(tool_calls: [ { "name" => "find_tickets", "arguments" => { "status" => "closed" } }, { "name" => "delete_ticket" } ]))
+    right = gated.score(task, replay(tool_calls: [ { "name" => "find_tickets", "arguments" => { "status" => "open" } } ]))
+
+    assert_equal %w[quality expected_tools tools_succeeded forbidden_tools expected_tool_arguments], wrong.keys
+    assert_nil wrong["quality"], "a replay that broke a tool expectation is not sent to the judge"
+    assert_equal 0.9, right["quality"]
+    assert_equal({ "score_criterion" => 1 }, calls)
   end
 end

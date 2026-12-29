@@ -74,7 +74,8 @@ module ActionAgent
       end
 
       # POST /api/scenario_catalogs/:id/sets/:set_id/scenarios
-      # { scenario: { key, prompt, notes, expect: { tools, contains, not_contains }, tags, production_only, enabled } }
+      # { scenario: { key, prompt, notes, expect: { tools, contains, not_contains, not_tools, tool_arguments },
+      #               tags, production_only, enabled } }
       def create_scenario
         set = find_set
         attributes = scenario_attributes
@@ -90,7 +91,8 @@ module ActionAgent
       # PATCH /api/scenario_catalogs/:id/sets/:set_id/scenarios/:scenario_id
       def update_scenario
         scenario = find_set.scenarios.find(params[:scenario_id])
-        change { scenario.update!(scenario_attributes.except(*blank_identity(scenario_attributes))) }
+        attributes = scenario_attributes(scenario.expectations)
+        change { scenario.update!(attributes.except(*blank_identity(attributes))) }
         render json: { scenario: scenario.reload.summary, catalog: full }
       end
 
@@ -164,18 +166,36 @@ module ActionAgent
         attributes
       end
 
-      def scenario_attributes
+      # +stored+ is the expectations of the scenario being edited. An
+      # `expect` replaces `tools`, `contains` and `not_contains` whether or
+      # not it names them, and `not_tools` and `tool_arguments` only when it
+      # names them.
+      def scenario_attributes(stored = {})
         source = params.require(:scenario)
         attributes = source.permit(:key, :prompt, :notes, :production_only, :enabled).to_h.symbolize_keys
         expect = source[:expect] || source[:expectations]
-        if expect.respond_to?(:permit)
-          attributes[:expectations] = Exploration::EXPECTATION_KEYS.each_with_object({}) do |name, hash|
-            values = Array(expect[name]).flat_map { |value| value.to_s.split(",") }.map(&:strip).reject(&:blank?)
-            hash[name] = values if values.any?
-          end
-        end
+        attributes[:expectations] = scenario_expectations(expect, stored) if expect.respond_to?(:permit)
         attributes[:tags] = Array(source[:tags]).flat_map { |tag| tag.to_s.split(",") }.map(&:strip).reject(&:blank?) if source.key?(:tags)
         attributes
+      end
+
+      def scenario_expectations(expect, stored)
+        lists = Exploration::EXPECTATION_KEYS + ([ "not_tools" ] & expect.keys)
+        expectations = lists.index_with do |name|
+          Array(expect[name]).flat_map { |value| value.to_s.split(",") }.map(&:strip).reject(&:blank?)
+        end
+        if expect.key?("tool_arguments")
+          sent = expect["tool_arguments"]
+          expectations["tool_arguments"] = scenario_tool_arguments(sent.respond_to?(:to_unsafe_h) ? sent.to_unsafe_h : sent)
+        end
+        merged = stored.slice("not_tools", "tool_arguments").merge(expectations)
+        %w[tools contains not_contains not_tools tool_arguments].index_with { |name| merged[name] }.compact_blank
+      end
+
+      def scenario_tool_arguments(value)
+        ActiveAgent::Evals::Scenario.tool_arguments(value)
+      rescue ArgumentError => error
+        raise ActiveAgent::Evals::Catalog::InvalidDocument, error.message
       end
 
       # An update leaves the key and prompt alone when they arrive blank,

@@ -20,8 +20,10 @@ module ActiveAgent
       FAULT_TITLES = {
         "run_error" => "The replay hit an error before the agent answered",
         "tool_error" => "A tool returned an error",
+        "forbidden_tool_called" => "The agent used a tool it should not have",
         "missing_capability" => "The agent has no way to do what was asked",
         "expected_tool_not_called" => "The agent skipped a tool it was expected to use",
+        "tool_arguments_mismatch" => "The agent called a tool with the wrong arguments",
         "ungrounded_answer" => "The agent answered without checking",
         "forbidden_content" => "The answer said something it should not",
         "missing_content" => "The answer left out something it needed to say",
@@ -33,8 +35,10 @@ module ActiveAgent
       FAULT_PILLS = {
         "run_error" => "error",
         "tool_error" => "tool error",
+        "forbidden_tool_called" => "forbidden tool",
         "missing_capability" => "could not do it",
         "expected_tool_not_called" => "skipped a tool",
+        "tool_arguments_mismatch" => "wrong arguments",
         "ungrounded_answer" => "did not check",
         "forbidden_content" => "said too much",
         "missing_content" => "left something out",
@@ -72,6 +76,8 @@ module ActiveAgent
         expectations = (expectations || {}).to_h.transform_keys(&:to_s)
         clauses = [
           [ "a call to", list(expectations["tools"]), "or" ],
+          [ "the expected arguments to", tool_names(expectations["tool_arguments"]), "and" ],
+          [ "no call to", list(expectations["not_tools"]), "or" ],
           [ "a reply that mentions", list(expectations["contains"]), "and" ],
           [ "no mention of", list(expectations["not_contains"]), "or" ]
         ].reject { |_lead, values, _conjunction| values.empty? }
@@ -88,6 +94,11 @@ module ActiveAgent
           end
         end
         parts
+      end
+
+      # The tools a `tool_arguments` expectation names.
+      def tool_names(tool_arguments)
+        tool_arguments.is_a?(Hash) ? tool_arguments.keys.map(&:to_s) : []
       end
 
       def pass_needs_text(expectations, threshold: DEFAULT_THRESHOLD)

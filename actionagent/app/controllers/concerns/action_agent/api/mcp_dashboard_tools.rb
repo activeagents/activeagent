@@ -103,6 +103,12 @@ module ActionAgent
               group: { type: "string", description: "The group of related scenarios this one belongs to" },
               notes: { type: "string", description: "What a good answer does: the judge grades the answer against it" },
               tools: { type: "array", items: { type: "string" }, description: "A passing answer calls at least one of these tools" },
+              not_tools: { type: "array", items: { type: "string" }, description: "A passing answer calls none of these tools" },
+              tool_arguments: {
+                type: "object",
+                description: "Tool name => what the arguments of a call to it must be: each argument as its exact value, " \
+                             "or as operators (matches, present, min_size, max_size, includes, equals)"
+              },
               contains: { type: "array", items: { type: "string" }, description: "Patterns the answer must contain" },
               not_contains: { type: "array", items: { type: "string" }, description: "Patterns the answer must not contain" }
             },
@@ -112,7 +118,8 @@ module ActionAgent
         scenarios_text: {
           type: "string",
           description: "Scenarios as text: one message per line, `# Heading` lines starting a group, and " \
-                       "`| tools: a, b | contains: x | not_contains: y | notes: n | key: k` options after a line; or a " \
+                       "`| tools: a, b | not_tools: c | contains: x | not_contains: y | tool_arguments: {\"a\":{\"id\":5}} | notes: n | key: k` " \
+                       "options after a line; or a " \
                        "JSON array, or a YAML or JSON suite document with groups"
         },
         include_production_only: {

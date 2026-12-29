@@ -179,9 +179,10 @@ module ActiveAgent
       # Whether the judge is asked about a replay with these scores: always by
       # default, or only when it met every expectation of its scenario. A
       # replay that did not already carries one of the faults Diagnosis
-      # assigns ahead of low_quality (tool_error, missing_capability,
-      # expected_tool_not_called, ungrounded_answer, forbidden_content or
-      # missing_content), so its status is failed whatever the judge would say.
+      # assigns ahead of low_quality (tool_error, forbidden_tool_called,
+      # missing_capability, expected_tool_not_called, tool_arguments_mismatch,
+      # ungrounded_answer, forbidden_content or missing_content), so its
+      # status is failed whatever the judge would say.
       def judge_answer?(scores)
         @judge_failed_expectations || Scorer.expectations_met?(scores)
       end

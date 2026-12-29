@@ -110,7 +110,8 @@ module ActiveAgent
       # Scores the replay as a dashboard run would and fails with the fault
       # and the recommendation. Returns the Result.
       #
-      # @param expect [Hash] the scenario's expectations: `tools:`, `contains:`, `not_contains:`
+      # @param expect [Hash] the scenario's expectations: `tools:`, `contains:`, `not_contains:`,
+      #   `not_tools:`, `tool_arguments:`
       # @param prompt [String, nil] what the user asked; defaults to the prompt the replay recorded
       # @param criteria [Array<Hash>] Scorer criteria
       # @param judge [Judge, nil]

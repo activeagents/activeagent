@@ -28,5 +28,30 @@
       "expectations": {}
     },
     "line": "Cancel my subscription | notes: Asks which plan / says how to cancel | key: x12_30"
+  },
+  {
+    "entry": {
+      "key": "greeting_1",
+      "prompt": "Hello!",
+      "group": "Greetings",
+      "notes": null,
+      "expectations": { "not_tools": ["lookup_order", "cancel_order"] }
+    },
+    "line": "Hello! | not_tools: lookup_order, cancel_order | key: greeting_1"
+  },
+  {
+    "entry": {
+      "key": "orders_7",
+      "prompt": "Where is order A-17?",
+      "group": "Orders",
+      "notes": "Names the carrier.",
+      "expectations": {
+        "tools": ["lookup_order"],
+        "not_tools": ["cancel_order"],
+        "contains": ["A-17"],
+        "tool_arguments": { "lookup_order": { "number": "A-17", "include": { "includes": "tracking" }, "note": "a | b" } }
+      }
+    },
+    "line": "Where is order A-17? | tools: lookup_order | not_tools: cancel_order | contains: A-17 | tool_arguments: {\"lookup_order\":{\"number\":\"A-17\",\"include\":{\"includes\":\"tracking\"},\"note\":\"a \\u007c b\"}} | notes: Names the carrier. | key: orders_7"
   }
 ]
