@@ -1132,11 +1132,13 @@ agent's own authorization callbacks decide against the same person. A
 boundary violation (an undeclared filter, an id the caller cannot see) comes
 back as a tool result with `isError`, the shape an agent's model would get;
 a refusal raised by the host's scope or by an agent answers as a JSON-RPC
-error (`-32003`), never as an empty, confident result. Direct reads run no
-generation, so neither `execution_enabled` nor the execution quota applies to
-them. Set `ActionAgent.mcp_schema_tools = false` to keep schema tools
-reachable only through agents. `agent://<slug>` resources return each
-agent's live scorecard.
+error (`-32003`), never as an empty, confident result. A refusal is
+`ActiveAgent::NotAuthorized` or an error named with `denies_with`: on the
+agent's own class for a run that executes it, on `ApplicationAgent` for a
+direct read. Direct reads run no generation, so neither `execution_enabled`
+nor the execution quota applies to them. Set
+`ActionAgent.mcp_schema_tools = false` to keep schema tools reachable only
+through agents. `agent://<slug>` resources return each agent's live scorecard.
 
 ### Evaluations and telemetry from your coding harness
 

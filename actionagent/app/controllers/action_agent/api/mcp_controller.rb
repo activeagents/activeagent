@@ -159,14 +159,17 @@ module ActionAgent
 
       # Whether the run ended because the agent refused this caller, rather
       # than because something broke. Matched on the error class the
-      # framework raises (and the ones a host names with `denies_with`), not
-      # on the message.
+      # framework raises, or one the class the run executed names with
+      # `denies_with` (a subclass counts too), not on the message.
       def run_refused?(run)
         klass = run.output_metadata.is_a?(Hash) ? run.output_metadata["error_class"] : nil
         return false if klass.blank?
 
-        klass.to_s == "ActiveAgent::NotAuthorized" ||
-          ActiveAgent::Base.authorization_errors.any? { |error| error.name == klass.to_s }
+        raised = klass.to_s.safe_constantize
+        return false unless raised
+
+        agent_class = AgentExecutionService.host_class_for(run.agent) || ActiveAgent::Base
+        agent_class.authorization_errors.any? { |error| raised <= error }
       end
 
       def initialize_result
@@ -347,10 +350,13 @@ module ActionAgent
       end
 
       # The framework's refusal (the default in Base.authorization_errors), or
-      # one of the errors a host named with `denies_with` — matched on the
-      # class, as run_refused? matches a run's.
+      # one of the errors a host named with `denies_with`. No agent runs here,
+      # so only what the host declared for all of its agents applies: one
+      # agent's own refusal says nothing about another caller of the tool.
       def authorization_error?(error)
-        ActiveAgent::Base.authorization_errors.any? { |klass| error.is_a?(klass) }
+        application_agent = "ApplicationAgent".safe_constantize
+        application_agent = ActiveAgent::Base unless application_agent.respond_to?(:authorization_errors)
+        application_agent.authorization_errors.any? { |klass| error.is_a?(klass) }
       end
 
       # The call's arguments as keywords, minus any that name the caller:

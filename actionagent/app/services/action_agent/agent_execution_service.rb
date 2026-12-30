@@ -62,6 +62,23 @@ module ActionAgent
       new(nil, nil, owner: owner, actor: actor).available_providers
     end
 
+    # The host class a run of +agent_record+ executes: the one it mirrors, when
+    # it names one that resolves to a runnable ActiveAgent::Base subclass.
+    # Anything else — no class name, a class that no longer exists, a name that
+    # resolves to something else — is nil, and the dynamic runtime handles the
+    # record as before.
+    #
+    # @return [Class, nil]
+    def self.host_class_for(agent_record)
+      return nil unless ActionAgent.run_host_agent_classes
+
+      name = agent_record.agent_class_name.presence
+      return nil if name.blank?
+
+      klass = name.safe_constantize
+      klass if klass.is_a?(Class) && klass < ActiveAgent::Base
+    end
+
     # Tool-call keywords that name the caller. The model's arguments and the
     # run's actor share one keyword namespace by the time they reach a tool,
     # so anything a model emits under these names is dropped before the call:
@@ -1129,20 +1146,8 @@ module ActionAgent
       end
     end
 
-    # The host class this agent mirrors, when it names one that resolves to a
-    # runnable ActiveAgent::Base subclass. Anything else — no class name, a
-    # class that no longer exists, a name that resolves to something else — is
-    # nil, and the dynamic runtime handles the record as before.
-    #
-    # @return [Class, nil]
     def resolved_host_class
-      return nil unless ActionAgent.run_host_agent_classes
-
-      name = @agent_record.agent_class_name.presence
-      return nil if name.blank?
-
-      klass = name.safe_constantize
-      klass if klass.is_a?(Class) && klass < ActiveAgent::Base
+      self.class.host_class_for(@agent_record)
     end
 
     # Runs the host's own class. Its tools, delegations and instructions come
