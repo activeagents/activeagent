@@ -412,11 +412,14 @@ module ActiveAgent
       parameters
     end
 
+    # Accepts a format with string keys too, as one read from JSON or YAML has.
+    #
     # @api private
     def process_prompt_templates_response_format(response_format)
       if response_format.is_a?(Symbol) || response_format.is_a?(String)
         response_format = { type: response_format.to_s }
       end
+      response_format = response_format.symbolize_keys
 
       if response_format[:type].to_sym == :json_schema
         response_format = nest_flat_json_schema(response_format)
