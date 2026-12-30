@@ -28,6 +28,10 @@ class ResponseFormatTest < ActiveSupport::TestCase
       prompt(message: "Say hello", response_format: { type: "json_schema", schema: GREETING_SCHEMA })
     end
 
+    def given
+      prompt(message: "Say hello", response_format: params[:response_format])
+    end
+
     def custom
       prompt(message: "Extract data", response_format: { type: "json_schema", json_schema: params[:schema] })
     end
@@ -45,6 +49,19 @@ class ResponseFormatTest < ActiveSupport::TestCase
     response_format = GreetingAgent.flat_schema_only.generate_now.raw_request[:response_format]
 
     assert_equal({ type: "json_schema", json_schema: { schema: GREETING_SCHEMA } }, response_format)
+  end
+
+  test "accepts a response format read from JSON" do
+    nested = { type: "json_schema", json_schema: { name: "greeting", strict: true, schema: GREETING_SCHEMA } }
+    flat = { type: "json_schema", name: "greeting", strict: true, schema: GREETING_SCHEMA }
+
+    [ nested, flat ].each do |response_format|
+      sent = GreetingAgent.with(response_format: JSON.parse(response_format.to_json)).given.generate_now
+      assert_equal nested, sent.raw_request[:response_format]
+    end
+
+    sent = GreetingAgent.with(response_format: { "type" => "json_object" }).given.generate_now
+    assert_equal({ type: "json_object" }, sent.raw_request[:response_format])
   end
 
   test "normalizes schema keywords without renaming fields, definitions or literal data" do
