@@ -34,13 +34,15 @@ module ActiveAgent
             when Array
               grouped = []
 
-              # Each tool result answers one call by its tool_call_id, so tool
-              # messages are never merged.
+              # Each tool result answers one call by its tool_call_id, and an
+              # assistant message carrying tool_calls cannot be merged into an
+              # adjacent assistant turn without losing or crashing on its calls.
               value.each do |message|
-                if grouped.empty? || grouped.last.role != message.role || message.role == "tool"
+                if grouped.empty? || grouped.last.role != message.role ||
+                   tool_message?(grouped.last) || tool_message?(message)
                   grouped << message.deep_dup
                 else
-                  grouped.last.content += message.content.deep_dup
+                  grouped.last.content = merge_content(grouped.last.content, message.content.deep_dup)
                 end
               end
 
@@ -54,6 +56,24 @@ module ActiveAgent
 
           def deserialize(value)
             cast(value)
+          end
+
+          private
+
+          def tool_message?(message)
+            message.role == "tool" || (message.respond_to?(:tool_calls) && message.tool_calls.present?)
+          end
+
+          def merge_content(left, right)
+            return right if left.nil?
+            return left if right.nil?
+            return left + right if left.is_a?(String) && right.is_a?(String)
+
+            content_blocks(left) + content_blocks(right)
+          end
+
+          def content_blocks(content)
+            content.is_a?(Array) ? content : [ { type: "text", text: content.to_s } ]
           end
         end
 
