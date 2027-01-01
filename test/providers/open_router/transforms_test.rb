@@ -11,6 +11,7 @@ rescue LoadError
 end
 
 require_relative "../../../lib/active_agent/providers/open_router/transforms"
+require_relative "../../../lib/active_agent/providers/open_router_provider"
 
 module Providers
   module OpenRouter
@@ -134,6 +135,23 @@ module Providers
         assert_equal 2, result.size
         assert_instance_of ::OpenAI::Models::Chat::ChatCompletionUserMessageParam, result[0]
         assert_instance_of ::OpenAI::Models::Chat::ChatCompletionAssistantMessageParam, result[1]
+      end
+
+      test "request keeps assistant tool calls after assistant text" do
+        request = ActiveAgent::Providers::OpenRouter::Request.new(
+          model: "openai/gpt-5-mini",
+          messages: [
+            { role: "user", content: "Weather in Paris?" },
+            { role: "assistant", content: "Let me look that up." },
+            { role: "assistant", content: nil, tool_calls: [ { id: "call_1", type: "function", function: { name: "weather", arguments: "{}" } } ] },
+            { role: "tool", tool_call_id: "call_1", content: "20 degrees" }
+          ]
+        )
+
+        messages = request.serialize[:messages]
+
+        assert_equal %w[user assistant assistant tool], messages.map { |message| message[:role].to_s }
+        assert_equal "call_1", messages[2][:tool_calls][0][:id]
       end
 
       # normalize_response_format tests

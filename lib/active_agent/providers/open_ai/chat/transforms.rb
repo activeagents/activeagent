@@ -59,7 +59,8 @@ module ActiveAgent
             # Handles various input formats:
             # - `"text"` → UserMessageParam
             # - `[{role: "user", content: "..."}]` → array of message params
-            # - Merges consecutive same-role messages into single message
+            # - Merges consecutive same-role messages into single message, except
+            #   tool results and assistant messages carrying tool calls
             #
             # @param messages [Array, String, Hash, nil]
             # @return [Array<OpenAI::Models::Chat::ChatCompletionMessageParam>, nil]
@@ -75,8 +76,9 @@ module ActiveAgent
                 messages.each do |msg|
                   normalized = normalize_message(msg)
 
-                  # Don't merge tool messages - each needs its own tool_call_id
-                  if grouped.empty? || grouped.last.role != normalized.role || normalized.role.to_s == "tool"
+                  # Merging keeps only the content, so it would drop a tool_call_id or tool_calls
+                  if grouped.empty? || grouped.last.role != normalized.role ||
+                      tool_message?(grouped.last) || tool_message?(normalized)
                     grouped << normalized
                   else
                     # Merge consecutive same-role messages
@@ -91,6 +93,12 @@ module ActiveAgent
               else
                 raise ArgumentError, "Cannot normalize #{messages.class} to messages array"
               end
+            end
+
+            # @param message [OpenAI::Models::Chat::ChatCompletionMessageParam]
+            # @return [Boolean] true for tool results and assistant tool calls
+            def tool_message?(message)
+              message.role.to_s == "tool" || message[:tool_calls].present?
             end
 
             # Normalizes a single message to proper gem message param class

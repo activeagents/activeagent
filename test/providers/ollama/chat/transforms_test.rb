@@ -149,6 +149,23 @@ module Providers
           assert_equal %w[system user], request.serialize[:messages].map { |m| m[:role].to_s }
         end
 
+        test "request keeps assistant tool calls after assistant text" do
+          request = ActiveAgent::Providers::Ollama::Chat::Request.new(
+            model: "qwen3",
+            messages: [
+              { role: "user", content: "Weather in Paris?" },
+              { role: "assistant", content: "Let me look that up." },
+              { role: "assistant", content: nil, tool_calls: [ { id: "call_1", type: "function", function: { name: "weather", arguments: "{}" } } ] },
+              { role: "tool", tool_call_id: "call_1", content: "20 degrees" }
+            ]
+          )
+
+          messages = request.serialize[:messages]
+
+          assert_equal %w[user assistant assistant tool], messages.map { |message| message[:role].to_s }
+          assert_equal "call_1", messages[2][:tool_calls][0][:id]
+        end
+
         # group_same_role_messages tests
         test "group_same_role_messages merges consecutive same-role messages" do
           messages = [
