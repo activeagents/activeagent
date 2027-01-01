@@ -128,6 +128,61 @@ module Providers
           assert_equal "world", result[0].content[1][:text]
         end
 
+        test "normalize_messages keeps assistant tool calls after assistant text" do
+          tool_calls = [ { id: "call_1", type: "function", function: { name: "weather", arguments: '{"city":"Paris"}' } } ]
+
+          [ nil, "" ].each do |content|
+            result = transforms.normalize_messages([
+              { role: "user", content: "Weather in Paris?" },
+              { role: "assistant", content: "Let me look that up." },
+              { role: "assistant", content: content, tool_calls: tool_calls },
+              { role: "tool", tool_call_id: "call_1", content: "20 degrees" }
+            ])
+
+            assert_equal %w[user assistant assistant tool], result.map { |message| message.role.to_s }
+            assert_equal "Let me look that up.", result[1].content
+            assert_equal tool_calls, result[2][:tool_calls]
+            assert_equal "call_1", result[3].tool_call_id
+          end
+        end
+
+        test "normalize_messages keeps assistant tool calls before assistant text" do
+          tool_calls = [ { id: "call_1", type: "function", function: { name: "weather", arguments: "{}" } } ]
+
+          result = transforms.normalize_messages([
+            { role: "assistant", content: nil, tool_calls: tool_calls },
+            { role: "assistant", content: "Follow up." }
+          ])
+
+          assert_equal 2, result.size
+          assert_equal tool_calls, result[0][:tool_calls]
+          assert_equal "Follow up.", result[1].content
+        end
+
+        test "normalize_messages keeps tool calls of gem message params" do
+          tool_calls = [ { id: "call_1", type: "function", function: { name: "weather", arguments: "{}" } } ]
+
+          result = transforms.normalize_messages([
+            ::OpenAI::Models::Chat::ChatCompletionAssistantMessageParam.new(role: "assistant", content: "Let me look that up."),
+            ::OpenAI::Models::Chat::ChatCompletionAssistantMessageParam.new(role: "assistant", tool_calls: tool_calls)
+          ])
+
+          assert_equal 2, result.size
+          assert_equal tool_calls, result[1][:tool_calls]
+        end
+
+        test "normalize_messages merges assistant messages with nil or empty tool calls" do
+          [ nil, [] ].each do |tool_calls|
+            result = transforms.normalize_messages([
+              { role: "assistant", content: "hello", tool_calls: tool_calls },
+              { role: "assistant", content: "world", tool_calls: tool_calls }
+            ])
+
+            assert_equal 1, result.size
+            assert_equal %w[hello world], result[0].content.map { |part| part[:text] }
+          end
+        end
+
         test "normalize_messages keeps separate different-role messages" do
           messages = [
             { role: "user", content: "hello" },
