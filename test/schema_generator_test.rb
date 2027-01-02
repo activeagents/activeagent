@@ -123,6 +123,85 @@ class SchemaGeneratorTest < ActiveSupport::TestCase
     doc_example_output(json_schema)
   end
 
+  # The property generated for an attribute with the given validation.
+  def generated_property(type, **validations)
+    model = Class.new do
+      include ActiveModel::Model
+      include ActiveModel::Attributes
+      include ActiveAgent::SchemaGenerator
+
+      attribute :field, type
+      validates :field, **validations
+    end
+
+    model.to_json_schema(name: "validated")[:schema][:properties][:field]
+  end
+
+  # The same property as parsed JSON, without its type and description.
+  def validated_property(type, **validations)
+    JSON.parse(generated_property(type, **validations).to_json).except("type", "description")
+  end
+
+  test "an inclusion range becomes numeric limits" do
+    {
+      1..5                 => { "minimum" => 1, "maximum" => 5 },
+      1...5                => { "minimum" => 1, "exclusive_maximum" => 5 },
+      (1..)                => { "minimum" => 1 },
+      (..5)                => { "maximum" => 5 },
+      0..Float::INFINITY   => { "minimum" => 0 },
+      -Float::INFINITY...0 => { "exclusive_maximum" => 0 }
+    }.each do |range, limits|
+      assert_equal limits, validated_property(:integer, inclusion: { in: range }), "in: #{range}"
+      assert_equal limits, validated_property(:integer, inclusion: { within: range }), "within: #{range}"
+      assert_equal limits, validated_property(:integer, numericality: { in: range }), "numericality in: #{range}"
+    end
+  end
+
+  test "an inclusion list becomes an enum, given as in or within" do
+    assert_equal({ "enum" => %w[a b] }, validated_property(:string, inclusion: { in: %w[a b] }))
+    assert_equal({ "enum" => %w[a b] }, validated_property(:string, inclusion: { within: %w[a b] }))
+    assert_equal({ "enum" => %w[a b] }, validated_property(:string, inclusion: { in: Set["a", "b"] }))
+  end
+
+  test "a stepped inclusion range becomes an enum" do
+    assert_equal({ "enum" => [ 5, 10, 15, 20, 25 ] }, validated_property(:integer, inclusion: { in: (5..25).step(5) }))
+    assert_equal({ "enum" => %w[a c e] }, validated_property(:string, inclusion: { in: ("a".."e").step(2) }))
+  end
+
+  test "an endless stepped inclusion range adds no constraint" do
+    # Checked before serializing, which would never finish on an endless enum.
+    assert_not generated_property(:integer, inclusion: { in: (5..).step(5) }).key?(:enum)
+  end
+
+  test "BigDecimal and Rational options become JSON numbers" do
+    low, high = BigDecimal("0.01"), BigDecimal("999.99")
+
+    assert_equal({ "minimum" => 0.01, "maximum" => 999.99 }, validated_property(:decimal, numericality: { in: low..high }))
+    assert_equal({ "minimum" => 0.01, "maximum" => 999.99 }, validated_property(:decimal, inclusion: { in: low..high }))
+    assert_equal({ "minimum" => 0.01, "maximum" => 999.99 }, validated_property(:decimal, numericality: { greater_than_or_equal_to: low, less_than_or_equal_to: high }))
+    assert_equal({ "exclusive_minimum" => 0.01, "exclusive_maximum" => 999.99 }, validated_property(:decimal, numericality: { greater_than: low, less_than: high }))
+    assert_equal({ "minimum" => 0.25 }, validated_property(:decimal, numericality: { greater_than_or_equal_to: Rational(1, 4) }))
+    assert_equal({ "enum" => [ 0.01, 999.99 ] }, validated_property(:decimal, inclusion: { in: [ low, high ] }))
+  end
+
+  test "an inclusion range that is not numeric adds no constraint" do
+    assert_equal({}, validated_property(:string, inclusion: { in: "a".."f" }))
+    assert_equal({ "format" => "date" }, validated_property(:date, inclusion: { in: Date.new(2026, 1, 1)..Date.new(2026, 12, 31) }))
+  end
+
+  test "validation options resolved per record add no constraint" do
+    [ :allowed, ->(_record) { 1 } ].each do |dynamic|
+      assert_equal({}, validated_property(:string, inclusion: { in: dynamic }))
+      assert_equal({}, validated_property(:string, length: { minimum: dynamic, maximum: dynamic }))
+      assert_equal({}, validated_property(:integer, numericality: { greater_than: dynamic, less_than_or_equal_to: dynamic }))
+    end
+    assert_equal({}, validated_property(:string, format: { with: ->(_record) { /a/ } }))
+  end
+
+  test "an infinite length maximum adds no constraint" do
+    assert_equal({ "min_length" => 2 }, validated_property(:string, length: { minimum: 2, maximum: Float::INFINITY }))
+  end
+
   test "agent can use schema generator for structured output" do
     # region agent_using_schema
     # Generate schema from model - returns a Ruby hash
