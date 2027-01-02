@@ -483,6 +483,8 @@ module ActiveAgent
         #
         # Translates ActiveModel validations (presence, length, numericality,
         # inclusion, format) into corresponding JSON Schema constraints.
+        # Options given as a Proc or Symbol are resolved per record, so they
+        # have no schema equivalent and are left out.
         #
         # @param schema [Hash] The schema hash to populate
         # @param model_class [Class] The model class
@@ -492,49 +494,64 @@ module ActiveAgent
         def add_validations_to_schema(schema, model_class, options)
           model_class.validators.each do |validator|
             validator.attributes.each do |attribute|
-              next unless schema[:properties][attribute.to_sym]
+              next unless (property = schema[:properties][attribute.to_sym])
 
               case validator
               when ActiveModel::Validations::PresenceValidator
                 schema[:required] << attribute.to_sym unless schema[:required].include?(attribute.to_sym)
               when ActiveModel::Validations::LengthValidator
                 # An array, such as a has_many, is limited by its item count.
-                min_key, max_key = schema[:properties][attribute.to_sym][:type] == "array" ? [ :min_items, :max_items ] : [ :min_length, :max_length ]
+                min_key, max_key = property[:type] == "array" ? [ :min_items, :max_items ] : [ :min_length, :max_length ]
 
-                if validator.options[:minimum]
-                  schema[:properties][attribute.to_sym][min_key] = validator.options[:minimum]
-                end
-                if validator.options[:maximum]
-                  schema[:properties][attribute.to_sym][max_key] = validator.options[:maximum]
-                end
+                add_limit(property, min_key, validator.options[:minimum])
+                add_limit(property, max_key, validator.options[:maximum])
               when ActiveModel::Validations::NumericalityValidator
-                if validator.options[:greater_than]
-                  schema[:properties][attribute.to_sym][:exclusive_minimum] = validator.options[:greater_than]
-                end
-                if validator.options[:less_than]
-                  schema[:properties][attribute.to_sym][:exclusive_maximum] = validator.options[:less_than]
-                end
-                if validator.options[:greater_than_or_equal_to]
-                  schema[:properties][attribute.to_sym][:minimum] = validator.options[:greater_than_or_equal_to]
-                end
-                if validator.options[:less_than_or_equal_to]
-                  schema[:properties][attribute.to_sym][:maximum] = validator.options[:less_than_or_equal_to]
-                end
+                add_range(property, validator.options[:in]) if validator.options[:in]
+                add_limit(property, :exclusive_minimum, validator.options[:greater_than])
+                add_limit(property, :exclusive_maximum, validator.options[:less_than])
+                add_limit(property, :minimum, validator.options[:greater_than_or_equal_to])
+                add_limit(property, :maximum, validator.options[:less_than_or_equal_to])
               when ActiveModel::Validations::InclusionValidator
-                if validator.options[:in]
-                  schema[:properties][attribute.to_sym][:enum] = validator.options[:in]
+                case values = validator.options[:in] || validator.options[:within]
+                when Range
+                  add_range(property, values)
+                when Array, Set, Enumerator
+                  # A stepped range, such as (5..25).step(5), is an Enumerator.
+                  property[:enum] = values.map { |value| json_number(value) } unless values.size == Float::INFINITY
                 end
               when ActiveModel::Validations::FormatValidator
                 if validator.options[:with] == URI::MailTo::EMAIL_REGEXP
-                  schema[:properties][attribute.to_sym][:format] = "email"
-                elsif validator.options[:with]
-                  schema[:properties][attribute.to_sym][:pattern] = validator.options[:with].source
+                  property[:format] = "email"
+                elsif validator.options[:with].is_a?(Regexp)
+                  property[:pattern] = validator.options[:with].source
                 end
               end
             end
           end
 
           schema
+        end
+
+        # Sets a numeric limit, unless it is dynamic (a Proc or Symbol),
+        # infinite, or not a number.
+        def add_limit(property, key, limit)
+          property[key] = json_number(limit) if limit.is_a?(Numeric) && limit.finite?
+        end
+
+        # BigDecimal and Rational serialize to JSON as strings, so they become
+        # Floats. Any other value is returned as it is.
+        def json_number(value)
+          case value
+          when BigDecimal, Rational then value.to_f
+          else value
+          end
+        end
+
+        # Describes a numeric Range by its limits. A Range of dates or strings
+        # has no JSON Schema keyword and adds nothing.
+        def add_range(property, range)
+          add_limit(property, :minimum, range.begin)
+          add_limit(property, range.exclude_end? ? :exclusive_maximum : :maximum, range.end)
         end
       end
     end
