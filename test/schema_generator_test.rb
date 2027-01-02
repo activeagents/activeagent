@@ -184,6 +184,28 @@ class SchemaGeneratorTest < ActiveSupport::TestCase
     doc_example_output(json_schema)
   end
 
+  test "nested_associations puts each has_many and has_one model's object schema under $defs" do
+    schema = User.to_json_schema(include_associations: true, nested_associations: true)[:schema]
+
+    assert_equal "#/$defs/post", schema[:properties][:posts][:items][:"$ref"]
+    assert_equal "#/$defs/profile", schema[:properties][:profile][:"$ref"]
+    assert_equal({ post: Post.to_json_schema[:schema], profile: Profile.to_json_schema[:schema] }, schema[:"$defs"])
+  end
+
+  test "nested_associations puts a belongs_to model's object schema under $defs" do
+    schema = Post.to_json_schema(include_associations: true, nested_associations: true)[:schema]
+
+    assert_equal "#/$defs/user", schema[:properties][:user][:"$ref"]
+    assert_equal({ user: User.to_json_schema[:schema] }, schema[:"$defs"])
+  end
+
+  test "strict nested associations require every property, without the root's name or strict flag" do
+    definitions = User.to_json_schema(include_associations: true, nested_associations: true, strict: true, name: "account")[:schema][:"$defs"]
+
+    assert_equal({ post: Post.to_json_schema(strict: true)[:schema], profile: Profile.to_json_schema(strict: true)[:schema] }, definitions)
+    definitions.each_value { |definition| assert_equal definition[:properties].keys.sort, definition[:required] }
+  end
+
   # ActiveModel classes that nest arrays of other ActiveModel classes with
   # has_many.
   class TestAddress
@@ -314,8 +336,8 @@ class SchemaGeneratorTest < ActiveSupport::TestCase
   class NestedSchemaAgent < ActiveAgent::Base
     generate_with :mock, model: "mock-model"
 
-    def extract(model = TestOrder)
-      prompt(message: "Extract the order", response_format: { type: "json_schema", json_schema: model.to_json_schema(strict: true, name: "order") })
+    def extract(model = TestOrder, **options)
+      prompt(message: "Extract the order", response_format: { type: "json_schema", json_schema: model.to_json_schema(strict: true, name: "order", **options) })
     end
   end
 
@@ -429,6 +451,18 @@ class SchemaGeneratorTest < ActiveSupport::TestCase
     assert_equal [ :line_items ], sent[:properties].keys
     assert_equal sent[:properties].keys, sent[:required]
     assert_equal "#/$defs/lineItem", sent[:properties][:line_items][:items][:"$ref"]
+  end
+
+  test "nested ActiveRecord associations reach the provider as object schemas their references resolve to" do
+    sent = NestedSchemaAgent.extract(User, include_associations: true, nested_associations: true).generate_now.raw_request[:response_format][:json_schema][:schema]
+
+    assert_equal "#/$defs/post", sent[:properties][:posts][:items][:"$ref"]
+    assert_equal "#/$defs/profile", sent[:properties][:profile][:"$ref"]
+    assert_equal [ :post, :profile ], sent[:"$defs"].keys
+    sent[:"$defs"].each_value do |definition|
+      assert_equal [ :type, :properties, :required, :additionalProperties ], definition.keys
+      assert_equal "object", definition[:type]
+    end
   end
 
   [ ResponsesNestedSchemaAgent, ChatNestedSchemaAgent ].each do |agent|
