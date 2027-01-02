@@ -411,7 +411,7 @@ module ActiveAgent
                 items: { "$ref": "#/$defs/#{association.name.to_s.singularize}" }
               }
               if options[:nested_associations]
-                nested_schema = json_schema_from_model(
+                nested_schema = object_schema(
                   association.klass,
                   options.merge(include_associations: false)
                 )
@@ -422,7 +422,7 @@ module ActiveAgent
                 "$ref": "#/$defs/#{association.name}"
               }
               if options[:nested_associations]
-                nested_schema = json_schema_from_model(
+                nested_schema = object_schema(
                   association.klass,
                   options.merge(include_associations: false)
                 )
